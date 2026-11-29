@@ -1,8 +1,8 @@
-<!-- J960_r26_001 -->
 <!-- J961_r27_001 -->
 <!-- J962_r28_001 -->
 <!-- J963_r29_001 -->
 <!-- J964_r30_001 -->
+<!-- J965_r31_001 -->
 # LLVM for native KUMO — bootstrap libraries and tools
 
 The first native bootstrap slice of PLAN/022 SH9. LLVM's `Support` and `Demangle` libraries
@@ -641,3 +641,48 @@ python3 scripts/metal-sh9-d12.py
 
 This closes TASK/002's tool gate only after both execution proofs pass. Native
 rustc/cargo, SMP and measured acceptance budgets remain SH9 gates. — KESTREL 2026-11-29
+
+
+## Native ELF linker (TASK/003, SH9-d13)
+
+`build-lld.py` adds all 41 upstream ELF-port units (including every Arch source),
+13 Common units, LTO, DTLTO and Option to the existing CodeGen closure. Extensions
+was already built for opt. All libraries are retained in the separate whole-link
+check, and every tool/proof must have zero undefined symbols and no unbuilt
+link component. LLD's license and source closure extend the same LLVM 22.1.8 pin.
+
+The small KUMO `lld-main.cpp` uses LLD's public lldMain API with the ELF driver,
+as recommended by TASK/003. It preserves the `ld.lld` flavor name even when the
+file is `/LD.ELF` on the private FAT volume. Library sources remain unchanged;
+the multi-call driver's COFF, MachO, MinGW and Wasm ports are outside this slice.
+Version headers render the pinned release honestly, with no VCS revision claim.
+Options.inc is generated from the pinned ELF recipe by matching TableGen.
+The static link binds LLVM's optional weak TLS constructor for threadIndex to
+its ABI null address, after verifying the pinned unsigned constant initializer.
+No constructor body is substituted. A four-worker link exercises the real TLS
+path and must preserve the exact output bytes. The manifest records the binding.
+
+The host reference is `/opt/homebrew/opt/lld@22/bin/ld.lld` (22.1.8), retaining
+its symlink basename for flavor dispatch. It is distinct from the linker used to
+build the native programs. Reference and native links use identical relative
+inputs, scripts and flags, with `--threads=1`. The proof uses its private volume
+root, matching relibc's AT_FDCWD semantics; chdir remains unsupported. Both scripts discard `.comment`,
+including vendor-specific linker identification; executable links omit build IDs.
+This keeps the comparisons about identical controlled link inputs and options.
+
+The proof first runs native llvm-mc on two assembly files with cross-references
+and AArch64 relocations, requiring host-identical objects. Native ld.lld must
+produce the host's exact relocatable object and static executable. Undefined,
+duplicate and missing inputs must fail with diagnostics. Finally, posix_spawn
+and waitpid run the natively assembled and linked executable and require exit
+status 42. The files and executable live only on the private RAM FAT volume.
+
+```sh
+scripts/relibc-headers.sh
+python3 scripts/llvm-lld-smoke.py --run --tblgen /opt/homebrew/opt/llvm@22/bin/llvm-tblgen
+python3 scripts/metal-sh9-d13.py
+```
+
+LTO libraries are linked completely but bitcode/LTO linking is not exercised by
+this first ELF proof. Other linker flavors, compressed debug data, native
+rustc/cargo, SMP and final RAM/disk acceptance remain open. — KESTREL 2026-11-29

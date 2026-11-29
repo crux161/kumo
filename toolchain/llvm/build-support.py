@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-#J960_r26_001
 #J961_r27_001
 #J962_r28_001
 #J963_r29_001
 #J964_r30_001
+#J965_r31_001
 """Build LLVM's bootstrap libraries (llvmorg-22.1.8) for native KUMO.
 
 The sources are the measured closure pinned in toolchain/llvm/SOURCE.lock; toolchain/llvm/kumo.patch
@@ -84,29 +84,30 @@ def units(source):
 
 
 def main(component="support"):
-    if component not in ("support", "binaryformat", "targetparser", "object", "mc", "process", "redirect", "core", "irreader", "objectfull", "debuginfo", "bitwriter", "aarch64mc", "codegen"):
+    if component not in ("support", "binaryformat", "targetparser", "object", "mc", "process", "redirect", "core", "irreader", "objectfull", "debuginfo", "bitwriter", "aarch64mc", "codegen", "lld"):
         raise ValueError(f"unknown LLVM bootstrap component: {component}")
-    codegen = component == "codegen"
+    lld_build = component == "lld"
+    codegen = component in ("codegen", "lld")
     full_object = component == "objectfull"
     # SH9-d9: the debug-info libraries link against Object's complete closure (SH9-d8). — TEAL
     debuginfo_library = component == "debuginfo"
     # SH9-d10: BitWriter's closure (Analysis, ProfileData, FrontendHLSL) over SH9-d9's. — TEAL
-    bitwriter_library = component in ("bitwriter", "codegen")
-    debuginfo_closure = component in ("debuginfo", "bitwriter", "codegen")
+    bitwriter_library = component in ("bitwriter", "codegen", "lld")
+    debuginfo_closure = component in ("debuginfo", "bitwriter", "codegen", "lld")
     # SH9-d11: the AArch64 MC target and llvm-mc's own closure (MC, MCParser, MCDisassembler,
     # CodeGenTypes, DWARFCFIChecker); llvm-mc needs neither Object nor Core. — TEAL
-    aarch64_mc = component in ("aarch64mc", "codegen")
-    object_closure = component in ("objectfull", "debuginfo", "bitwriter", "codegen")
-    irreader_library = component in ("irreader", "objectfull", "debuginfo", "bitwriter", "codegen")
-    core_library = component in ("core", "irreader", "objectfull", "debuginfo", "bitwriter", "codegen")
-    object_library = component in ("object", "objectfull", "debuginfo", "bitwriter", "codegen")
-    mc_library = component in ("mc", "objectfull", "debuginfo", "bitwriter", "aarch64mc", "codegen")
+    aarch64_mc = component in ("aarch64mc", "codegen", "lld")
+    object_closure = component in ("objectfull", "debuginfo", "bitwriter", "codegen", "lld")
+    irreader_library = component in ("irreader", "objectfull", "debuginfo", "bitwriter", "codegen", "lld")
+    core_library = component in ("core", "irreader", "objectfull", "debuginfo", "bitwriter", "codegen", "lld")
+    object_library = component in ("object", "objectfull", "debuginfo", "bitwriter", "codegen", "lld")
+    mc_library = component in ("mc", "objectfull", "debuginfo", "bitwriter", "aarch64mc", "codegen", "lld")
     targetparser = component in ("targetparser", "object", "mc", "core", "irreader", "objectfull", "debuginfo", "bitwriter",
-                                 "aarch64mc", "codegen")
+                                 "aarch64mc", "codegen", "lld")
     binaryformat = component in ("binaryformat", "targetparser", "object", "mc", "core", "irreader", "objectfull", "debuginfo",
-                                 "bitwriter", "aarch64mc", "codegen")
-    whole_closure = component in ("targetparser", "mc", "core", "irreader", "objectfull", "debuginfo", "bitwriter", "aarch64mc", "codegen")
-    tag, label = {"codegen": ("SH9-d12", "LLVM CodeGen"), "support": ("SH9-d1", "LLVM Support"), "binaryformat": ("SH9-d2", "LLVM BinaryFormat"),
+                                 "bitwriter", "aarch64mc", "codegen", "lld")
+    whole_closure = component in ("targetparser", "mc", "core", "irreader", "objectfull", "debuginfo", "bitwriter", "aarch64mc", "codegen", "lld")
+    tag, label = {"lld": ("SH9-d13", "LLVM ELF linker"), "codegen": ("SH9-d12", "LLVM CodeGen"), "support": ("SH9-d1", "LLVM Support"), "binaryformat": ("SH9-d2", "LLVM BinaryFormat"),
                   "targetparser": ("SH9-d3", "LLVM TargetParser"), "object": ("SH9-d4", "LLVM Object"),
                   "mc": ("SH9-d5", "LLVM MC"),
                   "core": ("SH9-d6", "LLVM Core"),
@@ -165,7 +166,7 @@ def main(component="support"):
                                                             ("AArch64",) if aarch64_mc else (), ("AArch64",) if codegen else ())
     tablegen = (runpy.run_path(str(TOOL / "gen-target-tables.py"))["generate"](
         source, generated, lock, args.tblgen, object_tables=object_library or mc_library or core_library, core_tables=core_library,
-        analysis_tables=bitwriter_library, aarch64_mc_tables=aarch64_mc, codegen_tables=codegen) if targetparser else None)
+        analysis_tables=bitwriter_library, aarch64_mc_tables=aarch64_mc, codegen_tables=codegen, lld_tables=lld_build) if targetparser else None)
     fixtures = (runpy.run_path(str(TOOL / "make-object-fixtures.py"))["generate"](
         out / "fixtures", generated) if object_library and not debuginfo_closure else None)
     if debuginfo_library:
@@ -181,15 +182,25 @@ def main(component="support"):
         fixtures["formats"] = runpy.run_path(str(TOOL / "make-format-fixtures.py"))["generate"](
             out / "format-fixtures", generated)
 
-    if codegen:
+    if component == "codegen":
         fixtures = runpy.run_path(str(TOOL / "make-codegen-fixtures.py"))["generate"](out / "fixtures", generated)
+    if codegen:
         (generated / "llvm/Support/Extension.def").write_text("#undef HANDLE_EXTENSION\n")
+    if lld_build:
+        fixtures = runpy.run_path(str(TOOL / "make-lld-fixtures.py"))["generate"](out / "fixtures", generated)
+        version = source / "lld/include/lld/Common/Version.inc.in"
+        dest = generated / "lld/Common"
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "Version.inc").write_text(version.read_text().replace("@LLD_VERSION@", "22.1.8"))
+        (dest / "VCSVersion.inc").write_text("#undef LLD_REVISION\n#undef LLD_REPOSITORY\n")
     out.mkdir(parents=True, exist_ok=True)
     common = ["--target=aarch64-unknown-none", f"--sysroot={sysroot}", "-D__kumo__", "-O2", "-ffreestanding",
               "-fno-pic", "-fno-pie", "-fno-stack-protector", "-ffunction-sections", "-fdata-sections",
               "-D_GNU_SOURCE", "-D__STDC_CONSTANT_MACROS", "-D__STDC_FORMAT_MACROS", "-D__STDC_LIMIT_MACROS",
               "-DLLVM_BUILD_STATIC", "-I", generated, "-I", source / "llvm/include",
               "-I", source / "third-party/siphash/include"]
+    if lld_build:
+        common += ["-I", source / "lld/include", "-I", source / "lld/ELF", "-I", generated / "lld/ELF", "-I", generated / "lld/Common"]
     cxx = ["-nostdinc++", "-isystem", layer / "include/c++/v1", "-isystem", sysroot / "include", "-std=c++17",
            "-fexceptions", "-frtti", "-funwind-tables"]
     c = ["-isystem", sysroot / "include", "-std=c11"]
@@ -244,10 +255,12 @@ def main(component="support"):
                                 "Analysis": "Analysis", "BitWriter": "Bitcode/Writer"})
     if codegen:
         component_paths.update(CODEGEN_COMPONENTS)
+    if lld_build:
+        component_paths.update({"LTO": "LTO", "DTLTO": "DTLTO", "Option": "Option", "lldCommon": "lld/Common", "lldELF": "lld/ELF"})
     for name, directory in component_paths.items():
         # Keep every unit from each pinned upstream component's source list. — KESTREL
-        cmake = source / f"llvm/lib/{directory}/CMakeLists.txt"
-        base = source / f"llvm/lib/{directory}"
+        base = source / (directory if directory.startswith("lld/") else f"llvm/lib/{directory}")
+        cmake = base / "CMakeLists.txt"
         if directory == "DebugInfo/PDB":
             # DIA is excluded when LLVM_ENABLE_DIA_SDK is off. — TEAL
             names = re.findall(r"^\s+((?:Native/)?\w+\.cpp)$", cmake.read_text(), re.MULTILINE)
@@ -265,7 +278,7 @@ def main(component="support"):
         raise RuntimeError(f"Analysis per-unit flags not applied as upstream: {special_flags}")
     libdir = out / "install/lib"
     libdir.mkdir(parents=True, exist_ok=True)
-    archives = [libdir / f"libLLVM{name}.a" for name in library_units]
+    archives = [libdir / (f"lib{name}.a" if name.startswith("lld") else f"libLLVM{name}.a") for name in library_units]
     for archive, members in zip(archives, library_objects.values()):
         archive.unlink(missing_ok=True)
         run(["llvm-ar", "rcs", archive, *members])
@@ -279,6 +292,18 @@ def main(component="support"):
         run(["llvm-ar", "rcs", runtime_builtins, builtin])
         runtime_depfiles.append(Path(f"{builtin}.d"))
 
+    static_bindings = {}
+    if lld_build:
+        # C++ permits an absent weak TLS init function for this constant-initialized
+        # unsigned. Preserve its ABI null address; never invent a constructor. — KESTREL
+        declaration = "LLVM_ABI extern thread_local unsigned threadIndex;"
+        definition = "\nthread_local unsigned threadIndex = UINT_MAX;\n"
+        if ((source / "llvm/include/llvm/Support/Parallel.h").read_text().count(declaration) != 1
+                or (source / "llvm/lib/Support/Parallel.cpp").read_text().count(definition) != 1):
+            raise RuntimeError("LLVM parallel TLS initialization contract changed")
+        static_bindings["_ZTHN4llvm8parallel11threadIndexE"] = 0
+    binding_flags = [f"--defsym={name}={value}" for name, value in static_bindings.items()]
+
     crt = out / "crt0.o"
     run(["clang", "--target=aarch64-unknown-none", "-c", ROOT / "toolchain/relibc/smoke/crt0.S", "-o", crt])
     native_tool = None
@@ -287,33 +312,40 @@ def main(component="support"):
     # Upstream tools linked unchanged against the built libraries: llvm-dis (SH9-d7) and, with
     # BitWriter, llvm-as (SH9-d10). Hosted main has C linkage; the libraries keep the freestanding
     # configuration. — TEAL
-    tools = (["llc", "opt", "llvm-mc"] if codegen else ["llvm-dis"] if component == "irreader" else ["llvm-as", "llvm-dis"] if bitwriter_library
+    tools = (["ld.lld", "llvm-mc"] if lld_build else ["llc", "opt", "llvm-mc"] if codegen else ["llvm-dis"] if component == "irreader" else ["llvm-as", "llvm-dis"] if bitwriter_library
              else ["llvm-mc"] if aarch64_mc else [])
     # llvm-mc names component groups; with AArch64 the only target, each group is its library.
     groups = {"AllTargetsCodeGens": "AArch64CodeGen", "AllTargetsAsmParsers": "AArch64AsmParser", "AllTargetsDescs": "AArch64Desc",
               "AllTargetsDisassemblers": "AArch64Disassembler", "AllTargetsInfos": "AArch64Info"}
     for tool_name in tools:
-        cmake = source / f"llvm/tools/{tool_name}/CMakeLists.txt"
-        text = cmake.read_text()
-        required = [groups.get(name, name) if aarch64_mc else name
-                    for name in re.search(r"set\(LLVM_LINK_COMPONENTS\s+([^)]*)\)", text).group(1).split()]
-        required = [ALIASES.get(name, name) for name in required]
+        if tool_name == "ld.lld":
+            required = ["lldELF", "lldCommon"]
+            tool_paths = [TOOL / "lld-main.cpp"]
+            tool_sources = ["toolchain/llvm/lld-main.cpp"]
+        else:
+            cmake = source / f"llvm/tools/{tool_name}/CMakeLists.txt"
+            text = cmake.read_text()
+            required = [groups.get(name, name) if aarch64_mc else name
+                        for name in re.search(r"set\(LLVM_LINK_COMPONENTS\s+([^)]*)\)", text).group(1).split()]
+            required = [ALIASES.get(name, name) for name in required]
+            tool_units = re.findall(r"([\w-]+\.cpp)", re.search(r"add_llvm_tool\(\s*[\w-]+\s([^)]*)\)", text).group(1))
+            if tool_name == "opt":
+                driver = re.search(r"add_llvm_library\(LLVMOptDriver\s+([^)]*)\)", text).group(1)
+                tool_units += re.findall(r"([\w-]+\.cpp)", driver)
+            tool_sources = [f"llvm/tools/{tool_name}/{unit}" for unit in tool_units]
+            tool_paths = [source / unit for unit in tool_sources]
         if set(required) - library_units.keys():
             raise RuntimeError(f"{tool_name} has unbuilt link components: {sorted(set(required) - library_units.keys())}")
-        tool_units = re.findall(r"([\w-]+\.cpp)", re.search(r"add_llvm_tool\(\s*[\w-]+\s([^)]*)\)", text).group(1))
-        if tool_name == "opt":
-            driver = re.search(r"add_llvm_library\(LLVMOptDriver\s+([^)]*)\)", text).group(1)
-            tool_units += re.findall(r"([\w-]+\.cpp)", driver)
         tool_objects = []
-        for unit in tool_units:
+        for unit in tool_paths:
             tool_obj = out / f"{tool_name}-{Path(unit).stem}.o"
             run(["clang++", *common, "-fhosted", *cxx, "-MD", "-MF", f"{tool_obj}.d", "-c",
-                 source / f"llvm/tools/{tool_name}/{unit}", "-o", tool_obj])
+                 unit, "-o", tool_obj])
             native_depfiles.append(Path(f"{tool_obj}.d"))
             tool_objects.append(tool_obj)
         native_tool = out / tool_name
         tool_script = runpy.run_path(str(CXX / "build-libcxx.py"))["stack_link_script"](out)
-        run(["ld.lld", "-static", "--gc-sections", "--eh-frame-hdr", "-z", "noexecstack",
+        run(["ld.lld", "-static", *binding_flags, "--gc-sections", "--eh-frame-hdr", "-z", "noexecstack",
              "-T", CXX / "eh-sections.ld", "-T", tool_script, f"-Map={out / (tool_name + '.map')}", "-o", native_tool,
              out / "crt0.o", *tool_objects, "--start-group", *archives, *([runtime_builtins] if runtime_builtins else []),
              layer / "lib/libc++.a", layer / "lib/libc++abi.a", layer / "lib/libunwind.a", libc, "--end-group"])
@@ -322,7 +354,7 @@ def main(component="support"):
             raise RuntimeError(f"unresolved symbols in native {tool_name}")
         native_tools[tool_name] = {"elf_sha256": sha(native_tool), "elf_bytes": native_tool.stat().st_size,
                                    "link_components": required,
-                                   "sources": [f"llvm/tools/{tool_name}/{unit}" for unit in tool_units]}
+                                   "sources": tool_sources}
 
     smoke = TOOL / f"{component}-smoke.cpp"
     smoke_obj = out / "smoke.o"
@@ -334,7 +366,7 @@ def main(component="support"):
     link_archives = (["--whole-archive", *archives, "--no-whole-archive"] if codegen else
                      ["--whole-archive", *archives[2:], "--no-whole-archive", *archives[:2]]
                      if whole_closure else archives)
-    proof_link = ["ld.lld", "-static", *([] if whole_closure else ["--gc-sections"]), "--eh-frame-hdr", "-z", "noexecstack",
+    proof_link = ["ld.lld", "-static", *binding_flags, *([] if whole_closure else ["--gc-sections"]), "--eh-frame-hdr", "-z", "noexecstack",
          "-T", CXX / "eh-sections.ld", "-T", script, f"-Map={out / 'link.map'}", "-o", elf, crt, smoke_obj,
          "--start-group", *link_archives, *([runtime_builtins] if runtime_builtins else []), layer / "lib/libc++.a", layer / "lib/libc++abi.a",
          layer / "lib/libunwind.a", libc, "--end-group"]
@@ -356,7 +388,7 @@ def main(component="support"):
     # Record the measured LLVM inputs, and reject accidental use of an unpinned header. — KESTREL
     dependencies = set(tablegen["source_dependencies"] if tablegen else ())
     for tool_name in tools:
-        dependencies.add(f"llvm/tools/{tool_name}/CMakeLists.txt")
+        dependencies.add("lld/ELF/CMakeLists.txt" if tool_name == "ld.lld" else f"llvm/tools/{tool_name}/CMakeLists.txt")
     if runtime_builtins:
         dependencies.add("compiler-rt/LICENSE.TXT")
     resource_roots = tuple(Path(run([driver, "-print-resource-dir"], capture=True).strip()).resolve()
@@ -384,11 +416,20 @@ def main(component="support"):
     if object_library or mc_library or core_library:
         links = set()
         for directory in component_paths.values():
-            cmake = (source / f"llvm/lib/{directory}/CMakeLists.txt").read_text()
+            base = source / (directory if directory.startswith("lld/") else f"llvm/lib/{directory}")
+            cmake = (base / "CMakeLists.txt").read_text()
             # DEPENDS names generated targets, not LLVM link components. — KESTREL
             block = re.search(r"LINK_COMPONENTS\s+([^)]*)\)", cmake).group(1)
             # ADD_TO_COMPONENT names a component group the library joins (SH9-d11), not a link. — TEAL
-            links.update(re.split(r"\b(?:DEPENDS|ADD_TO_COMPONENT|COMPONENT_NAME|LINK_LIBS)\b", block, maxsplit=1)[0].split())
+            required = re.split(r"\b(?:DEPENDS|ADD_TO_COMPONENT|COMPONENT_NAME|LINK_LIBS)\b", block, maxsplit=1)[0].split()
+            for name in required:
+                if name == "${LLVM_TARGETS_TO_BUILD}":
+                    links.update(["AArch64CodeGen", "AArch64AsmParser", "AArch64Disassembler", "AArch64Desc", "AArch64Info", "AArch64Utils"])
+                else:
+                    links.add(name)
+            linked = re.search(r"LINK_LIBS\s+([^)]*)\)", cmake)
+            if linked:
+                links.update(n for n in re.split(r"\b(?:DEPENDS|LINK_COMPONENTS)\b", linked.group(1), maxsplit=1)[0].split() if n.startswith("lld"))
         unbuilt = sorted({ALIASES.get(n, n) for n in links} - library_units.keys())
     if codegen and unbuilt:
         raise RuntimeError(f"CodeGen has unbuilt link components: {unbuilt}")
@@ -401,7 +442,7 @@ def main(component="support"):
         "whole_archive_components": list(library_units) if codegen else list(library_units)[2:] if whole_closure else [],
         "gc_sections": codegen or not whole_closure,
         "whole_closure_elf_sha256": sha(out / "whole-closure.elf") if codegen else None,
-        "proof_scope": ("native llc/opt and AArch64 code generation" if codegen else "AArch64 MC: decode, print and re-encode natively; upstream llvm-mc assembles and disassembles" if aarch64_mc else
+        "proof_scope": ("native ELF linking and native assemble-link-run" if lld_build else "native llc/opt and AArch64 code generation" if codegen else "AArch64 MC: decode, print and re-encode natively; upstream llvm-mc assembles and disassembles" if aarch64_mc else
                         "native bitcode writing, Analysis, and upstream llvm-as/llvm-dis round trips" if bitwriter_library else
                         "native DWARF, Symbolize, GSYM, CodeView/MSF/PDB and BTF" if debuginfo_library else
                         "complete Object linkage, generic binary factories, TextAPI and native indexed archives" if full_object else
@@ -412,6 +453,7 @@ def main(component="support"):
         "tablegen": tablegen,
         "fixtures": fixtures,
         "native_tools": native_tools,
+        "static_weak_bindings": static_bindings,
         "unit_flags": special_flags,
         "runtime_builtins": ({"archive": runtime_builtins.name, "sha256": sha(runtime_builtins),
                               "sources": ["compiler-rt/lib/builtins/clear_cache.c"]} if runtime_builtins else None),
@@ -432,7 +474,8 @@ def main(component="support"):
             *((TOOL / "make-debuginfo-fixtures.py", TOOL / "debuginfo-fixture.c", TOOL / "debuginfo-bpf-fixture.c")
               if debuginfo_library else ()),
             *((TOOL / "make-mc-fixtures.py", TOOL / "mc-fixture.s") if aarch64_mc else ()),
-            *((TOOL / "make-codegen-fixtures.py", TOOL / "codegen-fixture.ll") if codegen else ()),
+            *((TOOL / "make-codegen-fixtures.py", TOOL / "codegen-fixture.ll") if component == "codegen" else ()),
+            *((TOOL / "make-lld-fixtures.py", TOOL / "lld-main.cpp", TOOL / "lld-start.s", TOOL / "lld-value.s") if lld_build else ()),
             *((TOOL / "make-format-fixtures.py", TOOL / "format-fixture.c") if full_object else ()))},
         "generated_sha256": {str(path.relative_to(generated)): sha(path)
                              for path in sorted(generated.rglob("*")) if path.is_file()},

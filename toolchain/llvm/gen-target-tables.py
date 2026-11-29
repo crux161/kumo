@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-#J951_r17_001
 #J958_r24_001
 #J962_r28_001
 #J963_r29_001
 #J964_r30_001
+#J965_r31_001
 """Generate bootstrap LLVM tables with the pinned LLVM TableGen version."""
 import hashlib
 import os
@@ -43,7 +43,7 @@ AARCH64_CODEGEN_TABLES = (
 
 
 def generate(source, generated, lock, requested=None, *, object_tables=False, core_tables=False, analysis_tables=False,
-             aarch64_mc_tables=False, codegen_tables=False):
+             aarch64_mc_tables=False, codegen_tables=False, lld_tables=False):
     version = lock["ref"].removeprefix("llvmorg-")
     if requested is not None or os.environ.get("LLVM_TBLGEN"):
         candidate = str(requested) if requested is not None else os.environ["LLVM_TBLGEN"]
@@ -120,6 +120,12 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
             if name not in (source / cmake).read_text():
                 raise RuntimeError("OpenMP recipe lacks " + name)
             recipes.append(("llvm/include/llvm/Frontend/OpenMP/OMP.td", action, "llvm/Frontend/OpenMP/" + name))
+    if lld_tables:
+        name = "lld/ELF/CMakeLists.txt"
+        if name not in lock["files"] or "tablegen(LLVM Options.inc -gen-opt-parser-defs)" not in (source / name).read_text():
+            raise RuntimeError("unpinned or changed lld ELF option recipe")
+        dependencies.add(name)
+        recipes.append(("lld/ELF/Options.td", "opt-parser-defs", "lld/ELF/Options.inc"))
     for recipe in recipes:
         primary, action, destination = recipe[:3]
         td = source / primary
