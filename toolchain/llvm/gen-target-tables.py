@@ -3,6 +3,7 @@
 #J951_r17_001
 #J958_r24_001
 #J962_r28_001
+#J963_r29_001
 """Generate bootstrap LLVM tables with the pinned LLVM TableGen version."""
 import hashlib
 import os
@@ -23,9 +24,17 @@ OBJECT_TABLES = (
     ("IR/RuntimeLibcalls.td", "runtime-libcalls", "IR/RuntimeLibcalls.inc"),
     ("CodeGen/ValueTypes.td", "vt", "CodeGen/GenVT.inc"),
 )
+# SH9-d11: the AArch64 tables its MC layer (Desc, AsmParser, Disassembler, Utils) includes; the
+# CodeGen-side tables (DAG/fast/global ISel, calling convention, register banks) are not built. — TEAL
+AARCH64_MC_TABLES = (
+    "AArch64GenAsmMatcher.inc", "AArch64GenAsmWriter.inc", "AArch64GenAsmWriter1.inc",
+    "AArch64GenDisassemblerTables.inc", "AArch64GenInstrInfo.inc", "AArch64GenMCCodeEmitter.inc",
+    "AArch64GenRegisterInfo.inc", "AArch64GenSubtargetInfo.inc", "AArch64GenSystemOperands.inc",
+)
 
 
-def generate(source, generated, lock, requested=None, *, object_tables=False, core_tables=False, analysis_tables=False):
+def generate(source, generated, lock, requested=None, *, object_tables=False, core_tables=False, analysis_tables=False,
+             aarch64_mc_tables=False):
     version = lock["ref"].removeprefix("llvmorg-")
     if requested is not None or os.environ.get("LLVM_TBLGEN"):
         candidate = str(requested) if requested is not None else os.environ["LLVM_TBLGEN"]
@@ -75,6 +84,24 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
         analysis_recipes = [("llvm/include/llvm/Analysis/" + definitions[0], action, "llvm/Analysis/" + name)
                             for name, action in tables]
         recipes += analysis_recipes
+    aarch64_recipes = []
+    if aarch64_mc_tables:
+        cmake = source / "llvm/lib/Target/AArch64/CMakeLists.txt"
+        if "llvm/lib/Target/AArch64/CMakeLists.txt" not in lock["files"]:
+            raise RuntimeError("unpinned AArch64 table recipe")
+        dependencies.add("llvm/lib/Target/AArch64/CMakeLists.txt")
+        text = cmake.read_text()
+        if re.findall(r"set\(LLVM_TARGET_DEFINITIONS (\w+\.td)\)", text) != ["AArch64.td"]:
+            raise RuntimeError("the pinned AArch64 table recipe changed")
+        found = {name: (action, extra.split())
+                 for name, action, extra in re.findall(r"tablegen\(LLVM (\w+\.inc) -gen-([\w-]+)([^)\n]*)\)", text)}
+        for name in AARCH64_MC_TABLES:
+            if name not in found:
+                raise RuntimeError(f"AArch64 recipe lacks {name}")
+            action, extra = found[name]
+            aarch64_recipes.append(("llvm/lib/Target/AArch64/AArch64.td", action, "llvm/lib/Target/AArch64/" + name,
+                                    None, extra))
+        recipes += aarch64_recipes
     for recipe in recipes:
         primary, action, destination = recipe[:3]
         td = source / primary
@@ -87,8 +114,10 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
         depfile = output.with_name(output.name + ".d")
         command = [str(tool), "-gen-" + action, "-I", str(source / "llvm/include"),
                    "-I", str(td.parent), str(td), "-o", str(output), "-d", str(depfile)]
-        if len(recipe) == 4:
+        if len(recipe) >= 4 and recipe[3]:
             command += ["-intrinsic-prefix=" + recipe[3]]
+        if len(recipe) == 5:
+            command += recipe[4]
         subprocess.run(command, check=True)
         for raw in depfile.read_text().replace("\\\n", " ").split(":", 1)[1].split():
             path = Path(raw).resolve()
@@ -103,6 +132,10 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
                                      for r in core_recipes}} if core_tables else {}),
         **({"analysis_outputs_sha256": {r[2]: hashlib.sha256((generated / r[2]).read_bytes()).hexdigest()
                                          for r in analysis_recipes}} if analysis_tables else {}),
+        # -gen-register-info also writes ...Enums/Header/MCDesc/TargetDesc.inc beside its output.
+        **({"aarch64_outputs_sha256": {
+            str(path.relative_to(generated)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted((generated / "llvm/lib/Target/AArch64").glob("*.inc"))}} if aarch64_mc_tables else {}),
         "tool": str(tool),
         "version": banner,
         "tool_sha256": hashlib.sha256(tool.read_bytes()).hexdigest(),

@@ -5,6 +5,7 @@
 <!-- J960_r26_001 -->
 <!-- J961_r27_001 -->
 <!-- J962_r28_001 -->
+<!-- J963_r29_001 -->
 # LLVM for native KUMO — bootstrap libraries and tools
 
 The first native bootstrap slice of PLAN/022 SH9. LLVM's `Support` and `Demangle` libraries
@@ -87,6 +88,12 @@ SH9-d10 adds 367 LLVM files (7,552,572 bytes): every ProfileData, FrontendHLSL, 
 BitWriter unit and recipe, Analysis's TableGen recipe and its two `.td` inputs, `llvm-as.cpp` and its
 recipe, and the measured header closure. libc++ gains the pinned `<cfenv>` header. Each fetched file
 was checked against the pinned tree. No LLVM port patch change is needed.
+
+SH9-d11 adds 114 LLVM files (1,818,415 bytes): every unit and recipe of the AArch64 MC libraries
+(TargetInfo, Utils, MCTargetDesc, AsmParser, Disassembler), MCDisassembler, CodeGenTypes and
+DWARFCFIChecker; the AArch64 target recipe and the `.td` files its MC tables read beyond SH9-d3's;
+`llvm-mc`'s two sources and recipe; and the measured header closure. That closure includes some
+CodeGen declarations the target's private headers name (headers only).
 
 ## The KUMO port (`kumo.patch`)
 
@@ -537,5 +544,55 @@ python3 scripts/metal-sh9-d10.py
 ```
 
 Textual IR to bitcode and back now runs entirely on KUMO. No optimizer pass pipeline, target code
-generator, machine-code emission, linker or native rustc/cargo yet. Next: the Passes/Transforms
-layers toward `opt`, or a first target (AArch64) MC layer toward a native `llvm-mc`.
+generator, linker or native rustc/cargo yet. Next: the Passes/Transforms layers toward `opt`, or
+a first target (AArch64) MC layer toward a native `llvm-mc` (SH9-d11, below).
+
+## The AArch64 MC target and native llvm-mc (SH9-d11)
+
+`build-aarch64mc.py` builds the AArch64 target's MC layer and `llvm-mc`'s closure: Support,
+Demangle, BinaryFormat, TargetParser, MC, DebugInfoDWARFLowLevel, MCParser, MCDisassembler (5),
+CodeGenTypes (1), DWARFCFIChecker (4) and AArch64Info (1), AArch64Utils (1), AArch64Desc (12),
+AArch64AsmParser (1) and AArch64Disassembler (2). That is 323 units in 15 libraries. `llvm-mc` needs
+neither Object nor Core, so this proof does not link them. Every component is retained whole;
+nothing is unbuilt (a recipe's `ADD_TO_COMPONENT` group membership is not a link), and the proof
+has no undefined symbols.
+
+- **Tables:** `gen-target-tables.py` (`aarch64_mc_tables`) generates the nine tables the MC layer
+  includes, from the pinned AArch64 recipe with matching LLVM 22.1.8 TableGen: asm matcher, both
+  asm writers (`-asmwriternum=1`), disassembler, instruction info, code emitter, register info,
+  subtarget and system operands. `-gen-register-info` also writes four side tables; all 13 outputs
+  are hashed. The CodeGen-side tables (ISel, calling convention, register banks) are not built.
+- **Config:** `gen-config.py` takes an MC target list for this component alone. It renders
+  `LLVM_TARGET(AArch64)`, the AArch64 asm parser and the AArch64 disassembler, as
+  `LLVM_TARGETS_TO_BUILD=AArch64` would. AsmPrinters, TargetMCAs, exegesis and the native-target
+  defines stay empty, because their libraries are not built. Every other component renders exactly
+  as before.
+- **Includes:** the target's sub-libraries get its top directory and generated-table directory on
+  the include path, as upstream's recipe gives them.
+- **Tool:** the builder links upstream `llvm-mc` (`llvm-mc.cpp`, `Disassembler.cpp`) with section
+  GC, expanding its `AllTargets*` groups to the AArch64 libraries
+  (10,042,288 bytes).
+
+The reference is the host's LLVM 22.1.8 `llvm-mc` (`make-mc-fixtures.py`). It assembles
+`mc-fixture.s` (integer and memory ops, writeback, `movz`, `adrp`/`:lo12:` and `bl` relocations,
+SIMD, a system register, a local branch, data with an absolute relocation) for `-triple=aarch64`,
+and disassembles that object's `.text` bytes. The proof covers:
+
+- The registry finds AArch64 for `aarch64-unknown-kumo` (`aarch64`, `arm64`, `aarch64_be` and the
+  rest registered), with an asm parser and backend.
+- In-process: the 13 instructions decode with the native disassembler, print as the host printed
+  them, and re-encode with the native code emitter to the same bytes with no fixups. An invalid
+  word is refused.
+- Native `llvm-mc` as a granted child on the volume assembles the fixture to the host's exact ELF
+  object, for `aarch64` and for `aarch64-unknown-kumo`. It disassembles the `.text` bytes to the
+  host's exact text, reports LLVM 22.1.8 with the AArch64 targets, and rejects an unknown mnemonic.
+
+```sh
+scripts/relibc-headers.sh
+python3 scripts/llvm-aarch64mc-smoke.py --run --tblgen /path/to/llvm-22.1.8/bin/llvm-tblgen
+python3 scripts/metal-sh9-d11.py
+```
+
+KUMO now assembles and disassembles AArch64 natively. Still open: an AArch64 code generator
+(CodeGen, SelectionDAG/GlobalISel, the AsmPrinter), the optimizer, a linker (`lld`) and native
+rustc/cargo.
