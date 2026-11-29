@@ -4,6 +4,7 @@
 <!-- J959_r25_001 -->
 <!-- J960_r26_001 -->
 <!-- J961_r27_001 -->
+<!-- J962_r28_001 -->
 # LLVM for native KUMO — bootstrap libraries and tools
 
 The first native bootstrap slice of PLAN/022 SH9. LLVM's `Support` and `Demangle` libraries
@@ -81,6 +82,11 @@ DIA), GSYM, BTF and Symbolize unit, their seven CMake recipes and the measured h
 Each fetched file's blob ID was checked against the pinned revision's tree. libc++abi gains one
 pinned unit, `cxa_thread_atexit.cpp` (see `toolchain/cxx/README.md`). No LLVM port patch change is
 needed.
+
+SH9-d10 adds 367 LLVM files (7,552,572 bytes): every ProfileData, FrontendHLSL, Analysis and
+BitWriter unit and recipe, Analysis's TableGen recipe and its two `.td` inputs, `llvm-as.cpp` and its
+recipe, and the measured header closure. libc++ gains the pinned `<cfenv>` header. Each fetched file
+was checked against the pinned tree. No LLVM port patch change is needed.
 
 ## The KUMO port (`kumo.patch`)
 
@@ -491,3 +497,45 @@ This is native reading and writing of debug information: no `llvm-symbolizer` or
 `llvm-dwarfdump` executable yet, no crash-time symbolization in the kernel or Sora, and no
 debug info produced by a native compiler. Next: ProfileData, FrontendHLSL, Analysis and BitWriter,
 the closure behind a native `llvm-as`.
+
+## BitWriter, Analysis and native llvm-as (SH9-d10)
+
+`build-bitwriter.py` builds 792 units in 26 libraries: SH9-d9's set plus ProfileData (21),
+FrontendHLSL (6), Analysis (125) and BitWriter (4). As in upstream's recipe, `ConstantFolding.cpp` is
+compiled with `-ftrapping-math`: constant folding relies on host FP exceptions to refuse invalid
+folds. The builder records per-unit flags and fails if that flag was not applied. Analysis's
+`analysis_gen` table (`TargetLibraryInfo.inc`, `-gen-target-library-info`) comes from its pinned
+recipe through `gen-target-tables.py` with the matching LLVM 22.1.8 TableGen. Every component is
+retained whole; nothing is unbuilt and the proof has no undefined symbols. The same builder links
+the unchanged upstream `llvm-as` (AsmParser, BitWriter, Core, Support) and `llvm-dis` with section
+GC, each with a 4 MiB main stack.
+
+The input is SH9-d7's `ir-fixture.ll` and the bitcode the host's LLVM 22.1.8 `llvm-as` makes from it.
+The fixture names its `source_filename`, so that bitcode does not depend on the input path. The
+proof covers:
+
+- In-process writing with use-list order preserved (as `llvm-as` does): deterministic, and
+  byte-identical to the host's bitcode.
+- Reading back: the native bitcode reads exactly as the host's bitcode does, and write, read, write,
+  read is stable. The reader upgrades an AArch64 datalayout (upstream AutoUpgrade adds the
+  `p270`–`p272` address spaces, as host `llvm-as | llvm-dis` does), so the expectation is the module
+  the reader makes from the host bitcode, not the text as written.
+- A two-module bitcode file with symbol and string tables, both modules listed and parsed.
+- Analysis: dominators, LoopInfo, ScalarEvolution's constant trip count (16) and TargetLibraryInfo
+  for `aarch64-unknown-kumo`.
+- The native tools as granted children on the volume: `llvm-as` writes host-identical bitcode,
+  `llvm-dis` turns it back into the same module, `llvm-as --version` reports 22.1.8 through a stdout
+  redirect, and malformed IR fails with a diagnostic on stderr.
+
+The runners build a private 48 MiB RAM FAT volume (mtools, as SH9-d7) holding `/AS.ELF` and
+`/DIS.ELF`, and check both tools' bytes after copying.
+
+```sh
+scripts/relibc-headers.sh
+python3 scripts/llvm-bitwriter-smoke.py --run --tblgen /path/to/llvm-22.1.8/bin/llvm-tblgen
+python3 scripts/metal-sh9-d10.py
+```
+
+Textual IR to bitcode and back now runs entirely on KUMO. No optimizer pass pipeline, target code
+generator, machine-code emission, linker or native rustc/cargo yet. Next: the Passes/Transforms
+layers toward `opt`, or a first target (AArch64) MC layer toward a native `llvm-mc`.

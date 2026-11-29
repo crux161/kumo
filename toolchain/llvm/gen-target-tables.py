@@ -2,6 +2,7 @@
 #J950_r16_001
 #J951_r17_001
 #J958_r24_001
+#J962_r28_001
 """Generate bootstrap LLVM tables with the pinned LLVM TableGen version."""
 import hashlib
 import os
@@ -24,7 +25,7 @@ OBJECT_TABLES = (
 )
 
 
-def generate(source, generated, lock, requested=None, *, object_tables=False, core_tables=False):
+def generate(source, generated, lock, requested=None, *, object_tables=False, core_tables=False, analysis_tables=False):
     version = lock["ref"].removeprefix("llvmorg-")
     if requested is not None or os.environ.get("LLVM_TBLGEN"):
         candidate = str(requested) if requested is not None else os.environ["LLVM_TBLGEN"]
@@ -59,6 +60,21 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
         core_recipes += [("llvm/include/llvm/IR/Intrinsics.td", "intrinsic-enums", "llvm/IR/" + name, prefix)
                          for name, prefix in re.findall(r"tablegen\(LLVM (Intrinsics\w+\.h) -gen-intrinsic-enums -intrinsic-prefix=(\w+)\)", cmake.read_text())]
         recipes += core_recipes
+    analysis_recipes = []
+    if analysis_tables:
+        # SH9-d10: Analysis's `analysis_gen` target, read from its pinned recipe. — TEAL
+        cmake = source / "llvm/include/llvm/Analysis/CMakeLists.txt"
+        if "llvm/include/llvm/Analysis/CMakeLists.txt" not in lock["files"]:
+            raise RuntimeError("unpinned Analysis table recipe")
+        dependencies.add("llvm/include/llvm/Analysis/CMakeLists.txt")
+        text = cmake.read_text()
+        definitions = re.findall(r"set\(LLVM_TARGET_DEFINITIONS (\w+\.td)\)", text)
+        tables = re.findall(r"tablegen\(LLVM (\w+\.inc) -gen-([\w-]+)\)", text)
+        if definitions != ["TargetLibraryInfo.td"] or tables != [("TargetLibraryInfo.inc", "target-library-info")]:
+            raise RuntimeError("the pinned Analysis table recipe changed")
+        analysis_recipes = [("llvm/include/llvm/Analysis/" + definitions[0], action, "llvm/Analysis/" + name)
+                            for name, action in tables]
+        recipes += analysis_recipes
     for recipe in recipes:
         primary, action, destination = recipe[:3]
         td = source / primary
@@ -85,6 +101,8 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
     return {
         **({"core_outputs_sha256": {r[2]: hashlib.sha256((generated / r[2]).read_bytes()).hexdigest()
                                      for r in core_recipes}} if core_tables else {}),
+        **({"analysis_outputs_sha256": {r[2]: hashlib.sha256((generated / r[2]).read_bytes()).hexdigest()
+                                         for r in analysis_recipes}} if analysis_tables else {}),
         "tool": str(tool),
         "version": banner,
         "tool_sha256": hashlib.sha256(tool.read_bytes()).hexdigest(),

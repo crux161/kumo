@@ -5,6 +5,7 @@
 #J959_r25_001
 #J960_r26_001
 #J961_r27_001
+#J962_r28_001
 """Build LLVM's bootstrap libraries (llvmorg-22.1.8) for native KUMO.
 
 The sources are the measured closure pinned in toolchain/llvm/SOURCE.lock; toolchain/llvm/kumo.patch
@@ -53,19 +54,23 @@ def units(source):
 
 
 def main(component="support"):
-    if component not in ("support", "binaryformat", "targetparser", "object", "mc", "process", "redirect", "core", "irreader", "objectfull", "debuginfo"):
+    if component not in ("support", "binaryformat", "targetparser", "object", "mc", "process", "redirect", "core", "irreader", "objectfull", "debuginfo", "bitwriter"):
         raise ValueError(f"unknown LLVM bootstrap component: {component}")
     full_object = component == "objectfull"
     # SH9-d9: the debug-info libraries link against Object's complete closure (SH9-d8). — TEAL
     debuginfo_library = component == "debuginfo"
-    object_closure = component in ("objectfull", "debuginfo")
-    irreader_library = component in ("irreader", "objectfull", "debuginfo")
-    core_library = component in ("core", "irreader", "objectfull", "debuginfo")
-    object_library = component in ("object", "objectfull", "debuginfo")
-    mc_library = component in ("mc", "objectfull", "debuginfo")
-    targetparser = component in ("targetparser", "object", "mc", "core", "irreader", "objectfull", "debuginfo")
-    binaryformat = component in ("binaryformat", "targetparser", "object", "mc", "core", "irreader", "objectfull", "debuginfo")
-    whole_closure = component in ("targetparser", "mc", "core", "irreader", "objectfull", "debuginfo")
+    # SH9-d10: BitWriter's closure (Analysis, ProfileData, FrontendHLSL) over SH9-d9's. — TEAL
+    bitwriter_library = component == "bitwriter"
+    debuginfo_closure = component in ("debuginfo", "bitwriter")
+    object_closure = component in ("objectfull", "debuginfo", "bitwriter")
+    irreader_library = component in ("irreader", "objectfull", "debuginfo", "bitwriter")
+    core_library = component in ("core", "irreader", "objectfull", "debuginfo", "bitwriter")
+    object_library = component in ("object", "objectfull", "debuginfo", "bitwriter")
+    mc_library = component in ("mc", "objectfull", "debuginfo", "bitwriter")
+    targetparser = component in ("targetparser", "object", "mc", "core", "irreader", "objectfull", "debuginfo", "bitwriter")
+    binaryformat = component in ("binaryformat", "targetparser", "object", "mc", "core", "irreader", "objectfull", "debuginfo",
+                                 "bitwriter")
+    whole_closure = component in ("targetparser", "mc", "core", "irreader", "objectfull", "debuginfo", "bitwriter")
     tag, label = {"support": ("SH9-d1", "LLVM Support"), "binaryformat": ("SH9-d2", "LLVM BinaryFormat"),
                   "targetparser": ("SH9-d3", "LLVM TargetParser"), "object": ("SH9-d4", "LLVM Object"),
                   "mc": ("SH9-d5", "LLVM MC"),
@@ -73,6 +78,7 @@ def main(component="support"):
                   "irreader": ("SH9-d7", "LLVM IR readers"),
                   "objectfull": ("SH9-d8", "LLVM Object closure"),
                   "debuginfo": ("SH9-d9", "LLVM debug info"),
+                  "bitwriter": ("SH9-d10", "LLVM BitWriter"),
                   "process": ("SH9-p1", "LLVM process launch"),
                   "redirect": ("P2c", "LLVM spawn redirects")}[component]
     parser = argparse.ArgumentParser(description=__doc__)
@@ -121,13 +127,14 @@ def main(component="support"):
         shutil.rmtree(generated)
     runpy.run_path(str(TOOL / "gen-config.py"))["generate"](source / "llvm/include/llvm/Config", generated)
     tablegen = (runpy.run_path(str(TOOL / "gen-target-tables.py"))["generate"](
-        source, generated, lock, args.tblgen, object_tables=object_library or mc_library or core_library, core_tables=core_library) if targetparser else None)
+        source, generated, lock, args.tblgen, object_tables=object_library or mc_library or core_library, core_tables=core_library,
+        analysis_tables=bitwriter_library) if targetparser else None)
     fixtures = (runpy.run_path(str(TOOL / "make-object-fixtures.py"))["generate"](
-        out / "fixtures", generated) if object_library and not debuginfo_library else None)
+        out / "fixtures", generated) if object_library and not debuginfo_closure else None)
     if debuginfo_library:
         fixtures = runpy.run_path(str(TOOL / "make-debuginfo-fixtures.py"))["generate"](out / "fixtures", generated)
 
-    if irreader_library and not debuginfo_library:
+    if irreader_library and not debuginfo_closure or bitwriter_library:
         ir_fixtures = runpy.run_path(str(TOOL / "make-ir-fixtures.py"))["generate"](
             out / ("ir-fixtures" if full_object else "fixtures"), generated)
         fixtures = {"object": fixtures, "ir": ir_fixtures} if full_object else ir_fixtures
@@ -147,12 +154,19 @@ def main(component="support"):
     objects = out / "objects"
     objects.mkdir(exist_ok=True)
 
+    special_flags = {}
+
     def compile_unit(path):
         rel = path.relative_to(source)
         obj = objects / (str(rel).replace("/", "_") + ".o")
         lang = cxx if path.suffix == ".cpp" else c
         driver = "clang++" if path.suffix == ".cpp" else "clang"
-        run([driver, *common, "-I", path.parent, *lang, "-MD", "-MF", f"{obj}.d", "-c", path, "-o", obj])
+        # Upstream's Analysis recipe: constant folding relies on host FP exceptions to refuse
+        # invalid folds, so this unit is compiled with -ftrapping-math. — TEAL
+        unit_flags = ["-ftrapping-math"] if rel.as_posix() == "llvm/lib/Analysis/ConstantFolding.cpp" else []
+        if unit_flags:
+            special_flags[rel.as_posix()] = unit_flags
+        run([driver, *common, "-I", path.parent, *lang, *unit_flags, "-MD", "-MF", f"{obj}.d", "-c", path, "-o", obj])
         return obj
 
     support_units, demangle_units = units(source)
@@ -168,11 +182,14 @@ def main(component="support"):
         component_paths.update({"AsmParser": "AsmParser", "BitReader": "Bitcode/Reader", "IRReader": "IRReader"})
     if object_closure:
         component_paths.update({"MCParser": "MC/MCParser", "TextAPI": "TextAPI"})
-    if debuginfo_library:
+    if debuginfo_closure:
         component_paths.update({"DebugInfoDWARF": "DebugInfo/DWARF", "DebugInfoCodeView": "DebugInfo/CodeView",
                                 "DebugInfoMSF": "DebugInfo/MSF", "DebugInfoPDB": "DebugInfo/PDB",
                                 "DebugInfoGSYM": "DebugInfo/GSYM", "DebugInfoBTF": "DebugInfo/BTF",
                                 "Symbolize": "DebugInfo/Symbolize"})
+    if bitwriter_library:
+        component_paths.update({"ProfileData": "ProfileData", "FrontendHLSL": "Frontend/HLSL",
+                                "Analysis": "Analysis", "BitWriter": "Bitcode/Writer"})
     for name, directory in component_paths.items():
         # Keep every unit from each pinned upstream component's source list. — KESTREL
         cmake = source / f"llvm/lib/{directory}/CMakeLists.txt"
@@ -190,6 +207,8 @@ def main(component="support"):
         library_units[name] = found
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         library_objects = {name: list(pool.map(compile_unit, paths)) for name, paths in library_units.items()}
+    if bitwriter_library and special_flags != {"llvm/lib/Analysis/ConstantFolding.cpp": ["-ftrapping-math"]}:
+        raise RuntimeError(f"Analysis per-unit flags not applied as upstream: {special_flags}")
     libdir = out / "install/lib"
     libdir.mkdir(parents=True, exist_ok=True)
     archives = [libdir / f"libLLVM{name}.a" for name in library_units]
@@ -211,27 +230,30 @@ def main(component="support"):
     native_tool = None
     native_depfiles = []
     native_tools = {}
-    if component == "irreader":
-        tool_source = source / "llvm/tools/llvm-dis/llvm-dis.cpp"
-        cmake = source / "llvm/tools/llvm-dis/CMakeLists.txt"
+    # Upstream tools linked unchanged against the built libraries: llvm-dis (SH9-d7) and, with
+    # BitWriter, llvm-as (SH9-d10). Hosted main has C linkage; the libraries keep the freestanding
+    # configuration. — TEAL
+    tools = ["llvm-dis"] if component == "irreader" else ["llvm-as", "llvm-dis"] if bitwriter_library else []
+    for tool_name in tools:
+        tool_source = source / f"llvm/tools/{tool_name}/{tool_name}.cpp"
+        cmake = source / f"llvm/tools/{tool_name}/CMakeLists.txt"
         required = re.search(r"set\(LLVM_LINK_COMPONENTS\s+([^)]*)\)", cmake.read_text()).group(1).split()
         if set(required) - library_units.keys():
-            raise RuntimeError("llvm-dis has unbuilt link components")
-        # Hosted main has C linkage; the libraries still use the freestanding configuration. — TEAL
-        tool_obj = out / "llvm-dis.o"
+            raise RuntimeError(f"{tool_name} has unbuilt link components")
+        tool_obj = out / f"{tool_name}.o"
         run(["clang++", *common, "-fhosted", *cxx, "-MD", "-MF", f"{tool_obj}.d", "-c", tool_source, "-o", tool_obj])
         native_depfiles.append(Path(f"{tool_obj}.d"))
-        native_tool = out / "llvm-dis"
+        native_tool = out / tool_name
         tool_script = runpy.run_path(str(CXX / "build-libcxx.py"))["stack_link_script"](out)
         run(["ld.lld", "-static", "--gc-sections", "--eh-frame-hdr", "-z", "noexecstack",
-             "-T", CXX / "eh-sections.ld", "-T", tool_script, f"-Map={out / 'llvm-dis.map'}", "-o", native_tool,
-             out / "crt0.o", tool_obj, "--start-group", *archives,
+             "-T", CXX / "eh-sections.ld", "-T", tool_script, f"-Map={out / (tool_name + '.map')}", "-o", native_tool,
+             out / "crt0.o", tool_obj, "--start-group", *archives, *([runtime_builtins] if runtime_builtins else []),
              layer / "lib/libc++.a", layer / "lib/libc++abi.a", layer / "lib/libunwind.a", libc, "--end-group"])
         runpy.run_path(str(CXX / "build-libcxx.py"))["set_stack_size"](native_tool, MAIN_STACK)
         if run(["llvm-nm", "--undefined-only", native_tool], capture=True).strip():
-            raise RuntimeError("unresolved symbols in native llvm-dis")
-        native_tools["llvm-dis"] = {"elf_sha256": sha(native_tool), "elf_bytes": native_tool.stat().st_size,
-                                    "link_components": required, "source": "llvm/tools/llvm-dis/llvm-dis.cpp"}
+            raise RuntimeError(f"unresolved symbols in native {tool_name}")
+        native_tools[tool_name] = {"elf_sha256": sha(native_tool), "elf_bytes": native_tool.stat().st_size,
+                                   "link_components": required, "source": f"llvm/tools/{tool_name}/{tool_name}.cpp"}
 
     smoke = TOOL / f"{component}-smoke.cpp"
     smoke_obj = out / "smoke.o"
@@ -254,8 +276,8 @@ def main(component="support"):
 
     # Record the measured LLVM inputs, and reject accidental use of an unpinned header. — KESTREL
     dependencies = set(tablegen["source_dependencies"] if tablegen else ())
-    if component == "irreader":
-        dependencies.add("llvm/tools/llvm-dis/CMakeLists.txt")
+    for tool_name in tools:
+        dependencies.add(f"llvm/tools/{tool_name}/CMakeLists.txt")
     if runtime_builtins:
         dependencies.add("compiler-rt/LICENSE.TXT")
     resource_roots = tuple(Path(run([driver, "-print-resource-dir"], capture=True).strip()).resolve()
@@ -289,7 +311,8 @@ def main(component="support"):
         "unbuilt_link_components": unbuilt,
         "whole_archive_components": list(library_units)[2:] if whole_closure else [],
         "gc_sections": not whole_closure,
-        "proof_scope": ("native DWARF, Symbolize, GSYM, CodeView/MSF/PDB and BTF" if debuginfo_library else
+        "proof_scope": ("native bitcode writing, Analysis, and upstream llvm-as/llvm-dis round trips" if bitwriter_library else
+                        "native DWARF, Symbolize, GSYM, CodeView/MSF/PDB and BTF" if debuginfo_library else
                         "complete Object linkage, generic binary factories, TextAPI and native indexed archives" if full_object else
                         "native ELF and archive readers" if object_library else
                         "generic MC data directives and DWARF low-level APIs" if mc_library else
@@ -298,6 +321,7 @@ def main(component="support"):
         "tablegen": tablegen,
         "fixtures": fixtures,
         "native_tools": native_tools,
+        "unit_flags": special_flags,
         "runtime_builtins": ({"archive": runtime_builtins.name, "sha256": sha(runtime_builtins),
                               "sources": ["compiler-rt/lib/builtins/clear_cache.c"]} if runtime_builtins else None),
         "units": {name.lower(): len(paths) for name, paths in library_units.items()},
@@ -312,8 +336,8 @@ def main(component="support"):
             CXX / "build-libcxx.py", CXX / "SOURCE.lock", libc, layer / "lib/libc++.a", layer / "lib/libc++abi.a", layer / "lib/libunwind.a", layer / "include/c++/v1/__config_site",
             *((TOOL / f"build-{component}.py",) if component != "support" else ()),
             *((TOOL / "gen-target-tables.py",) if targetparser else ()),
-            *((TOOL / "make-object-fixtures.py", TOOL / "object-fixture.S") if object_library and not debuginfo_library else ()),
-            *((TOOL / "make-ir-fixtures.py", TOOL / "ir-fixture.ll") if irreader_library and not debuginfo_library else ()),
+            *((TOOL / "make-object-fixtures.py", TOOL / "object-fixture.S") if object_library and not debuginfo_closure else ()),
+            *((TOOL / "make-ir-fixtures.py", TOOL / "ir-fixture.ll") if irreader_library and not debuginfo_closure or bitwriter_library else ()),
             *((TOOL / "make-debuginfo-fixtures.py", TOOL / "debuginfo-fixture.c", TOOL / "debuginfo-bpf-fixture.c")
               if debuginfo_library else ()),
             *((TOOL / "make-format-fixtures.py", TOOL / "format-fixture.c") if full_object else ()))},

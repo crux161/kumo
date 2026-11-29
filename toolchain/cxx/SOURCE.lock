@@ -6011,6 +6011,11 @@
       "git_blob": "402a52c741012d168a7ab0d3a839e7a765aee7e7",
       "sha256": "fc3b8339aed4af2fbc113ca0bf01160b914f55b5c97d8f53786ad0e6c76aab15",
       "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/libcxxabi/src/cxa_thread_atexit.cpp"
+    },
+    "libcxx/include/cfenv": {
+      "git_blob": "d7ea770297530c4fcca11a63f416538659740f1d",
+      "sha256": "85f07ebef1fd74c72f8f6d616af984a0ee2cbef9374c9501de3ade9bbba8c9e2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/libcxx/include/cfenv"
     }
   },
   "revision": "ca7933e47d3a3451d81e72ac174dcb5aa28b59d1"
