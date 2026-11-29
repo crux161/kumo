@@ -1,11 +1,8 @@
-<!-- J951_r17_001 -->
-<!-- J953_r19_001 -->
-<!-- J958_r24_001 -->
-<!-- J959_r25_001 -->
 <!-- J960_r26_001 -->
 <!-- J961_r27_001 -->
 <!-- J962_r28_001 -->
 <!-- J963_r29_001 -->
+<!-- J964_r30_001 -->
 # LLVM for native KUMO — bootstrap libraries and tools
 
 The first native bootstrap slice of PLAN/022 SH9. LLVM's `Support` and `Demangle` libraries
@@ -596,3 +593,51 @@ python3 scripts/metal-sh9-d11.py
 KUMO now assembles and disassembles AArch64 natively. Still open: an AArch64 code generator
 (CodeGen, SelectionDAG/GlobalISel, the AsmPrinter), the optimizer, a linker (`lld`) and native
 rustc/cargo.
+
+
+## Native AArch64 code generation and optimization (TASK/002, SH9-d12)
+
+`build-codegen.py` extends the shared builder through CodeGen, SelectionDAG,
+GlobalISel, AsmPrinter, the AArch64 code generator and the Transforms/Passes
+closure. Passes explicitly links CodeGen and GlobalISel, so its default<O2>
+proof cannot close as an independent Transforms-only library slice. The upstream
+`llc`, `opt` (including OptDriver) and `llvm-mc` sources are linked unchanged.
+The source and header additions extend the existing LLVM 22.1.8 pin.
+
+Every listed unit, including CodeGen's LiveDebugValues and AArch64's GISel
+subdirectories, is built. The separate `whole-closure.elf` link retains the
+complete component archives and must have no undefined symbols. The executable
+proof uses section GC to reduce boot memory. Both link maps and the complete
+closure's hash are retained. The rendered AArch64 asm-printer registration is
+exclusive to this component; earlier components keep their prior configuration.
+
+The matching TableGen reads the pinned multiline AArch64 recipes, including all
+four combiner selections, and OpenMP's declaration/implementation recipes. All
+inputs and generated outputs are recorded. The public native-target defines,
+TargetMCA and exegesis remain disabled.
+
+The private RAM FAT volume carries native llc, opt and llvm-mc. Two fixtures
+include loops, external calls and relocations. The proof first emits an AArch64
+ELF object through TargetMachine in process, then requires native llc's assembly
+and objects and native opt's default<O2> textual IR to match host LLVM 22.1.8
+byte for byte. Native llvm-mc must match the host reassembly of both generated assembly files.
+For the loop fixture, that object must also equal direct llc object emission.
+The debug fixture differs between direct emission and reassembly on the host too. Input comes from stdin so checkout paths cannot affect output.
+The host references explicitly use aarch64-unknown-none. The QEMU proof uses
+2 GiB for the two 71 MiB tools, llvm-mc and their private volume. Final SH9
+RAM and disk acceptance budgets remain open. The FAT32 fixture size follows the
+tool sizes, with 512-byte clusters. Profiling the large executables exposed
+fatfs image-window thrashing between FAT metadata and file data. The server now
+retains the image-base window beside its sliding data window, bounded to two
+16 MiB mappings, with the client window placed beyond both slots. Every write
+still reaches the authoritative granted VMO. Host tests cover alternating reads,
+unaligned image bases, window boundaries, tails and invalid offsets.
+
+```sh
+scripts/relibc-headers.sh
+python3 scripts/llvm-codegen-smoke.py --run --tblgen /opt/homebrew/opt/llvm@22/bin/llvm-tblgen
+python3 scripts/metal-sh9-d12.py
+```
+
+This closes TASK/002's tool gate only after both execution proofs pass. Native
+rustc/cargo, SMP and measured acceptance budgets remain SH9 gates. — KESTREL 2026-11-29

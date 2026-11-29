@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-#J950_r16_001
 #J951_r17_001
 #J958_r24_001
 #J962_r28_001
 #J963_r29_001
+#J964_r30_001
 """Generate bootstrap LLVM tables with the pinned LLVM TableGen version."""
 import hashlib
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 
@@ -33,8 +34,16 @@ AARCH64_MC_TABLES = (
 )
 
 
+AARCH64_CODEGEN_TABLES = (
+    "AArch64GenCallingConv.inc", "AArch64GenDAGISel.inc", "AArch64GenFastISel.inc",
+    "AArch64GenGlobalISel.inc", "AArch64GenO0PreLegalizeGICombiner.inc", "AArch64GenPreLegalizeGICombiner.inc",
+    "AArch64GenPostLegalizeGICombiner.inc", "AArch64GenPostLegalizeGILowering.inc",
+    "AArch64GenMCPseudoLowering.inc", "AArch64GenRegisterBank.inc", "AArch64GenSDNodeInfo.inc",
+)
+
+
 def generate(source, generated, lock, requested=None, *, object_tables=False, core_tables=False, analysis_tables=False,
-             aarch64_mc_tables=False):
+             aarch64_mc_tables=False, codegen_tables=False):
     version = lock["ref"].removeprefix("llvmorg-")
     if requested is not None or os.environ.get("LLVM_TBLGEN"):
         candidate = str(requested) if requested is not None else os.environ["LLVM_TBLGEN"]
@@ -85,7 +94,7 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
                             for name, action in tables]
         recipes += analysis_recipes
     aarch64_recipes = []
-    if aarch64_mc_tables:
+    if aarch64_mc_tables or codegen_tables:
         cmake = source / "llvm/lib/Target/AArch64/CMakeLists.txt"
         if "llvm/lib/Target/AArch64/CMakeLists.txt" not in lock["files"]:
             raise RuntimeError("unpinned AArch64 table recipe")
@@ -93,15 +102,24 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
         text = cmake.read_text()
         if re.findall(r"set\(LLVM_TARGET_DEFINITIONS (\w+\.td)\)", text) != ["AArch64.td"]:
             raise RuntimeError("the pinned AArch64 table recipe changed")
-        found = {name: (action, extra.split())
-                 for name, action, extra in re.findall(r"tablegen\(LLVM (\w+\.inc) -gen-([\w-]+)([^)\n]*)\)", text)}
-        for name in AARCH64_MC_TABLES:
+        found = {name: (action, shlex.split(extra))
+                 for name, action, extra in re.findall(r"tablegen\(LLVM (\w+\.inc) -gen-([\w-]+)([^)]*)\)", text)}
+        for name in (*AARCH64_MC_TABLES, *(AARCH64_CODEGEN_TABLES if codegen_tables else ())):
             if name not in found:
                 raise RuntimeError(f"AArch64 recipe lacks {name}")
             action, extra = found[name]
             aarch64_recipes.append(("llvm/lib/Target/AArch64/AArch64.td", action, "llvm/lib/Target/AArch64/" + name,
                                     None, extra))
         recipes += aarch64_recipes
+    if codegen_tables:
+        cmake = "llvm/include/llvm/Frontend/OpenMP/CMakeLists.txt"
+        if cmake not in lock["files"]:
+            raise RuntimeError("unpinned OpenMP table recipe")
+        dependencies.add(cmake)
+        for name, action in (("OMP.h.inc", "directive-decl"), ("OMP.inc", "directive-impl")):
+            if name not in (source / cmake).read_text():
+                raise RuntimeError("OpenMP recipe lacks " + name)
+            recipes.append(("llvm/include/llvm/Frontend/OpenMP/OMP.td", action, "llvm/Frontend/OpenMP/" + name))
     for recipe in recipes:
         primary, action, destination = recipe[:3]
         td = source / primary
@@ -112,7 +130,7 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
         output = generated / destination
         output.parent.mkdir(parents=True, exist_ok=True)
         depfile = output.with_name(output.name + ".d")
-        command = [str(tool), "-gen-" + action, "-I", str(source / "llvm/include"),
+        command = [str(tool), ("--gen-" if action.startswith("directive-") else "-gen-") + action, "-I", str(source / "llvm/include"),
                    "-I", str(td.parent), str(td), "-o", str(output), "-d", str(depfile)]
         if len(recipe) >= 4 and recipe[3]:
             command += ["-intrinsic-prefix=" + recipe[3]]
@@ -135,7 +153,7 @@ def generate(source, generated, lock, requested=None, *, object_tables=False, co
         # -gen-register-info also writes ...Enums/Header/MCDesc/TargetDesc.inc beside its output.
         **({"aarch64_outputs_sha256": {
             str(path.relative_to(generated)): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted((generated / "llvm/lib/Target/AArch64").glob("*.inc"))}} if aarch64_mc_tables else {}),
+            for path in sorted((generated / "llvm/lib/Target/AArch64").glob("*.inc"))}} if aarch64_mc_tables or codegen_tables else {}),
         "tool": str(tool),
         "version": banner,
         "tool_sha256": hashlib.sha256(tool.read_bytes()).hexdigest(),

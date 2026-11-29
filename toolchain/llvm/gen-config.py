@@ -2,6 +2,7 @@
 #J948_r14_001
 #J953_r19_001
 #J963_r29_001
+#J964_r30_001
 """Render LLVM's CMake config templates for native KUMO (aarch64-unknown-kumo).
 
 LLVM's CMake probes the host and writes llvm/Config/*.h; KUMO has no native CMake run yet, so
@@ -92,14 +93,16 @@ def render(text, values=VALUES):
     return "\n".join(out) + "\n"
 
 
-def generate(templates_dir, out, mc_targets=()):
+def generate(templates_dir, out, mc_targets=(), codegen_targets=()):
     """`mc_targets` (SH9-d11) enables targets whose MC layer is built: they appear in Targets.def,
-    AsmParsers.def and Disassemblers.def, as LLVM_TARGETS_TO_BUILD would list them. AsmPrinters,
-    TargetMCAs, exegesis and the native-target defines stay empty: their libraries are not built."""
+    AsmParsers.def and Disassemblers.def, as LLVM_TARGETS_TO_BUILD would list them.
+    `codegen_targets` also enables the built asm printers. TargetMCAs, exegesis and native-target
+    defines stay empty."""
     values = dict(VALUES)
     values["LLVM_ENUM_TARGETS"] = "".join(f"LLVM_TARGET({target})\n" for target in mc_targets)
     values["LLVM_ENUM_ASM_PARSERS"] = "".join(f"LLVM_ASM_PARSER({target})\n" for target in mc_targets)
     values["LLVM_ENUM_DISASSEMBLERS"] = "".join(f"LLVM_DISASSEMBLER({target})\n" for target in mc_targets)
+    values["LLVM_ENUM_ASM_PRINTERS"] = "".join(f"LLVM_ASM_PRINTER({target})\n" for target in codegen_targets)
     config = out / "llvm/Config"
     config.mkdir(parents=True, exist_ok=True)
     for template, name in TEMPLATES.items():

@@ -1,11 +1,10 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
-//j892
-//j924
 //j925
 //J944_r10_001
 //j929
 //J957_r23_001
+//J964_r30_001
 
 //! `fatfs` — the FAT-backed vfs handler core.
 //!
@@ -23,6 +22,7 @@
 extern crate alloc;
 
 pub mod block;
+pub mod image_window;
 
 use kumo_fatfs::{
     ChainCursor, DirEntry, DirLocation, FatVolume, FatWriteError, SectorReader, SectorWriter,

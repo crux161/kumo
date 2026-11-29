@@ -1,10 +1,10 @@
 #![no_std]
 #![no_main]
-//j892
 //j913
 //j917
 //j924
 //j925
+//J964_r30_001
 //! The resident `fatfs` server: the handler in this crate's library, wired to a
 //! `Channel` transport and a sector reader, as its module docs anticipated.
 //!
@@ -20,6 +20,7 @@
 //! sector and nothing outside the partition can be named.
 
 use fatfs::block::{BlockSectors, BlockTransport};
+use fatfs::image_window::{image_window, IMAGE_WINDOW_LEN, IMAGE_WINDOW_SLOTS};
 use fatfs::{
     dispatch_shared_bulk, BulkWindow, FatServer, SharedServer, Transport, MAX_SESSIONS,
     REPLY_BUF_BYTES, REQUEST_BUF_BYTES, SESSION_READ_ONLY, SESSION_READ_WRITE,
@@ -40,13 +41,11 @@ fn log_info(message: &[u8]) {
 
 kumo_rt::entry!(main);
 
-/// j917 (SH7-d3d): how much of the backing image is mapped at once. The image itself may be
-/// far larger (an opt-in image carries the 290 MiB rustc tree); [`MappedSectors`] slides this
-/// window over it, so the server's address space stays small and its `ReadVmo` client windows
-/// keep their room. Matches `drv-blk`'s old single-map ceiling.
-const WINDOW_LEN: u64 = 16 * 1024 * 1024;
-/// j925: where a `ReadVmo` client window is mapped, past the image window's whole range.
-const CLIENT_VA: u64 = VMO_VA + WINDOW_LEN;
+/// Keep the image-header/FAT window beside a sliding file-data window. Large LLVM
+/// tools otherwise alternate 16 MiB unmap/map operations for every read. — KESTREL
+const WINDOW_LEN: u64 = IMAGE_WINDOW_LEN;
+/// Client mappings stay beyond both image slots, including a short tail slot.
+const CLIENT_VA: u64 = VMO_VA + IMAGE_WINDOW_SLOTS * WINDOW_LEN;
 /// One request's window: `READ_VMO_MAX` plus the page its offset may start inside.
 const CLIENT_WINDOW_LEN: u64 = kumo_vfs::READ_VMO_MAX as u64 + 0x1000;
 /// j924: the image bootstrap's length flag for a mount-scoped (multi-session) server.
@@ -75,31 +74,31 @@ fn fail(message: &[u8]) -> ! {
 /// The backing store as mapped bytes. `base` is the byte offset of the FAT image inside the
 /// backing VMO, so the volume's LBA 0 is the image's first sector rather than the container's;
 /// `len` is the VMO's usable (page-rounded) length. j917: only a [`WINDOW_LEN`] window of the VMO
-/// is mapped at a time, at [`VMO_VA`]; an access outside it moves the window (one unmap + map).
+/// occupies each of two fixed virtual slots, keeping metadata mapped while data moves.
 struct MappedSectors {
     vmo: Handle,
     base: u64,
     len: u64,
     /// The VMO offset the window maps, or `u64::MAX` before the first access.
-    window_at: u64,
+    window_at: [u64; 2],
 }
 
 impl MappedSectors {
     /// Bytes `[offset, offset + n)` of the VMO, `n` clipped to the window that holds `offset`.
     /// `None` when the window cannot be mapped.
     fn at(&mut self, offset: u64, n: u64) -> Option<(*mut u8, u64)> {
-        let start = offset & !(WINDOW_LEN - 1);
-        if self.window_at != start {
-            if self.window_at != u64::MAX {
-                let _ = vmar_unmap(VMO_VA, WINDOW_LEN.min(self.len - self.window_at));
-                self.window_at = u64::MAX;
+        let (slot, start, map_len) = image_window(self.base, self.len, offset)?;
+        let view = VMO_VA + slot as u64 * WINDOW_LEN;
+        if self.window_at[slot] != start {
+            if self.window_at[slot] != u64::MAX {
+                let _ = vmar_unmap(view, WINDOW_LEN.min(self.len - self.window_at[slot]));
+                self.window_at[slot] = u64::MAX;
             }
-            let map_len = WINDOW_LEN.min(self.len - start);
             let status = vmar_map(
                 Handle(0),
                 self.vmo,
                 start,
-                VMO_VA,
+                view,
                 map_len,
                 (VmarFlags::READ | VmarFlags::WRITE).0,
             );
@@ -112,10 +111,10 @@ impl MappedSectors {
                 log_info(&line);
                 return None;
             }
-            self.window_at = start;
+            self.window_at[slot] = start;
         }
         let inside = offset - start;
-        Some(((VMO_VA + inside) as *mut u8, n.min(WINDOW_LEN - inside)))
+        Some(((view + inside) as *mut u8, n.min(WINDOW_LEN - inside)))
     }
 
     /// Copy VMO bytes `[offset, offset + out.len())` out, across windows. False past the end.
@@ -476,7 +475,7 @@ extern "C" fn main(
         vmo: Handle(vmo_raw as u32),
         base,
         len: map_len,
-        window_at: u64::MAX,
+        window_at: [u64::MAX; 2],
     };
     if mount {
         serve_mount(channel, disk);
