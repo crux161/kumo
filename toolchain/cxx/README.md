@@ -4,6 +4,7 @@
 <!-- J945_r11_001 -->
 <!-- J946_r12_001 -->
 <!-- J947_r13_001 -->
+<!-- J961_r27_001 -->
 
 Build the G7k tool cache and driver graph first, keeping the offline container:
 
@@ -98,6 +99,14 @@ handler and return control to the shell. The positive verdict appears only from
 the exit destructor. Every boot must reach login without a fault in its proof
 window; the existing two pre-proof QEMU board-UART faults remain the sole allowance.
 Logs, executable and input hashes are saved under `build/verification/sh9-b1`.
+
+SH9-d9 adds libc++abi's `cxa_thread_atexit.cpp` to this archive. `thread_local` objects with
+destructors register through `__cxa_thread_atexit`, which LLVM's `Parallel.cpp` needed first.
+relibc already provides `__cxa_thread_atexit_impl` and runs that list when a pthread exits, so
+the unit is built with upstream's `HAVE___CXA_THREAD_ATEXIT_IMPL` and forwards to it. Upstream
+defines the function only for Linux and Fuchsia; the staged copy also admits `__kumo__`, a
+one-anchor edit like `cxa_guard_impl.h`'s. The LLVM SH9-d9 proof checks that the destructors run
+at thread exit.
 
 This is the exception ABI slice, not the full libc++ runtime or a native compiler.
 Streams, filesystem, locale, dynamic loading, dynamic TLS destructors, SMP,

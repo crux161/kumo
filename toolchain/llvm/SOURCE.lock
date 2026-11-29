@@ -7216,6 +7216,2111 @@
       "git_blob": "291c6b58c8ed9ed2ff2cc970bbfc0b486cc338ec",
       "sha256": "ec5175561075845b7b16a92ad5ecdfd42a284de2736dd07e4ca7011b75c37709",
       "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/compiler-rt/lib/builtins/int_endianness.h"
+    },
+    "llvm/lib/DebugInfo/BTF/BTFContext.cpp": {
+      "git_blob": "412bd42ee0b67ab498d8ff23df6d42d4141c5d59",
+      "sha256": "8c01a013ea11f0168d6ad1b4422d49245139f3d8035d45264502f9d82b4728d2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/BTF/BTFContext.cpp"
+    },
+    "llvm/lib/DebugInfo/BTF/BTFParser.cpp": {
+      "git_blob": "4fc31a445603108680b328bf2fe387b4b03eb0ca",
+      "sha256": "4d2c568bfc75a57c6df029df9b84f8724a6598073cb8b348590af20c2d709fa9",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/BTF/BTFParser.cpp"
+    },
+    "llvm/lib/DebugInfo/BTF/CMakeLists.txt": {
+      "git_blob": "689470c8f23e8d1e63d1ec5f8b9e7b46daff1cdf",
+      "sha256": "f052f438a96621b9d708b680bb00678b61b43f758a870c9112513838d3d3aa70",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/BTF/CMakeLists.txt"
+    },
+    "llvm/lib/DebugInfo/CodeView/AppendingTypeTableBuilder.cpp": {
+      "git_blob": "aba55c536cf6dfb0ce2c1c8e7d320d691982746c",
+      "sha256": "c308ff1b3581430d4c989dc660782ce6080590e0faa65e92eabb4001ccc3abea",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/AppendingTypeTableBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/CMakeLists.txt": {
+      "git_blob": "48cbad0f6751a0d93936a006203d48de9e9fef09",
+      "sha256": "46544e34f4e3ff6201c707f50dbc55efacbd31411e874d6a32809606243724c5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/CMakeLists.txt"
+    },
+    "llvm/lib/DebugInfo/CodeView/CVSymbolVisitor.cpp": {
+      "git_blob": "9106c7e4292b3076fc77652061fbf225bc69d341",
+      "sha256": "02d2b2d1abbb5b5d10755498027c1d2fa96c4bdb3fd1d246127a2a51ad15d9af",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/CVSymbolVisitor.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/CVTypeVisitor.cpp": {
+      "git_blob": "3cafa3a93a0d26683f893a0a92b51bf15c4ab26a",
+      "sha256": "767c7afab9d95a66de0a943dbe5de9e5ac9eb64fe49c437b76bab42484cdb623",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/CVTypeVisitor.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/CodeViewError.cpp": {
+      "git_blob": "74803a3e495a9108ba892c195beb89d8095b42ca",
+      "sha256": "51dae1c345cae66c849b286c0fd300bc7ccaae1016a7c9d05bfc4c9dc7c3833f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/CodeViewError.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/CodeViewRecordIO.cpp": {
+      "git_blob": "0d0a357dce68e7b28003dfea3514a02c26af8880",
+      "sha256": "912125349121c93b7f7d0c32e10a50b41a0c8722fc926d7b15bb4c53a7958552",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/CodeViewRecordIO.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/ContinuationRecordBuilder.cpp": {
+      "git_blob": "3761263b283bce58ababfa97c2f0bfefc4529e0c",
+      "sha256": "373bd82fd4f74d1ad57f7ea8bf574a2397e99c5ff60d6f6be39f8e17ccd183d4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/ContinuationRecordBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugChecksumsSubsection.cpp": {
+      "git_blob": "30aa60b065bf0c64c7b5293933cf1d86aca20305",
+      "sha256": "f104478b162eb94ce4c8e554d4a83831b3d0efe328831d45c4c4fe498fa7759f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugChecksumsSubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugCrossExSubsection.cpp": {
+      "git_blob": "b48f57955db126becdbbe8ac8ce4b0d62b8440a0",
+      "sha256": "328222ed4b2ccb41dfa0c0d1e27ce9e47ba26caa4960518309baab298ded85bd",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugCrossExSubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugCrossImpSubsection.cpp": {
+      "git_blob": "c437c53b0481a6fdcd1b5ee9d4e97561e1dff151",
+      "sha256": "bd8c24ad7a8282357698744c49aa758a61452f44f8512770964ef0752fb1b9ac",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugCrossImpSubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugFrameDataSubsection.cpp": {
+      "git_blob": "bb3a838d3ec0c0c9bf5a4a94f34d9c084e1aa90a",
+      "sha256": "4fe5d59148499634122ad352889e0e9f9eb79c1078bddc40b15878779cffb02a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugFrameDataSubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugInlineeLinesSubsection.cpp": {
+      "git_blob": "620c9e53ad954f5363587f2745c1d322567c8d78",
+      "sha256": "b8fc61dd69aee28c1297f0868ef48a0e7dbbe52d2cd7866940ea3e2336063b5f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugInlineeLinesSubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugLinesSubsection.cpp": {
+      "git_blob": "28098373bf33f9e8815fd7ccf6d63db27b580ce2",
+      "sha256": "3dae35dc0f55aa88cd014238ee23085a74fb69512f91b20f50a29853f0b16011",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugLinesSubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugStringTableSubsection.cpp": {
+      "git_blob": "244f4855700bbb911c2ad725c6f9c29772109a17",
+      "sha256": "f1de7a93a88b80ffd4eb7c307b67bd91b4f2dd65c3ac2dab7167e3a14a18de26",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugStringTableSubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugSubsection.cpp": {
+      "git_blob": "01581181dfe08d23bb415b3fb2626e0c30543328",
+      "sha256": "d491d89e9e3d48cde122712cfa6ddb899619ce97285d1522a6247ea35f735fba",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugSubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugSubsectionRecord.cpp": {
+      "git_blob": "adc6cabd7da121f3a9e75f79403e6ae5d886a665",
+      "sha256": "3b27b265e3f2c1a5e2a0f8baa041bf61e9b62a6e55de1b29123948fec509b0af",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugSubsectionRecord.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugSubsectionVisitor.cpp": {
+      "git_blob": "346f97867962c3a8104a501d6cdb3e74e0f49092",
+      "sha256": "2e6be098b0b1234f7c0b52f2dafcc93415fd36d28f8e874c3bc2f566c46adfb4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugSubsectionVisitor.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugSymbolRVASubsection.cpp": {
+      "git_blob": "6fe72e84f4e7ccaee09aa212b92cb9185e40dbd5",
+      "sha256": "8feac3df79287574a8a6b25734f9eb1c3ef97f78d4c324488394005d400aca0c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugSymbolRVASubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/DebugSymbolsSubsection.cpp": {
+      "git_blob": "2b20b3e95db6fe5f47cb4820a3cf461fc0299858",
+      "sha256": "585b14997d6bf3de966cd6d895283c2c4aafe2af351cb94f152a883601987490",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/DebugSymbolsSubsection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/EnumTables.cpp": {
+      "git_blob": "1ff34bd27e36805e4c23d26bfa7071728cbd9915",
+      "sha256": "684e1b8785394f6555612822972d2dbdf259029b14c9c42d6c93227dcf3ff0fe",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/EnumTables.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/Formatters.cpp": {
+      "git_blob": "8c21764600b609a07452c3fb50cfe2dd9f8ca128",
+      "sha256": "a0b13df0d87653f06b71a756e97641dbaeeeb70c0cf55e640ea7b45a2f3e255a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/Formatters.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/GlobalTypeTableBuilder.cpp": {
+      "git_blob": "ecb23106b20215e3a80903a806c794aae052b34a",
+      "sha256": "fc5ea82afcdc09c486f83fef614e56ccffb5d21d8bc56679937aa06d2237b3d3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/GlobalTypeTableBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/LazyRandomTypeCollection.cpp": {
+      "git_blob": "23ab5344df1edfe6edc434f534778c87e2d305d9",
+      "sha256": "738b99085a89cab4f212c31b0c3bc8f4c0e06c63f6cd21e63eafa25508de6708",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/LazyRandomTypeCollection.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/Line.cpp": {
+      "git_blob": "53adc8cac511511e6966cb0a60bd1ba73a90b067",
+      "sha256": "35595dee1f1b1e8ebf07c6aae60fe8b8e9f7d6a9d8ed62f29739e1a8241d1185",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/Line.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/MergingTypeTableBuilder.cpp": {
+      "git_blob": "73a5df470ed72a5e9dcb3937f1c230f60ea10488",
+      "sha256": "00871155fffbf3b4b7ac53f8a6c57b8c0bf104869e3a1f0db56cbf5836da1891",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/MergingTypeTableBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/RecordName.cpp": {
+      "git_blob": "e06b036ede63ac7a7825af0f160ed1b4a97a6487",
+      "sha256": "0ee6f59b555508908a771326659b919ca1dab1f46ccfa78a9b5a7cefe6d12fc4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/RecordName.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/RecordSerialization.cpp": {
+      "git_blob": "032704478ffe8e8406a88fab3951411e184a1647",
+      "sha256": "900e7c22c4380c6b51e37268aa5f9724b5e81e6303f23187b85ee8a1a9212d93",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/RecordSerialization.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/SimpleTypeSerializer.cpp": {
+      "git_blob": "84a8f19fae514c2e8979df2de843b7f68bd0c036",
+      "sha256": "5300fe2e151034f14c45feb8862430873328a19aafab891475e329aac199b910",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/SimpleTypeSerializer.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/StringsAndChecksums.cpp": {
+      "git_blob": "81aa44fb2086f8fdfccd814e114a16e8ef752b53",
+      "sha256": "ad6f4b2e062032bae3f57266e898ac748127f63c0ef5a30a7af43965d2971fe9",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/StringsAndChecksums.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/SymbolDumper.cpp": {
+      "git_blob": "9cb3bca8d6e5effa99d9afa028090e9f40757b42",
+      "sha256": "2c8f9027b7697fff00e537d8f631a01b2bea4561b745a155fa8993c737ca2726",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/SymbolDumper.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/SymbolRecordHelpers.cpp": {
+      "git_blob": "d8b350bf26ba83a40b13f9694e4821d6a3ddfd95",
+      "sha256": "081cbbcce6fd49af0d4b0893dedda443a2971e961b000e1bf034db652b972bd8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/SymbolRecordHelpers.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/SymbolRecordMapping.cpp": {
+      "git_blob": "525343b90a3ae526cbf3bbcd7d89e077544a20cf",
+      "sha256": "fb763fa1af98b4743ff7e288c48cca16df739ae29d91818646c641bd04b5d715",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/SymbolRecordMapping.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/SymbolSerializer.cpp": {
+      "git_blob": "fa798d7b242d83750b1e21b9d833e5c12d5fffa1",
+      "sha256": "631f94bd2413547861193d6af3306d1ea5314e152a1c008c462ad56a1bbf4e66",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/SymbolSerializer.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/TypeDumpVisitor.cpp": {
+      "git_blob": "776676410e782b84a729306e4c5aa5b552efe2ff",
+      "sha256": "074247f5e2cedc2fd7a19f0fdcc177735c6c02a152f6a8e05815b8286ef3c997",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/TypeDumpVisitor.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/TypeHashing.cpp": {
+      "git_blob": "931a2cb358d9630a1159f42cea5e97583dfc4248",
+      "sha256": "f1df17ea21c16a59c179268c36576fd8f83f43c87dd105a98241ab2e4957c5df",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/TypeHashing.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/TypeIndex.cpp": {
+      "git_blob": "3aead9d50041254e4e011a4160b8f5676ca7e9d3",
+      "sha256": "1125a98a593333191d82104bd9440eb5affcfad5891a61b161a0942406eabd0e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/TypeIndex.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/TypeIndexDiscovery.cpp": {
+      "git_blob": "59e2a85c4d4c0bfe4e635c81501e15e5fa7f26fb",
+      "sha256": "2c5b706a5e90866577808ec7b39b32384afd2d5c0f7ef5f0c62b66bc694b7c57",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/TypeIndexDiscovery.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/TypeRecordHelpers.cpp": {
+      "git_blob": "046b660abfab998a4d993cf5fe6606d23c36f792",
+      "sha256": "e320fa4c228e83b47b1ede09a3dd1ec247d98e88f804c6b7bc49287a8cd59913",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/TypeRecordHelpers.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/TypeRecordMapping.cpp": {
+      "git_blob": "49b7df98957af32769dc8e39c8204b5f9e6c0ad9",
+      "sha256": "fba35609c58813c0a2820db2cbbf53cc30225ea321bbb827597615c8f290de39",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/TypeRecordMapping.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/TypeStreamMerger.cpp": {
+      "git_blob": "b9aaa3146c9cc4a99dd89dea7199937e4a4d9929",
+      "sha256": "97854cbcaded7a4b7c8d6135bfe96ac21ee935fb18f5d0022861b1251c1c4516",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/TypeStreamMerger.cpp"
+    },
+    "llvm/lib/DebugInfo/CodeView/TypeTableCollection.cpp": {
+      "git_blob": "e0aa80bd43097c0252b48ea58e004b5d620e5ccc",
+      "sha256": "8a9e855b37aad4db8f4dd9159f6fb784b1051a2e36dbb21312a3adb194d288e3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/CodeView/TypeTableCollection.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/CMakeLists.txt": {
+      "git_blob": "3755be256a305d73c8d7b9971042063bee8f9382",
+      "sha256": "7b3f5e9d87a62e5908e5590cb5d22cbf95b28531b764737cfc5c7974c9ca3593",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/CMakeLists.txt"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFAbbreviationDeclaration.cpp": {
+      "git_blob": "ecdbd004efadb493c411861e44f4265264cbcc67",
+      "sha256": "20358a0923cd7410ad93bbfcc51a50e5aabba3a7a095f25ae2b7a9f1e0a4e7a6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFAbbreviationDeclaration.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFAcceleratorTable.cpp": {
+      "git_blob": "e442b5182f6a43bc0cd07ae7447220aa2ca79111",
+      "sha256": "b4bc639c89b2503ddada41499f835f5c97d2a3cc3739a734be14762cd513e744",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFAcceleratorTable.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFAddressRange.cpp": {
+      "git_blob": "2d6c145f9237745dc82c33f2296661119a6647d6",
+      "sha256": "af17d700d1b429ec7b050541733040bbfb55fcd2e0213df03a2f9de425b759b2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFAddressRange.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFCFIPrinter.cpp": {
+      "git_blob": "4d879b69c387dae51fd0389f607076720090c1e4",
+      "sha256": "4d231a57243f7cf49260bce714625f4cab2587b4c29586447dee3cea8ea9242e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFCFIPrinter.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFCompileUnit.cpp": {
+      "git_blob": "30afa651ffc23a78449ab43497d30f56dbe5cdc3",
+      "sha256": "fec25285744b91bc2bf0261a2d4a0b6770a5b954cc4ee16fd17b471f873dd704",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFCompileUnit.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFContext.cpp": {
+      "git_blob": "41cea4530b990b7c17a70887acede6d699c487fa",
+      "sha256": "cea10040c9bae642bdc75805148df9595781447e8f8717a558684a8903f594d1",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFContext.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugAbbrev.cpp": {
+      "git_blob": "13ec7f54231eaf4888aa6dca7369f790774975f1",
+      "sha256": "da494e3850bbe5901e4f5da3d9c12508669dcc6b3e699d034dac66d2c2da77f7",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugAbbrev.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugAddr.cpp": {
+      "git_blob": "98eaf1a095d9f404f169173f1a739fddda377e89",
+      "sha256": "3953ce13575a2871ffeb7ae1919fdabc2e88769412677009ab3915de86581332",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugAddr.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugArangeSet.cpp": {
+      "git_blob": "f64c71efd87e14aa79926f2f7ec8f66d52e9faa2",
+      "sha256": "f00654cc32e5afa806ad87ed6a658c766f884cd44617e697aef0d11611d8c515",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugArangeSet.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugAranges.cpp": {
+      "git_blob": "b7ecc91bba98f2fcfe639887261f4a2e540a758d",
+      "sha256": "a9b8d3a13fda99b94830f013ca401bfcea858a7cdd5d4f45d6f4a4a134e8ecc6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugAranges.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugFrame.cpp": {
+      "git_blob": "c61f757aba793c7165fdf1dd68c0b935239aa162",
+      "sha256": "2ff624fc0d0d24c24810721427d59fd8edbfb90583fbf622f5809ccfad0e2e4c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugFrame.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugInfoEntry.cpp": {
+      "git_blob": "4f0a6d96ace9e26f0ed6d3de972ae7638922f9bd",
+      "sha256": "2a6c5ef848009b75a3979ab2f0b3fd8b9022860c43f93d770c7bc4e801243470",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugInfoEntry.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugLine.cpp": {
+      "git_blob": "e13fc3c9677d585266d863a266b67d5b09fe8f9c",
+      "sha256": "d93b021fc369b45b9c95d5ff742d1fce40a4173472557ae3d910c48e2bf0121d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugLine.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugLoc.cpp": {
+      "git_blob": "5bd2427da7d7364414dfbed3316aec19aed4cecd",
+      "sha256": "1a5fd70463863d9d277e14b0f14d93c9ab389e09802dca3f0a5ac827174d3db7",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugLoc.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugMacro.cpp": {
+      "git_blob": "4d52046ba9ba93acfcebc3643ce65ebf82b91312",
+      "sha256": "4d769a94285665d14111f8217b243c5bdd56284de4730025fbed743d342cf83f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugMacro.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugPubTable.cpp": {
+      "git_blob": "5031acdb54efcc19ccedf41eec737b036ebfd343",
+      "sha256": "c6302ff0aac6523d5f225f708c7cda1c2e68d319dc323be13715ae1c36ba2d5b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugPubTable.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugRangeList.cpp": {
+      "git_blob": "db01719bed599c1e613381142179f7b96d7c79a7",
+      "sha256": "7ab3865fbc87112415d1c9f0bfaa2aeb21fd259a02730da4eeb6cf93ed6625f5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugRangeList.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDebugRnglists.cpp": {
+      "git_blob": "b428c2adfe0b320a65ea50f1e9e85319bf8d7594",
+      "sha256": "1bfe83b889b2bb6ebce12bed66739476ee810c84ebf9b2f13db21cb162abfca8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDebugRnglists.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFDie.cpp": {
+      "git_blob": "cd8a2b305a0f9f909db54ec5ae2e6ff265f9f029",
+      "sha256": "9a44e4109070fc6f48643fd52e36b677a02098f4c1c07c815f4c50b938167f76",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFDie.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFExpressionPrinter.cpp": {
+      "git_blob": "fcd2316c30aef91c1c640dc56d9f7b8cb12e392a",
+      "sha256": "283cb397f17b3f674e8a488bb9244ee7085d1ae93ba0bfb5655736a668884d65",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFExpressionPrinter.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFFormValue.cpp": {
+      "git_blob": "bc4badc77138022001338de34ab088d5cc769ddf",
+      "sha256": "13d2f60480197fcbf834880400b2e65e96f161f10b1beb9f4d25219c2242217e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFFormValue.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFGdbIndex.cpp": {
+      "git_blob": "db6170c784f806e2932c301000a4299442e51157",
+      "sha256": "8f43dc71454c2d4897d10d4069a85ccbcbe43f36a2ea78c43c273311db0f164f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFGdbIndex.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFListTable.cpp": {
+      "git_blob": "b73dda3ff9ceaa3e9dbcb9ac2ea7a58afdb27c4c",
+      "sha256": "be94cb506b27763d5db1008a52ad392bb50d1870de20193f3dc586024cf4f49a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFListTable.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFLocationExpression.cpp": {
+      "git_blob": "1cf73a6667786e11f890159cabdf8f2150b38f61",
+      "sha256": "888743afce6b7bad20d47d7d0bc364f124b062197aea0b5200bd44289ed0c11d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFLocationExpression.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFTypeUnit.cpp": {
+      "git_blob": "fe16ca06132be787f2fcc336b81a0853bd6ecad5",
+      "sha256": "2597e4ecd5b74a903d6ae4fa4b79f13cbf3c07a6497732e9059f96aeeb166b0f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFTypeUnit.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFUnit.cpp": {
+      "git_blob": "b8fbdfc8c1d70589b2a3c563ee953ba384b1e48f",
+      "sha256": "965bab8ef267ae069f850068ba2c43f5263d21186ca5c3792460c48706c7fdd1",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFUnit.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFUnitIndex.cpp": {
+      "git_blob": "a4487e2dc21be112a4a35269a81cbcf6f356e53c",
+      "sha256": "226be769881fbcb33a570a5e66577ea8d9f24a307f8fb4e26055614bc41ea481",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFUnitIndex.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFUnwindTablePrinter.cpp": {
+      "git_blob": "bdcda266ea69d09eb226b11c3dd700ee591fd457",
+      "sha256": "46d2e8fedcffdbb7ba96172fd66f69cf6c679adff31794a06d68374900e28c52",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFUnwindTablePrinter.cpp"
+    },
+    "llvm/lib/DebugInfo/DWARF/DWARFVerifier.cpp": {
+      "git_blob": "693454e2499453d9f140d78ef6beb6dd8e5630a2",
+      "sha256": "692d271f93df20a80f4cd3acd588138e87a3513aad446c1c2f59918a0d3a4a3f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/DWARF/DWARFVerifier.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/CMakeLists.txt": {
+      "git_blob": "eb610a6b34f5191fcf9f64c3cb683d69774f35f9",
+      "sha256": "170b4100df137ce65a45a6ddd368a0148004127ddf9848cf3a551025ee4fd7f4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/CMakeLists.txt"
+    },
+    "llvm/lib/DebugInfo/GSYM/CallSiteInfo.cpp": {
+      "git_blob": "4af8d3044f4de9502a65b5181151e10b3af7a901",
+      "sha256": "e014700d4ad755d93df0d99dcdfa7b2c5a022b1cc9e00e76889a2e6f004fe573",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/CallSiteInfo.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/DwarfTransformer.cpp": {
+      "git_blob": "a326a01a75912df47c37bf0649296b156b0a4714",
+      "sha256": "10e9219a2bc2f6e25c98f619f00498b7f906726fde79ce3f794c0f6bca47115a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/DwarfTransformer.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/ExtractRanges.cpp": {
+      "git_blob": "6fe92bee9abee4b6451a05d9167e6e4093c1080e",
+      "sha256": "1ae990565c853d455230d374a7e1b6179d0bed0af688d20628a59a964a903d32",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/ExtractRanges.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/FileWriter.cpp": {
+      "git_blob": "b725f3ac74f5a8933fd0f6e182f6f39582564d2c",
+      "sha256": "810baafcc50cc7b47229531f0154fe5679ffd785a7e2ae1185107264875559cf",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/FileWriter.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/FunctionInfo.cpp": {
+      "git_blob": "b6dcaeb323f59a7e47661ca2e9099d6bba636852",
+      "sha256": "00de787dfce4bf1fe4a667bc25aceaf38b8c6510d9bc28bc348027c529e7f5b7",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/FunctionInfo.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/GsymContext.cpp": {
+      "git_blob": "62b4caa327d8790476fbffe8d0169260a05ce10e",
+      "sha256": "402bc8494b6a93c47fe1db6a543c2587646b853c4387aca9d1bced52fa6e869f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/GsymContext.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/GsymCreator.cpp": {
+      "git_blob": "d87cb4d2210a66f995eb008dc1a876076e64447a",
+      "sha256": "131afd7f14cbab62c6f4d9eeea138ca60e6fb866ca55ddfef6c02470832c89f2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/GsymCreator.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/GsymReader.cpp": {
+      "git_blob": "0a5bb7caaee8c9b89f3598deff34b67f5f011c7b",
+      "sha256": "7891360bec18c228187ca72a04df9cff8cfeef9f12d16e0aef9afe84d94d3483",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/GsymReader.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/Header.cpp": {
+      "git_blob": "0b3fb9c498949af7d130ee80090e0ce6073668ae",
+      "sha256": "fb0c0391e5b1292178db977617f098dd0db5ea711b5fda06a0b0365be68d63f0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/Header.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/InlineInfo.cpp": {
+      "git_blob": "251e51bb67eab6cd95085487e88c8c2e37b24f40",
+      "sha256": "9f2ca02c30a846116575ab2e24caa68a38f1460948d0202f694cfcd6afada024",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/InlineInfo.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/LineTable.cpp": {
+      "git_blob": "1c4e01a067d0d105657b82aae9d85efad288650e",
+      "sha256": "a527b5673461e9569bfc384443f28a7522b3cf771582f3c836a58f4010beeeef",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/LineTable.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/LookupResult.cpp": {
+      "git_blob": "f906284455ebde428a03dae5fcd764aa8d0dda21",
+      "sha256": "8b2fb4a4fdfe5ab665e1cc3e591496301e06d1da51e5a05c50405a2f190d4acc",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/LookupResult.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/MergedFunctionsInfo.cpp": {
+      "git_blob": "d2c28f38799d3eeefbcdd7d878f86c9b5fc1b2f8",
+      "sha256": "8ab8e88f3cea531539da5cd701ebdf301f1d68f59b936f44b85dd17b4dd7653e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/MergedFunctionsInfo.cpp"
+    },
+    "llvm/lib/DebugInfo/GSYM/ObjectFileTransformer.cpp": {
+      "git_blob": "122de4deea5dfd73cf1ab20a28d069616796f9fa",
+      "sha256": "b18b61b88d257c639b9ae8a02aa07522bde6f410435e5d87a95c342f730c55b5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/GSYM/ObjectFileTransformer.cpp"
+    },
+    "llvm/lib/DebugInfo/MSF/CMakeLists.txt": {
+      "git_blob": "20daa3c21e62f20c3f1a59187dfe90d865c58b28",
+      "sha256": "e11bc5134c0f47771b6aa943135431262225757fa13bc54adf0919499b20f5ae",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/MSF/CMakeLists.txt"
+    },
+    "llvm/lib/DebugInfo/MSF/MSFBuilder.cpp": {
+      "git_blob": "7890bcce6c7ca5eacbb6690bc617f3249076d148",
+      "sha256": "72243be7d8256d087277824e1c0a98b36ff75d7db0f9fa518b8ee1de7138f7e6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/MSF/MSFBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/MSF/MSFCommon.cpp": {
+      "git_blob": "fb4f0700059c4b8f45d7bb66844b5a0461c7dce1",
+      "sha256": "fa0a94ff0d4c804b139fbc1d16882f8c09bbf41c8850f68a578ef56ab49bba10",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/MSF/MSFCommon.cpp"
+    },
+    "llvm/lib/DebugInfo/MSF/MSFError.cpp": {
+      "git_blob": "dbd8648c4d41daf5be4def7c70b46b604f26ab7e",
+      "sha256": "2c6f67a90b8b1307d56ab97fa563fb2ef684a41b2739512ed6595b911c9a1220",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/MSF/MSFError.cpp"
+    },
+    "llvm/lib/DebugInfo/MSF/MappedBlockStream.cpp": {
+      "git_blob": "5ebb76994b31917c5c5efecbb62147a6416274a2",
+      "sha256": "74f7e22e576ca749118425972e58fed70b8f51d643e7ae70e03fa5214356e7e6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/MSF/MappedBlockStream.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/CMakeLists.txt": {
+      "git_blob": "b42fae41992e963c4208e59f7c9ae65c8263731c",
+      "sha256": "09ce1d99cca6ab222ed4fd8511cdff82fa64d26ed303c5fbea90c1391407f348",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/CMakeLists.txt"
+    },
+    "llvm/lib/DebugInfo/PDB/GenericError.cpp": {
+      "git_blob": "d6da2dd62140083e881159c12c0efb5d3a84f972",
+      "sha256": "0663858f51f411ab3235380fa1841ce4cdbf770860c236c30ea2dc9df39e86db",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/GenericError.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/IPDBSourceFile.cpp": {
+      "git_blob": "113ee04bab952a89681e30cd7725b93c297d9b52",
+      "sha256": "413563c668a76fca46f84e9a0fdd5c7859b9d9a9f802d93efbb66f85254836ad",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/IPDBSourceFile.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/DbiModuleDescriptor.cpp": {
+      "git_blob": "f27a645c770417c037cad8cdf0656a1f5f6e07ec",
+      "sha256": "acbb875b5eb0b04f2b765599804afc299c73a4c0407184886b8a54111ddd8ff0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/DbiModuleDescriptor.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/DbiModuleDescriptorBuilder.cpp": {
+      "git_blob": "c12ac38c2317f28fd512d2abccfa6705753ff501",
+      "sha256": "33e8201084aaad1b476fcedeb95f7923b90dcdf499f5c1d0a82fcf70cf528683",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/DbiModuleDescriptorBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/DbiModuleList.cpp": {
+      "git_blob": "d1b8c1b946a7c40813fb537604330fcec9f7be0b",
+      "sha256": "a3934fe03494d46cabb775569e7d46fe663d372aa4e5d2f8a69b6f2dd47044d3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/DbiModuleList.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/DbiStream.cpp": {
+      "git_blob": "1a22673340492eca3b17b63247855f6c0b428b9d",
+      "sha256": "70b51c255825a1b3cd895773b1117e78e00f9d9ce806b849deb536e1accb5aaf",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/DbiStream.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/DbiStreamBuilder.cpp": {
+      "git_blob": "ad3d09ae50e9c52b7338d6e906aef46fc38a85db",
+      "sha256": "e4fb6a6c6dc3f5aa315d4b3adc5528d2ab1f2ae2158031117570dfe5daa9cb77",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/DbiStreamBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/EnumTables.cpp": {
+      "git_blob": "c8df2c306a7624073dc1d85c783a2b6bc2e78705",
+      "sha256": "b55d1b38acb258388552d2852c75c8c3d6fb98308fcf36d34a0c720a6e0ef6ce",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/EnumTables.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/FormatUtil.cpp": {
+      "git_blob": "f7ff83c97edd7d12722f68e4108caa2977449795",
+      "sha256": "3158a06e6f5c1ecc6075667d5e9fa2c36905cab28e222d15ba1931507e94858d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/FormatUtil.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/GSIStreamBuilder.cpp": {
+      "git_blob": "1435374f2d688482c18548d837d584189d9fa576",
+      "sha256": "534d844a153e4ee0ca87c599d9e73ff73755d0179ca69cfc0d52ac7f79fa5ddc",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/GSIStreamBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/GlobalsStream.cpp": {
+      "git_blob": "8f0d7def2e1880630779cb6a41a99c48b6725fac",
+      "sha256": "0645bc5f709fa1d07422b3de590a7567ac3f96e3ef7907ea0b32130ba865e0ba",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/GlobalsStream.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/Hash.cpp": {
+      "git_blob": "7fb6b4bd5d31e373c37f04e2f095f6c861d89846",
+      "sha256": "bc844eb75360000a1087414697d2ac5d0ca7338a7b7a0a75b6c147465c4498c0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/Hash.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/HashTable.cpp": {
+      "git_blob": "030a59821914fd6ee9e7ad079efbe9d85349c12d",
+      "sha256": "86693332e8f0f23fdf0ce0abb1c6e57bfe577b85107188505fd863827e692a11",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/HashTable.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/InfoStream.cpp": {
+      "git_blob": "de16241bb21ac671840d63709386e7b42e313c6e",
+      "sha256": "deabcd94ccc3a51012ee293dbd5c41edd7dc944e4b1b58c16b0dfe9f0a6640a8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/InfoStream.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/InfoStreamBuilder.cpp": {
+      "git_blob": "fa77ded0db7ff07dd18d10f7641d13af4f312c11",
+      "sha256": "db69fb4ea513a033ead5d12fec032ce0389e3fc3d8d828989b8e5f3ad64c8f6b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/InfoStreamBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/InjectedSourceStream.cpp": {
+      "git_blob": "841068c77d480f48ae98421e4bfe1a117e9ae718",
+      "sha256": "d77984471af3e1621564cc528a1354c1f44a61d72b9241db329bf0682facb004",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/InjectedSourceStream.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/InputFile.cpp": {
+      "git_blob": "49be0edc33a1084c65d995fe42985536b61df9a9",
+      "sha256": "baa39b6a682312e75b3f5d6d0e5c16c5a3208b58505ef0cce05d14d142a997f0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/InputFile.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/LinePrinter.cpp": {
+      "git_blob": "dbc77b155d5aeb62ad8277a384f5b8a0208f2ee0",
+      "sha256": "7e03326aee584ffb763ce1dbbcdd08d717c70498a6ff3637406bc14932449542",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/LinePrinter.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/ModuleDebugStream.cpp": {
+      "git_blob": "125733115e4ae66fdd586a19751a5ec02e1a3042",
+      "sha256": "971e503c1c16be7c5b9a5c25bc28dd0d22dd5b99f7f8a07046cc14d159b1d54f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/ModuleDebugStream.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NamedStreamMap.cpp": {
+      "git_blob": "f5bed785b02b9ccd653117c031cb8ec7a732b0e7",
+      "sha256": "060c6e871298c6e7c1edc1caaaa90febd028c9ddb941ced4ba512beb7d76325a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NamedStreamMap.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeCompilandSymbol.cpp": {
+      "git_blob": "d24364312b31ce97420cdc5eb667e0a7294763a0",
+      "sha256": "1113c7e3b9cc42e10ff594ca298668fac826f186f247afab2edc9725e31e4039",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeCompilandSymbol.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeEnumGlobals.cpp": {
+      "git_blob": "9ac7eec6945b90fd41a6c6f1a35697612b8ae5b3",
+      "sha256": "8e63f0f2e0ee7502035b2ed7500e1bb185a6c677e2e781d0ee4f0fb2e2841d4e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeEnumGlobals.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeEnumInjectedSources.cpp": {
+      "git_blob": "96ade1b5137fff30c651abde63408814ad756fe2",
+      "sha256": "361f4a466600dedd9e79b84d24e1c64085ffff803a32ecf31d6559b4a0650619",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeEnumInjectedSources.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeEnumLineNumbers.cpp": {
+      "git_blob": "607719a997cc8fb203c9a3d4cba4067f523c3b73",
+      "sha256": "0555f76dbd19fb1e0d4ee2c47a8d59b220692fad1c288f1eef48e211ec60b8e5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeEnumLineNumbers.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeEnumModules.cpp": {
+      "git_blob": "7108b8efff83117050eaf005802e23afa293d97c",
+      "sha256": "31c3016d36829e82bce3f051d3f971bcb07b27084ffcd672c61bc92d36c17d5a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeEnumModules.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeEnumSymbols.cpp": {
+      "git_blob": "63bdb862f54b6b75a16f766be4c1b259a0d9ba0d",
+      "sha256": "83a0ac3f54d1d8d3cd5089f420a1184779278854299f3837a6517a8eaf6ec68c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeEnumSymbols.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeEnumTypes.cpp": {
+      "git_blob": "688d499d3eec94f669d7ecf9bf86b07c79f03d16",
+      "sha256": "141e34d400c0484bc0f22c01740e9fe743215704938e2bcc7139eba646dd6005",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeEnumTypes.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeExeSymbol.cpp": {
+      "git_blob": "8571ca632f52bd6225c48f7e81ad4e2f3dda6a9b",
+      "sha256": "7f5cb50d669f03c5b67becd59a9323b14398c9146cfc676f4d8eafa94bb4dfaa",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeExeSymbol.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeFunctionSymbol.cpp": {
+      "git_blob": "b1caa5add5b33de219f566fca1185e26beba6ee9",
+      "sha256": "9436641bbb0d6e6eeb3e96a9ea10456812c14c19f809537d4be62b80f68ce67c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeFunctionSymbol.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeInlineSiteSymbol.cpp": {
+      "git_blob": "dba00b451ef6327e4109638f0b7d380da45a8f9d",
+      "sha256": "c1b86c79211b87b8b0ef81a407fc2010a65237ba868af162c94504da2c4df182",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeInlineSiteSymbol.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeLineNumber.cpp": {
+      "git_blob": "aa7d6ac6f29d9f262330e1d49ddd1f503c8fae89",
+      "sha256": "4fcc84a4b37d92c557c2530df640c7282d78da51bad76f168ac15a5df739309e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeLineNumber.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativePublicSymbol.cpp": {
+      "git_blob": "339af61080099bf1be2cdb3eec48c98a0a207c7f",
+      "sha256": "aa293dd5dc0d84853c8d8d5ec401d3bb03670d93c5e60118fa24cfc47b0221ef",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativePublicSymbol.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeRawSymbol.cpp": {
+      "git_blob": "89f9f9836fec1db6814655508c6eb984cc4b4235",
+      "sha256": "ad7d9e6f786fc6399ccf8d1a163f8573cd29eea440d84f980197dba98f11482b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeRawSymbol.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeSession.cpp": {
+      "git_blob": "49674b4c32de0d9c85ba484680feef99ce4a77ba",
+      "sha256": "8a9d9d804dc2ede0f8c7f7411a7f200ee4eab97a7ff5491322be5aed0a446f38",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeSession.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeSourceFile.cpp": {
+      "git_blob": "89b1614ba2af1f89e70a6a16acf3e55b9a0588bf",
+      "sha256": "0be45144cf9ea1d18089225adccf076b8c38c7e11c618691ff9f1677b769b523",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeSourceFile.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeSymbolEnumerator.cpp": {
+      "git_blob": "a6e8cbf71548180ae3c5bd224fd192d6e62c3a2e",
+      "sha256": "254ed7ec6b983cfe63da30c9bef262339eb2d4bf2569758d6cedc8f0b7cfbc99",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeSymbolEnumerator.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeTypeArray.cpp": {
+      "git_blob": "22d2bed8b983cc591811656540d213e7b0c3787b",
+      "sha256": "bb1c01858b2dc03314b806cc631f9b11ea0ec18c3edff07db1223095a6f19505",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeTypeArray.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeTypeBuiltin.cpp": {
+      "git_blob": "80f892c7b1188f9dbd94bc851a4d2b70fe469d37",
+      "sha256": "705a4a47c8cbf8962d1febf8de7d0f4190e43e001152b5360a3403a651de536d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeTypeBuiltin.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeTypeEnum.cpp": {
+      "git_blob": "eb6f7fe710dd9430018d50e435eb15bcab7bd2b4",
+      "sha256": "c8bb4c2af5f56b3fb4864ad3381ae36e801617271cf96935fe445c6fc11338f6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeTypeEnum.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeTypeFunctionSig.cpp": {
+      "git_blob": "7db3f1c63128872c2a9f79a476d407734385c92f",
+      "sha256": "245a7f90a40fe142d108662984d575a5c595afe1922c96b1b34d70b8cfa9b7ab",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeTypeFunctionSig.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeTypePointer.cpp": {
+      "git_blob": "14b903ccef5ab2b0d3d578d2ccf3ac9002f684e2",
+      "sha256": "84438f13fe6127add4cec3af272d871d87a0aca89d0e8a1f4f56c3616c693b0f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeTypePointer.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeTypeTypedef.cpp": {
+      "git_blob": "11cd349b72ca0d3fc126ef33c518afa35deb0da1",
+      "sha256": "0b650965e3c64339e88fc3c99ce5f0158f4e5e624933f3e70271f11f837f82f4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeTypeTypedef.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeTypeUDT.cpp": {
+      "git_blob": "c69cca166f0413d6d09950874d26fdef64e82e20",
+      "sha256": "2a4f0e48468435a62fe1822a05f69b2402c1543b20fd87b20f7de0bc62f802f5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeTypeUDT.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/NativeTypeVTShape.cpp": {
+      "git_blob": "51ba293ccee02ff414add852aa179caf103ee852",
+      "sha256": "cb66b205de01a59ce7ef7ea5a05d75f0d5930613be7ff199185f7763a19f6e0b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/NativeTypeVTShape.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/PDBFile.cpp": {
+      "git_blob": "0232cae6e3897959d45aa7f654d134228c3dd39c",
+      "sha256": "d2a1e904a8f4091209bdf420b19696f54bb967df046662a2d9cd9f1e73371f35",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/PDBFile.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/PDBFileBuilder.cpp": {
+      "git_blob": "77fa9d38822ae451a0156c460cb860ce474ca07b",
+      "sha256": "8f1e00c2217e216971a22f16327750bea7ac47bafbc730dc4c8f84d827174216",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/PDBFileBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/PDBStringTable.cpp": {
+      "git_blob": "5bd12f50f1d790a028b299838f8756b2725872cf",
+      "sha256": "3fdcf735f32e52f6268fd2e5125f46686119df616e2e8354c284dea3b6928fd2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/PDBStringTable.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/PDBStringTableBuilder.cpp": {
+      "git_blob": "c82edd9c330d29b9caa195b56e3979653e557cde",
+      "sha256": "8705254fd7fd780dd772f621d40a6a3b69c6bc7a33ef4b25dbcb67e90b13bdbe",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/PDBStringTableBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/PublicsStream.cpp": {
+      "git_blob": "0453eea26605be4bebfe78e09d582708d089cb2b",
+      "sha256": "cbc4eb8812a5e044f30f8d5f0e7284578c80d4ddfe2551cea8d4ab27fa3888fe",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/PublicsStream.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/RawError.cpp": {
+      "git_blob": "31320288a603089bc593272bf5311efb718b3d61",
+      "sha256": "69ef7ebc4bdb1bfbf0fb46b70fff41077344e179546f406bc623552034bddef3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/RawError.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/SymbolCache.cpp": {
+      "git_blob": "535893b3f1a4cc0652f1e980441b6e0a0eeccb58",
+      "sha256": "33ba08ffe249f06ad8d92106e6f3c05f4131b9b9a6b908f5c48c2db4a80ba8c6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/SymbolCache.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/SymbolStream.cpp": {
+      "git_blob": "5dd636f326b74c0e88b2a051df0638931461a5b5",
+      "sha256": "dfac723ca41c7248b2b08a02f8dffc3e600264818509a5e5fff25dd9370d052a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/SymbolStream.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/TpiHashing.cpp": {
+      "git_blob": "941ce78027a2136046744af0c4fed222c5d6c5d6",
+      "sha256": "43c1b69266881b90b3f5335413214b1bde6bb5570ea528618bbf118a113410ee",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/TpiHashing.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/TpiStream.cpp": {
+      "git_blob": "ff5ae400201c76f44d6beaa7bd1bbf99fafbb770",
+      "sha256": "6bc39d4609d85a6fdac83fbd21f560c290cd6b9d4e21906bcfa80db7e7fa28b8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/TpiStream.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/Native/TpiStreamBuilder.cpp": {
+      "git_blob": "a33f147ffd051ade75b62035c1c2869aa658e71d",
+      "sha256": "e40225c9c1582988a378a0214b8ce5525330ea7f58cf0b2f39e3753d9b25edb7",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/Native/TpiStreamBuilder.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDB.cpp": {
+      "git_blob": "d106ba8fefc1639ae8ccd79b2c87b390d2d69de4",
+      "sha256": "e990782e15e797ae57768e5f285913a063c7d79508e2d56aa0e06780a9ae0510",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDB.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBContext.cpp": {
+      "git_blob": "5fff484a7302f1dd40d1e65631a8e588f9205a67",
+      "sha256": "04d748b75ab7cc3fbc098c2c2cfa4b1b430358e51dc1872d8114e54d4c62be6e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBContext.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBExtras.cpp": {
+      "git_blob": "cb8afabec0db36d7658d8dd2430024d6c1f9dc88",
+      "sha256": "3838d6d159756100bc5862a49976b6e37fe0173dbbd0e03d29ec6ba3ba3470f6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBExtras.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBInterfaceAnchors.cpp": {
+      "git_blob": "d51091d80933087ccebcfe8d08c084779524dada",
+      "sha256": "5cdcb3bc566dfbc658ccfef492a40a42ae2391d5f50ba4804ac6e99271eba369",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBInterfaceAnchors.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymDumper.cpp": {
+      "git_blob": "0956a32f4a4976149ef3b648c37f07b4b47766eb",
+      "sha256": "d9a0bc4f1a60393fa7751a53d04db71d0ca0e27080a43601427a093e595280cd",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymDumper.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbol.cpp": {
+      "git_blob": "4eb5af9bd292108c1ad21d140d163eee524dc777",
+      "sha256": "ee3227744980a1a27df016706570ab2f51a7f28dff226e2c36a017bceac9dfdd",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbol.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolAnnotation.cpp": {
+      "git_blob": "089f4de0f4227bd3ddb18dd0ed4fa1ee771f38bc",
+      "sha256": "69d802a9902d7d7f5f2ef3b1e6f7ac5d79e17bc3c1bdaae4000c4d877b5e70cc",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolAnnotation.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolBlock.cpp": {
+      "git_blob": "49ee4937521b908ee0f99a77630dc2a6b8a3ee4e",
+      "sha256": "4178b976913172b0080806951cc0bdf58dfdf2901887103e45061582ce756711",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolBlock.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolCompiland.cpp": {
+      "git_blob": "08e8e5f9e0ed11a950f32cfd2ddab77a7a63d268",
+      "sha256": "9bd6d44ba0c3562d5844e5524eeb35adfbb441288bc36306fa5f150d45d53ae4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolCompiland.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolCompilandDetails.cpp": {
+      "git_blob": "f775ac949cd82f6589ac3ef0c4528a125bbda1e2",
+      "sha256": "d365c4150f533d59b8be9acf432687be8e56a4d16f2a8b0171628b5fdeb713fc",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolCompilandDetails.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolCompilandEnv.cpp": {
+      "git_blob": "2c2ed59c1726a76ddc2d6d87056d0920574275cf",
+      "sha256": "065620e8d2f9cdbe0eeeda4affaa18fada983097038569cb022e81c9ce5c9a70",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolCompilandEnv.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolCustom.cpp": {
+      "git_blob": "405b07c2b6890bd60f3e5dd47df5852d828b7f81",
+      "sha256": "f972b12e80681d4e7e051901de46d4399cb74329c3a28e96b70b2cffd4385d37",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolCustom.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolData.cpp": {
+      "git_blob": "c604b5cd3a6ab7576fc41b9e8e6f479362e71ecc",
+      "sha256": "3c00a9f73828f7719fd558d5afb788ce7a3d18e27d0ad2746dde33cacac0f059",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolData.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolExe.cpp": {
+      "git_blob": "3887c23b18ef314ad05657d87acdcc77b9e6ed76",
+      "sha256": "70c6fed85d4a6a05c7b0fdf1c7288e3a08f854f00f123b5509a5ebb629010cd4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolExe.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolFunc.cpp": {
+      "git_blob": "beb9197fe055de1eefcac1166d66f64f3aa31b2c",
+      "sha256": "0f04dd38419469938e43a314734c1dd7d964db17f4f69c127d67e7b60716f777",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolFunc.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolFuncDebugEnd.cpp": {
+      "git_blob": "5c72e3f62121358bd443055a6bd125e7968eec69",
+      "sha256": "e474eed69d189fecfbd234ee95e5450f754a6b9ad13b682d10f02e43eb62df63",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolFuncDebugEnd.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolFuncDebugStart.cpp": {
+      "git_blob": "6cb1e0851cb1d0ccb3aa9edb3ec7708dcb268115",
+      "sha256": "4de67228c99b1156ab03b6d0f6abcf26040881b328d940d29576434118fc99ad",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolFuncDebugStart.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolLabel.cpp": {
+      "git_blob": "896719a6a8e2e8021177d51c99cfb468cd048124",
+      "sha256": "1cb6f78238708f2b983e6fafe64b77c6274fc2098161150adea2bc8a62ce3d63",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolLabel.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolPublicSymbol.cpp": {
+      "git_blob": "cb1802f3fe48166830bebece51ba63f07864bd55",
+      "sha256": "0a32feaee6c13f4b19d84c030e4fec1a7daee6f2430da8bd54bf637e6cc5f584",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolPublicSymbol.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolThunk.cpp": {
+      "git_blob": "42502a55ef76141b4f6d546fa1ea9e6a2950c022",
+      "sha256": "e31416f06947802073b6e676b4bde4f88b3d1b686db2623e2ca8dda20e312259",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolThunk.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeArray.cpp": {
+      "git_blob": "bb4eb43f22e5f6904f49f1886a4c93bd8525328c",
+      "sha256": "fce0ec17577de3d41887e3991d8b6f8442d49d52591ea7c512d85b318fa6978f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeArray.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeBaseClass.cpp": {
+      "git_blob": "50c648d1cd2e150725c41de592089c86d38aa3e5",
+      "sha256": "65568e3f9e60c4f2a0309147ab30eaccb52cccd11f900f0ef24439ee7f28a24f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeBaseClass.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeBuiltin.cpp": {
+      "git_blob": "7c8ef18f126ddcc9b711c880b8d6cb8b04e69f85",
+      "sha256": "a1a01db329655dd17a2cf1ab15172c027a225205a8facd141e18172565e87307",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeBuiltin.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeCustom.cpp": {
+      "git_blob": "a616b4e26cb17671340e01557d5683f1b2f70351",
+      "sha256": "dda3e34b7219a92e582250004fbba26e82cd46068a2fba013aa6dcf3ba2dee6a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeCustom.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeDimension.cpp": {
+      "git_blob": "2828ce4df3f8085b33b699ea0b71aff088ba2bee",
+      "sha256": "34adba94035e925bddc4f096c5935ba4b2677fe1bfe9831affd82091f7a61ef4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeDimension.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeEnum.cpp": {
+      "git_blob": "db8ca327da1e23b4fb2becf0cb963018b4e412f5",
+      "sha256": "05e553954168417e0b911a18ccd477dfd022eb85d657b71c5d744f9bd740cc59",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeEnum.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeFriend.cpp": {
+      "git_blob": "d4bd9996d78627a4458c4d12018b57ba79e5a776",
+      "sha256": "8dd9e82707bbfbfd379008f59e8e5200d5b032a01ea9a590bb1b4efba103ff7e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeFriend.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeFunctionArg.cpp": {
+      "git_blob": "acda57f44e335a64f3a2314d3aa0e17d91d4bc22",
+      "sha256": "4adcb3eb3b07ffc48847fb6a262df845936c2e23598205a38f28b509a75176d4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeFunctionArg.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeFunctionSig.cpp": {
+      "git_blob": "1373615522eb249f3228a34fba93682a4f24106c",
+      "sha256": "c5e64323f02f803a45264bc81f580b1d48c3f60f36ec3b021c82c66491d2b6f0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeFunctionSig.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeManaged.cpp": {
+      "git_blob": "fa6e630e3c4576f607a8cc9ae1eae11c0727d7e0",
+      "sha256": "9fb42e6569a86a8cfc9fffb7d023a4a3a444ce2fe3388e3ae92847a0c19d95d3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeManaged.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypePointer.cpp": {
+      "git_blob": "9e238c7caa37a17ef240253e64acf6f188772bd1",
+      "sha256": "0bf76e22776cb2c42a0e4bbec881efa4772944532ae62dd3c16c166f968279f5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypePointer.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeTypedef.cpp": {
+      "git_blob": "c2ce21c6ca691a53ab24424c2bf4905789d60f59",
+      "sha256": "b0275f69630d096b9f813b44332de11a17f9b21f2ff8454dddc275b897aa29b4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeTypedef.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeUDT.cpp": {
+      "git_blob": "122111d3202723bfac0bc1717d50f5541d9ca156",
+      "sha256": "177a50a1b1eb229707b397024cfe5faa0db582f701043ca3bcdd62c653f70e5d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeUDT.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeVTable.cpp": {
+      "git_blob": "a4d81888e4576bd522e074869931546160349e72",
+      "sha256": "86ea4f45402d2a10e841d1e0eb2d9c76886b66ec111b1928f80c2b0b31e9b2d5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeVTable.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolTypeVTableShape.cpp": {
+      "git_blob": "835a86e165af28744729b9c42255f46066e0231f",
+      "sha256": "cf2c84033c63a2c88c4662334e9cac8d4f84c5a86412b8eff1fbd6061889ca3c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolTypeVTableShape.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolUnknown.cpp": {
+      "git_blob": "85294a4cded28aa99593abf656fd32ce3157c172",
+      "sha256": "8a4e78036baf9fa05eb846b318e155101fa1e2dacd6c4f839b7d3b28cb4acf46",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolUnknown.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/PDBSymbolUsingNamespace.cpp": {
+      "git_blob": "98aaaa9b10b924b708f86c3dd96f5815697b509b",
+      "sha256": "06b8bcc6268cd83e2bc99813080a4b560c61b6b8d9b841139d1f493f7ea9c9fb",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/PDBSymbolUsingNamespace.cpp"
+    },
+    "llvm/lib/DebugInfo/PDB/UDTLayout.cpp": {
+      "git_blob": "37d1a28b4f356e4a3ae734b7cfe6cce4cf134b53",
+      "sha256": "59f85e6fc0252c8af3be6b2b57eb3d9619f18205097c65bcca00e08a3b61085e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/PDB/UDTLayout.cpp"
+    },
+    "llvm/lib/DebugInfo/Symbolize/CMakeLists.txt": {
+      "git_blob": "7aef3b0d79a3a9f319731ef32d66562a8e8722b0",
+      "sha256": "5bef167c45ba731cb0bd509d7189d46ff1157cf1491d7e2f3efc27b157580ba6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/Symbolize/CMakeLists.txt"
+    },
+    "llvm/lib/DebugInfo/Symbolize/DIPrinter.cpp": {
+      "git_blob": "989fde9749b183f1e9b992382b1c3bbe889dbde3",
+      "sha256": "a525b94e8933b5bd9ab2a7de20a859174c12a38dc8b4178570b6cc7acd377314",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/Symbolize/DIPrinter.cpp"
+    },
+    "llvm/lib/DebugInfo/Symbolize/Markup.cpp": {
+      "git_blob": "1b5f53e7cf8ff93d469ed1cb6b9c6826f7d18adc",
+      "sha256": "52c14a240a78595d517a77e1db38ad4c583c977f2fe68ae2ac4beb11e8bbf6c1",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/Symbolize/Markup.cpp"
+    },
+    "llvm/lib/DebugInfo/Symbolize/MarkupFilter.cpp": {
+      "git_blob": "6db8b711f0a0e28fba741b2c7e0b3edfa9700f02",
+      "sha256": "f438a6b6710c2930909bf5bc3f9424864332204b5870d72f96535e1407b7c82e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/Symbolize/MarkupFilter.cpp"
+    },
+    "llvm/lib/DebugInfo/Symbolize/SymbolizableObjectFile.cpp": {
+      "git_blob": "29fd4d9fda7adcf49115ca1734e4589bea5fd004",
+      "sha256": "710e4aae2e618d7bcf938433a4e904cd2c514dc3989e8bde3fb4cfd41fcb8268",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/Symbolize/SymbolizableObjectFile.cpp"
+    },
+    "llvm/lib/DebugInfo/Symbolize/Symbolize.cpp": {
+      "git_blob": "3821f53d26b98edea440dc6a39aad38ecc82e5f2",
+      "sha256": "1f1d56e84998cf1a3281314723fdecec21669b5f9015113638946051bb218555",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/lib/DebugInfo/Symbolize/Symbolize.cpp"
+    },
+    "llvm/include/llvm/DebugInfo/BTF/BTFContext.h": {
+      "git_blob": "ce2295a8711bd6ceae99c43a3f1f2721d23f8d5f",
+      "sha256": "d8cacd3184920996fc5c3b1f2b1f25ebe21232d22ab7f1b390686744ee0b0d7b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/BTF/BTFContext.h"
+    },
+    "llvm/include/llvm/DebugInfo/BTF/BTFParser.h": {
+      "git_blob": "f8b5b29738b3fb5bef38fb62c6cff432c56f2f67",
+      "sha256": "0b0f0bdf61292db35f70c673a1a2a2bd2c6fa5b50e7fdc32ca26aecb47ef5a10",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/BTF/BTFParser.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/AppendingTypeTableBuilder.h": {
+      "git_blob": "5a46207d402e51ec3ada20cdd161c13e76a43acb",
+      "sha256": "3c6bfac7192b7a4324729d646428569c65c374795bfb44c195bf32a914ec3525",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/AppendingTypeTableBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/CVSymbolVisitor.h": {
+      "git_blob": "7b230efe695affdb169f6372de87a571721a2441",
+      "sha256": "1e527cbb5b3ec86ed595c8c7b5340f47ad26851acdcd160f6253f5879c361bb0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/CVSymbolVisitor.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/CVTypeVisitor.h": {
+      "git_blob": "c80cf2d6801a6cde60f5f504ef8fdc15d9838a0b",
+      "sha256": "ec217ddfaa96f7cf7dc5ea1d30ddaed727f7ad9c73f9aee3700bf4c39f88638c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/CVTypeVisitor.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/CodeViewRecordIO.h": {
+      "git_blob": "668428e487e11da239be9feb83d57d3ebe5c4589",
+      "sha256": "b75efa5cee232e30a3436ae9d0a8d82cebee3a382f4e199eefba98c9c72ea29c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/CodeViewRecordIO.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/ContinuationRecordBuilder.h": {
+      "git_blob": "805cedf1a879e25a2c7a0b7ae22bc953b95c3ef1",
+      "sha256": "cfecbb139d9bc988da19ea487febdc1abf0fa1024097d5d47d1cacd6600ac9ee",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/ContinuationRecordBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugChecksumsSubsection.h": {
+      "git_blob": "8f6b413ad8ae39d39d8e6d6e188a56a29b54dfd2",
+      "sha256": "04c1ef7f3ea1dfabe389a6c0beeb2e58acf59bc32ec1c5a76f03de7cbae7a8f8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugChecksumsSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugCrossExSubsection.h": {
+      "git_blob": "d0e391779abe0a8fea7a96c0be164ef69eb8e47c",
+      "sha256": "2a9c633868059c359a392f32702ed56639137b75deef84b88ebb19f066661a9e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugCrossExSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugCrossImpSubsection.h": {
+      "git_blob": "49ea04c4ecd6978562d961a0f1879d5e39b5605e",
+      "sha256": "72cb93810981d670644d01d74d0323c2a1827d4a61871d5bf034f9e7a105e830",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugCrossImpSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugFrameDataSubsection.h": {
+      "git_blob": "878bfa45969dbacaf6ad37325743d0922d87214f",
+      "sha256": "dbaf3252e0d9b307ddad83c0d0e0efe808b846255726bbb5c7d81f491397ed16",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugFrameDataSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugInlineeLinesSubsection.h": {
+      "git_blob": "28d2ab3d80deab7e71aee16047e622caf050b01a",
+      "sha256": "cb400761e7ef33dd6705d2f356da2748102dd911a1b04ecf45c4d966f2ee520d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugInlineeLinesSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugLinesSubsection.h": {
+      "git_blob": "6791d056e5aa9f417f938bc553080dfd673c066a",
+      "sha256": "34c809fb2ee109236d707020490192d33856878486ceaa69115d07fb72a35a69",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugLinesSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugStringTableSubsection.h": {
+      "git_blob": "3f1c8bb791cc82eb1c8200e35aeeeade2f9d028c",
+      "sha256": "80940b69d2138fd04e68b2a50b4966f89e724cf4e20eccc02a1b6ac16d73a1da",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugStringTableSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugSubsection.h": {
+      "git_blob": "710152fb31c52c0476291405b0a98327439def9e",
+      "sha256": "385c344b3994d24fe982a2f75f2d3bdd5dd0becf053063c12e99a7509582a2e5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugSubsectionRecord.h": {
+      "git_blob": "a4e578c021cde706e0164454db389e90fcaffd0d",
+      "sha256": "e55a838b7caa0011a9ae1be673fa2b580a6ab54758a136364d03e90a24b8f646",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugSubsectionRecord.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugSubsectionVisitor.h": {
+      "git_blob": "fdca2ad063a14c44efd983273c704ffeb5dcb9ae",
+      "sha256": "5ba66c2a749b738165b7e4fc2e683cab9b01632f94c8fefe8dc3438761e46ad8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugSubsectionVisitor.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugSymbolRVASubsection.h": {
+      "git_blob": "91b740ce6b9aee4e9349eb8f472f7527bc2cde35",
+      "sha256": "6101d40e0c1f5b4907c51517727c44423b7f7c4701c3f8225efa3616b7d035d8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugSymbolRVASubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugSymbolsSubsection.h": {
+      "git_blob": "97b1be31736e1cc1aadfd279a67b86bee0b5479a",
+      "sha256": "802ff1112b758e86b7e9d97f8ab1f04c5a275da3e83ddae5e593afeb8e335d06",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugSymbolsSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/DebugUnknownSubsection.h": {
+      "git_blob": "eddecf3650349ca870780b817957c56ee482f38d",
+      "sha256": "da6ed224c8c98f48708272273562ff9607e8383a36f5f2c4578dce0f9b7ebf9b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/DebugUnknownSubsection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/EnumTables.h": {
+      "git_blob": "d4b48d932806f42b042dbc52a6af3dee05aa225b",
+      "sha256": "0d4280ec9d7836fe8654cd42b142d878155c2c8cffa6f5d278c7e21ad7b8cb5b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/EnumTables.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/Formatters.h": {
+      "git_blob": "bf0340be901e7bb67eeae83b5b6faf5f3468a725",
+      "sha256": "e3888a99083023fb714572774615e6aaaa132d02c33aede025170aeecac56bd0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/Formatters.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/GUID.h": {
+      "git_blob": "b01df28bf10d0c6265012ee44870e1ab9e53c625",
+      "sha256": "28b718d8a045e9b0e3f9e969e7587fe97627d5870ef477b7d299c75b7f3d773b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/GUID.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/GlobalTypeTableBuilder.h": {
+      "git_blob": "93e1c99a0110e90dbe164b6f80c8c086b61f5d4c",
+      "sha256": "5fcad2dea0676b8b1c7301f9e445db98e978f00d631905dd0fba50a44c365073",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/GlobalTypeTableBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/LazyRandomTypeCollection.h": {
+      "git_blob": "5b23ac9f862a0f6e987a4029f2aaa227ceb047c4",
+      "sha256": "97c9b0a43386ce5631a1a0b595bffa03fc4ec33008ca8348a2c00cb38d006c4f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/LazyRandomTypeCollection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/MergingTypeTableBuilder.h": {
+      "git_blob": "b9b2669c8408511e488ae1c91808c271ce1115b3",
+      "sha256": "0b70874af0f01c44aa31c0ec1d819d409acc906bb93ca5dc86050dbc34862a65",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/MergingTypeTableBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/RecordName.h": {
+      "git_blob": "a62f5ec385bce21f7135a503e60a834314000817",
+      "sha256": "79da44bf537d793674a07cad701fb3cc5c7787892bbc229d3128db29c1008ac8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/RecordName.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SimpleTypeSerializer.h": {
+      "git_blob": "723eb3c0f4a1bafbaa17224926660d2019085a55",
+      "sha256": "1b23ec78ea513c0af31e55bfdf87c2f71a4206e0a0457507cf4bc87b584d27b2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SimpleTypeSerializer.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/StringsAndChecksums.h": {
+      "git_blob": "1de75b8e764b2ae1c4b18e9abc1fc00d8c6de2f4",
+      "sha256": "4e8e736a6d7ecdcde548863378e26884ff028c34d44d5dae2330b4fbdd787e0f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/StringsAndChecksums.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SymbolDeserializer.h": {
+      "git_blob": "9461af8a48fc2e6990a44f83167c9f8afb348adf",
+      "sha256": "24d395be5a21cc6cf486cd89ae5d6929ab41ba8095675c3d287ba9066e3eb308",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SymbolDeserializer.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SymbolDumpDelegate.h": {
+      "git_blob": "12f45dcb21ffc54086fdb7e808c014e098daa82b",
+      "sha256": "cfc7399f7d3e1c8ae5c16b2b3a8df7d68753bbb22b6a152821a06f19df5da468",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SymbolDumpDelegate.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SymbolDumper.h": {
+      "git_blob": "2d9d7df114d6805ceb8e007ea83eb9f34aa19ef6",
+      "sha256": "3a6b7acdfbb693b909e2d0adb9bc3571226d732c4e135b0213975aaf86c01d8c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SymbolDumper.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SymbolRecordHelpers.h": {
+      "git_blob": "98002483ba236f1c13b897719a7ca84715804556",
+      "sha256": "bdea3c0c4f0fdb3695cf0f1d1588e6594c9b0bf9ccb1d28dc54eceb0b9091c8b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SymbolRecordHelpers.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SymbolRecordMapping.h": {
+      "git_blob": "7fa86310f04f18bb57a3b4afc6c322b6ce72a858",
+      "sha256": "45e0130b6238b0be77332f838ea97377e2854025c2f36522e5c18726da2428f5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SymbolRecordMapping.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SymbolSerializer.h": {
+      "git_blob": "feef969d8dc2ee5b79267a3884f413a7d72603a2",
+      "sha256": "84ab8393a3a4f19fd73778317710a69e8b88c0dcd5e4ff71ce3c1b404a247c50",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SymbolSerializer.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SymbolVisitorCallbackPipeline.h": {
+      "git_blob": "80574be2097f6076cc2d78008b7bf0020296e56c",
+      "sha256": "fe44ca0833d461eb752801488b15ca00b0ebfb7bf0d7aacea2f9dd291321f137",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SymbolVisitorCallbackPipeline.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SymbolVisitorCallbacks.h": {
+      "git_blob": "1a4d5b9d31df67daa6e49a71f9f11aabdadc5f7c",
+      "sha256": "da71859e28d4641ff5e3093e8f31dfec00098be98a225067406e280a6dbd4bb6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SymbolVisitorCallbacks.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeCollection.h": {
+      "git_blob": "dd082a72125a58ff70bdfe79bb5fd231bb6f2582",
+      "sha256": "4f165ddf04483c2acc0786b0fbb045ecde80b093edf9f25be25f8b43907e02d9",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeCollection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeDeserializer.h": {
+      "git_blob": "acea4e341cb7373e6553de3b649cd843d11e53fd",
+      "sha256": "d86b82cc352398cbef316f2c3bb26bf003089014bddd35fee76c17101398c50a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeDeserializer.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeDumpVisitor.h": {
+      "git_blob": "e2ffee4e94060a2de461dbd493981823396ab399",
+      "sha256": "d347fa36d67408964dc8f609b54c8b2509c9bbb6f94a61936e66da94214a7621",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeDumpVisitor.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeHashing.h": {
+      "git_blob": "9b9185312a8fd3f5c6daf5d10e11da96a83cbd4f",
+      "sha256": "b8cd6590a688986d483c4df2e1a48089f50cfaa6f168604c7374ad561da409b5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeHashing.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeIndexDiscovery.h": {
+      "git_blob": "e9122fa6089e80a8180c2f3ee11d49ca29b1a866",
+      "sha256": "faa2e0adb621a47c07716950ed7d4cc086e5f7b1477d0614b7c998062865e8f3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeIndexDiscovery.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeRecord.h": {
+      "git_blob": "5a84fac5f590343466f89a4a359ebc07282eae62",
+      "sha256": "875661c12346a618999effbf3aed1449a4a7e628a6576714e0605e670ad7fe3a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeRecord.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeRecordHelpers.h": {
+      "git_blob": "4d5737b9bcab6953023a0d1a6f9129ee87c25a4b",
+      "sha256": "6baf378a483f173e9586ff86390f5a3bd7b88eaeae71827c3c8f87b20469e25b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeRecordHelpers.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeRecordMapping.h": {
+      "git_blob": "44478229f3498dfa25a6fe4fc63eb1143340b7bc",
+      "sha256": "0a56aebe7496291d892084d17a7087bd3f054f2c691471e65cea75405f9ea0c3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeRecordMapping.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeStreamMerger.h": {
+      "git_blob": "0afcd0e63023c90f5f63d162ba5589183605fb0c",
+      "sha256": "3200470c14e8a2dafa250c3e427e1688fa31848604dcd79db252e91756923551",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeStreamMerger.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeTableCollection.h": {
+      "git_blob": "c927c2dddf33af6f009374a2ded81924c54f1cef",
+      "sha256": "95c9540c4f04ea8b9c401720e12f192d8ba7a5dfd61f227488cc0d4afd7b1acb",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeTableCollection.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeVisitorCallbackPipeline.h": {
+      "git_blob": "66944f6d0bd2da32e92aca53f876932b8fbea8b3",
+      "sha256": "45de2c760c24091e20f348b097c286072325342ad8218d021f5e256b874b0a8d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeVisitorCallbackPipeline.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/TypeVisitorCallbacks.h": {
+      "git_blob": "33f8b1f24b1b4ce00868ef43ab32770ddaf33713",
+      "sha256": "5d70d512719c87161c6cd3d34821d23d1b4770b517d59ba19b28db34bb3fde49",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/TypeVisitorCallbacks.h"
+    },
+    "llvm/include/llvm/DebugInfo/DIContext.h": {
+      "git_blob": "b404c92e718365ba0d75a3757e9365d69bbe4184",
+      "sha256": "d5e1a1d4cb622039184b77e7c1355400048bc3d7f888fde8bbfc68f409786d6c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DIContext.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFAbbreviationDeclaration.h": {
+      "git_blob": "451c438a5e4f6ec849b94d905b0c83c26756f38a",
+      "sha256": "0beb6ce6cd50992edea9429e605ca9f60fe2b6f7758613505ef3ff9d5e226cbb",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFAbbreviationDeclaration.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFAcceleratorTable.h": {
+      "git_blob": "086e11a623e9e8b972d5f393ec1a56dfe9752c38",
+      "sha256": "1bb0e6458def2aeb76e3f5604040ca12a35e50cda032da9a46cfdaea0769256d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFAcceleratorTable.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFAddressRange.h": {
+      "git_blob": "3af85cfe9043bb282ff3512be749118b034093b6",
+      "sha256": "b8f1e33f8d288f7acf00c50e35649daf10d468fd77d2dda73ef3c0fa0dedfd4b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFAddressRange.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFAttribute.h": {
+      "git_blob": "5d4b94b1d70905346b6c59dd049e8f578d775200",
+      "sha256": "2476dd8d2a79095893e75dabb337738216b3f6ae3ae8d32efa45aa394cab50b8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFAttribute.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFCFIPrinter.h": {
+      "git_blob": "7d4bf8d9230977d40e89e2b12ff118ea2bfbb806",
+      "sha256": "a1b4721ccf5c7d616083b732f90459e33ee61f33a08d4ab1599b7775cb9cc405",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFCFIPrinter.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFCompileUnit.h": {
+      "git_blob": "49fd8908873b4fc429955eb79373737e2dc555a5",
+      "sha256": "d52a547490420d5773c6637a6d4d9807c67542f1d943407e15ac62b1fa34befc",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFCompileUnit.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFContext.h": {
+      "git_blob": "f95b78ec6babd86c8e608d1fc0323974cd835d28",
+      "sha256": "f9899accce43877d7c8f470c1f2aa89a86f886f249baddf5e7d9a7ac2c4acd16",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFContext.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDataExtractor.h": {
+      "git_blob": "d2f05f19b376cd4354484982d74f29dfbc2fecc0",
+      "sha256": "deb168820ee1ee06b6e2cbd563a348e9e68279e974cc6f17d1b60199bdead459",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDataExtractor.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugAbbrev.h": {
+      "git_blob": "28c33c02a69d47c279df665509aad78dc6e91f3e",
+      "sha256": "9139c014cbb36c4e84f817fc818c7bf2dedf9d01436308003fc16e1019e6ce97",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugAbbrev.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugAddr.h": {
+      "git_blob": "ae2a4e2276da0fea96780b75212a070822169396",
+      "sha256": "a337f806e3eaa076887721b4799cec5fd59fc62b96218a10c2d44165e53671a4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugAddr.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugArangeSet.h": {
+      "git_blob": "6631692a93c08cdaf6de0d09d858a06811bbc2dd",
+      "sha256": "18a172455f6206073d349fa1bf0aa3d22b29e27f931019039ad8198842df6419",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugArangeSet.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugAranges.h": {
+      "git_blob": "068674cfae5c56bcd10df04fc09f6c0656789f7b",
+      "sha256": "ccc5f7c25bb60c89f18d52d937b15a52030726f98f6fed3ec18ed27aec834e85",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugAranges.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugFrame.h": {
+      "git_blob": "c1d9be774ca97e94042c04b58891068ebf4bef3b",
+      "sha256": "bce9a641c82dd6d234ce0d727bfbdab8e3487b4de77a6dfc5b112d9ea2f76139",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugFrame.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugInfoEntry.h": {
+      "git_blob": "56f2fdb8ac44a7d95e7b83e8e91aafb00e834298",
+      "sha256": "6737d18b58d80b2a9325a82ad07aedbdef6115a8df4dab41a536230044b838e8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugInfoEntry.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugLine.h": {
+      "git_blob": "79f1af034ccd0f5a414b1c5550b592e1ea1efe2b",
+      "sha256": "85527528a1badac7f313da45ddfdd60b42d2fcb5c98bcdae450377c1be5bfb42",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugLine.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugLoc.h": {
+      "git_blob": "75ca297b24f20da1922f0692ce8328ce3f1bd02b",
+      "sha256": "2fe31ea2bbbce786b2512dc678a8a671b09ab0bdd99035ec11a5d5d04e4345da",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugLoc.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugMacro.h": {
+      "git_blob": "df862f60cb2f11a00cc9a5dfda995cbc6aaf9661",
+      "sha256": "2318d4b8fa6cf86fe58bd026f2e960b99335695885579d516359fac690a0685e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugMacro.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugPubTable.h": {
+      "git_blob": "2fce0959a693fd60df76ed147bcff2882188b84c",
+      "sha256": "172990a51c799a02ca26460e0fc20a1ae836ce60464c7c2777bb32e4c20aa336",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugPubTable.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugRangeList.h": {
+      "git_blob": "5230808712fa522539f5e4ed7de28b6d03edbb76",
+      "sha256": "d3fc93d0505504db11dc35db3c4f326055835a9b2b745bbd28dc98dbcf6e457c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugRangeList.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDebugRnglists.h": {
+      "git_blob": "9ffb56255e7b325f9d14a18c86c4becb72042d0e",
+      "sha256": "73a86aec4ec7b367c6c78ddcd45bffb18d1fbef74e90edf844832555bf2b7589",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDebugRnglists.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFDie.h": {
+      "git_blob": "8a0bd1733808a8703f2f3b6baac50ceb6230184f",
+      "sha256": "cf7b88f3b2b4baae8a10aa35db51e50d3fd3f715762585dfcd381c6bd1d8580e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFDie.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFExpressionPrinter.h": {
+      "git_blob": "0aad492d4755123d7462293c6ec4eddde83b26d1",
+      "sha256": "11fb3ecbd9f5089d6d7b41008feb138930c30101506d3dd778d38cfea0d3a051",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFExpressionPrinter.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFFormValue.h": {
+      "git_blob": "3818a90b909c62a08206a091be59aea7ebea0653",
+      "sha256": "7ee455f4efb9004e04ead02de073a102e1c4471d3fa6640b87bab32c97dd9f40",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFFormValue.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFGdbIndex.h": {
+      "git_blob": "6b23c4e57d95031d638bcc10e2a3d691532c1eba",
+      "sha256": "178e564a874d339d9466fec3cab18d0b49751f7157b9dbf3952870864cc8d69e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFGdbIndex.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFListTable.h": {
+      "git_blob": "2448ad0871a3f3b4ec16af588d6050fd00e70773",
+      "sha256": "373252df681670c59991af965b52da6fb5e49c476965a4d18c50e222945c2924",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFListTable.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFLocationExpression.h": {
+      "git_blob": "3390bec4ac65652c6886b8dbe54b29c35fb0c595",
+      "sha256": "22595b59d2c461eb233054a4a7036cf504cab6ea9ac5d478a146501d0a93b16a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFLocationExpression.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFObject.h": {
+      "git_blob": "52bd91d9140f938accc105b02b87d61545f3cf7e",
+      "sha256": "0d18e6a3550b3cd1aa2d5a458aa2e844261894cc0aa2b32afe6fb5208ddd5001",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFObject.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFRelocMap.h": {
+      "git_blob": "c5999a65c2a7259fc9b88c116461a44f9bb08112",
+      "sha256": "33beca53ebb0f6de8837e49c4f52d9d30803627368d4536aa45b90b928f90b96",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFRelocMap.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFSection.h": {
+      "git_blob": "e03dc21fb6f00fdfe9d49dde36f25e646d8f307d",
+      "sha256": "21d323d671f6d409cee7c578abc9fd6466f919432fd1a2fa92edf342120ed1a8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFSection.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFTypePrinter.h": {
+      "git_blob": "4a5afebe42b8134d780c91e94e6cd2ba83dc8491",
+      "sha256": "9398bb65f4cdfa540ca45d268cf72feffd52d1ca13d0dcedc1e0ad961bc312a5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFTypePrinter.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFTypeUnit.h": {
+      "git_blob": "85ec6fd86ade6742f41af6d0a14065169c34eb06",
+      "sha256": "461177b1e744d8770903f02ef603e63b14d8fc68fdf5d77f923b01fca4e6d21c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFTypeUnit.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFUnit.h": {
+      "git_blob": "bd204f626ac01da238658738d86b7f6cf7f8cde4",
+      "sha256": "9a47702ccc72bc8b2ad805c55634898e5562613dbfc2db9387d7614bd54d61a5",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFUnit.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFUnitIndex.h": {
+      "git_blob": "e485df0db1854704b62ca31552fccbb2e9b12864",
+      "sha256": "fa51470f4c0d4fdfae6b04786c6c6c34e79c21ad300d553c3b860a1b1059461d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFUnitIndex.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFUnwindTablePrinter.h": {
+      "git_blob": "242eceeed604a2b8f5c2daa023a703afc2124c81",
+      "sha256": "441f2e233917f4224308dc2f5d3cbae56bc5aeed85f95eae7681cd90e64e87ac",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFUnwindTablePrinter.h"
+    },
+    "llvm/include/llvm/DebugInfo/DWARF/DWARFVerifier.h": {
+      "git_blob": "f667496ab1059b6d7fb589fac6b7245d6f3498fd",
+      "sha256": "0a21bce13e54d0f0f1e604a57a484ca2fd2b50ec85d621b4d033858f9e725e9d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/DWARF/DWARFVerifier.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/CallSiteInfo.h": {
+      "git_blob": "1a8219669e5bf02358b2019eea4bcafba6f00253",
+      "sha256": "285b79e0fe113600ac4953e60a35cf292c447796b198c91f361fe9ad819301b0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/CallSiteInfo.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/DwarfTransformer.h": {
+      "git_blob": "2c59a5219292f7be035b106f2e77b7dea360f470",
+      "sha256": "497b6b32bd83f341b7a0d0d4efeb19069354d9033c4edc9d60d2d5c2ee2b44a1",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/DwarfTransformer.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/ExtractRanges.h": {
+      "git_blob": "11c872d6fdca102662b8d5eef58d78b12cb7f613",
+      "sha256": "0047a82e61506049bda74e4f33ba9d85ec987f5154c090cdfd2c8f75a6f37dae",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/ExtractRanges.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/FileEntry.h": {
+      "git_blob": "8e00c5f01c8e894febfb635971410bda04f57f0f",
+      "sha256": "6afc975d73b0864109133190ce6f77f2c0b324c345454c29b4c57c48416fddc0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/FileEntry.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/FileWriter.h": {
+      "git_blob": "59a75259d8e33ae2c72439ebed75337e7c4a764a",
+      "sha256": "6f311965ab14c1fffad750d065aca334ea658dfef2cb5009ee7d6413cb725f55",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/FileWriter.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/FunctionInfo.h": {
+      "git_blob": "74cdd48697024f4e20dcee8d452396faf68983ab",
+      "sha256": "efca92cb86d996c4598188757f7c3e7e48a7c610a6d8a5dbc0fe68011433e8f2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/FunctionInfo.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/GsymContext.h": {
+      "git_blob": "f9382fa8d9577c36b2d70060f07408c250a76f7a",
+      "sha256": "b1b2e8a8426c5393c91f3040ee103d10f8d92e7dc7321264d2f45c3430492cf6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/GsymContext.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/GsymCreator.h": {
+      "git_blob": "679c9cc0dd2ee0e0adabbb0241116b903184dff5",
+      "sha256": "bb3266905fa6d862a34f0bf05bd17b1df5003d08c6c856858db15879c6a11ba9",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/GsymCreator.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/GsymReader.h": {
+      "git_blob": "d13f30e19226cd61a2dc796655a3405eb01201bf",
+      "sha256": "fa620e6c2cf1ebd8a63b166d4ed06af44d222eef8fb265f77588261cd5e82152",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/GsymReader.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/Header.h": {
+      "git_blob": "317b9bbdca80e3804bd1a889817e25e9bd2c207b",
+      "sha256": "937e0599744cc0dd82644c7e56f3ac6176259cb0a07f27736f55e7e58400278f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/Header.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/InlineInfo.h": {
+      "git_blob": "03b0a8da35a677805165b63c9121fd4479b23710",
+      "sha256": "8735d9ca1215d623bf41da1c9f86f536d11f5022d54404531e4942b6208d93da",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/InlineInfo.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/LineTable.h": {
+      "git_blob": "a375110b04437cd280e0f9fb886f366e8136e3bb",
+      "sha256": "50e99520aa43bea1c456490db7bd718c302fb8938e75d684c1afb818372f05aa",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/LineTable.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/LookupResult.h": {
+      "git_blob": "cd0637e533293d3876f838754ac75797915b1cb8",
+      "sha256": "ca5e4fa7ddeb07fe581297e74514a1abf500dfc61f03d41a92090a68ebe3cfa2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/LookupResult.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/MergedFunctionsInfo.h": {
+      "git_blob": "048db33229a8fecb6fec3ed87aaaa6eb83b7227b",
+      "sha256": "4e64203e10d0c1d2b18b22964e5c39fb6f25090b4feefaa8c7890d22dd489e30",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/MergedFunctionsInfo.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/ObjectFileTransformer.h": {
+      "git_blob": "31fdf8da9bea062ddf2971c256ef0421f5d8a6be",
+      "sha256": "34946d67f4d8603dc998c175e3895fbb90a340cc8a3d951eb0c2d96c341ab90f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/ObjectFileTransformer.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/OutputAggregator.h": {
+      "git_blob": "ab20634b0b9384dda3169d34f98f69e7417c8110",
+      "sha256": "486adbb22872563a22cfd2e41ed2dc2a826114ce55f28a8e699e18470956629d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/OutputAggregator.h"
+    },
+    "llvm/include/llvm/DebugInfo/MSF/MSFBuilder.h": {
+      "git_blob": "1b32bd07771d318de6927999dbd4e00e1437af08",
+      "sha256": "2ffdc39710de9fa262383794ca41df384d4fcf14f8498b66560ed881ab8171ca",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/MSF/MSFBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/MSF/MSFCommon.h": {
+      "git_blob": "65f89b84834437b7db5ff3dd6e876e01e3fc4b46",
+      "sha256": "b885f8d2950cc871d34e720d4b73d4dfe062c230708b8db94bcdfa04d6e144f6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/MSF/MSFCommon.h"
+    },
+    "llvm/include/llvm/DebugInfo/MSF/MSFError.h": {
+      "git_blob": "a64db999501edca826600d2610315427fc343721",
+      "sha256": "85f6cb2ee05198e989d18cea335436292796c0f099625c4f3942d30b95298c84",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/MSF/MSFError.h"
+    },
+    "llvm/include/llvm/DebugInfo/MSF/MappedBlockStream.h": {
+      "git_blob": "a5aeeddffbc24b74f742a89877039476c2f4f3c8",
+      "sha256": "774e6ca5c26e139bc938255d1d0236dca55b05c5d3becb4201a14087fb7937e0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/MSF/MappedBlockStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/ConcreteSymbolEnumerator.h": {
+      "git_blob": "fccea2c65ba14cbdeaeceeb214f94b5d70ee67b5",
+      "sha256": "0b9b1b10fa1cdd3388b8bda39d5160535e0089afd713ec9831a449dc66a8a855",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/ConcreteSymbolEnumerator.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/GenericError.h": {
+      "git_blob": "31aaeb6343775d56385d851bbcb95564461b3f0c",
+      "sha256": "f676b2655b260f4fd972819173fdcc01cc53eec8da4ecfa660e0c6dc28997571",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/GenericError.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBDataStream.h": {
+      "git_blob": "fb18396cafe31e83a52ab02923b41a0fa29ebc83",
+      "sha256": "abfe9476b2e58fb3fbb523e7d9f5ef0d42752e7e72a631b3a62c0fcd714cc577",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBDataStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBEnumChildren.h": {
+      "git_blob": "93525b7167915501b71d606425163654aec5bf0a",
+      "sha256": "a573e0d9e0baea518eac77612763f940381c18777ec01ab26d10398892724606",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBEnumChildren.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBFrameData.h": {
+      "git_blob": "22ef11d072f475a48fd15542abcf3b86b89b22c1",
+      "sha256": "654aa9d36171d033943eaf544e58464caede960b838cc39e90723a6a0a806c29",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBFrameData.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBInjectedSource.h": {
+      "git_blob": "5be252a49355e3d6f726a949d6b95faffc85d426",
+      "sha256": "3a70418c6076cfd0b1ae3f9bb98deec0ffb9b3551e7f8112317383017b6520f8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBInjectedSource.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBLineNumber.h": {
+      "git_blob": "af6afab564c501c075d78659520b8ccf425785df",
+      "sha256": "6a8d02f1d10e0cec4d042ab8b6f6976f03aed0b9df7798d2d18a2b0698123bb1",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBLineNumber.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBRawSymbol.h": {
+      "git_blob": "aec93c928a760b58fe0960f051d99144c8e12960",
+      "sha256": "5597f2d835bf40ef61c56c06c6bf6a1a23718003848a8fce950c94a17936bf5f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBRawSymbol.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBSectionContrib.h": {
+      "git_blob": "c5cf4bbe556007e3046095fb1f02155ac0708b0f",
+      "sha256": "bab56b95361709a32b03011e826d1a578d0380b64cd915fa8dc3bc69ac477473",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBSectionContrib.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBSession.h": {
+      "git_blob": "a8f2cb3756da2c749ffd06bb1fdde75299dc248a",
+      "sha256": "4c1ecdcf2b2b2b5e815299d5172187efc31297c6266c8724b04053ad45b22533",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBSession.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBSourceFile.h": {
+      "git_blob": "a16b7edd1f8cbef09da4bbf184a333a513acc461",
+      "sha256": "04479e36e00c886c429f30a2814151c3a9e9cb6e53e30a09fed4919c7d11029f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBSourceFile.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/IPDBTable.h": {
+      "git_blob": "55ca230d58c41f15d2ef5c7db78a72a47b10a51d",
+      "sha256": "914e6f79f480c2653d52a936514f812273350e4608adc7fa8ff2620e9b5201a9",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/IPDBTable.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/DbiModuleDescriptor.h": {
+      "git_blob": "d42e62fb6fc8e17024b460eea7e8700155d04296",
+      "sha256": "d75f69c4efebab1e90e8578d0e5fa88b9dcb98d29e4996cd8c20b385136428e9",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/DbiModuleDescriptor.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/DbiModuleDescriptorBuilder.h": {
+      "git_blob": "6c69cfabbe292f3f4f7fcefe8a56eed82aa5a06f",
+      "sha256": "2ba048ef74b3179af50732879c3f791e858c3d0d3f613967716febba5d8f3fb4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/DbiModuleDescriptorBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/DbiModuleList.h": {
+      "git_blob": "bbed56b5170931be5f629c781f12855b7ca76c76",
+      "sha256": "87ed35f10bc495bca35877675283e397e5c3f4ba6dab85f83309c7a58591cc41",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/DbiModuleList.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/DbiStream.h": {
+      "git_blob": "36e08cb0e1bd55d871d45684c789ec82cd950169",
+      "sha256": "887ad2d2597b01f962c338f7e95c840de6fe9e1a872a57afb3591ce8e345da96",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/DbiStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/DbiStreamBuilder.h": {
+      "git_blob": "f5a4b5e2f1b81029757cff4f2fd2fa96b135ede8",
+      "sha256": "a0ed912e2d7f6c87274b0bbf1f64bed3a8448c4ee0582907828abc4f3dcaeacc",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/DbiStreamBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/EnumTables.h": {
+      "git_blob": "dcc67f1e4a8cd910b05ea34aba8288397e9f4ba5",
+      "sha256": "5b97e109fe2af503bf4963bc7986055ecb6c83649b3d71ce6ee6a1d9560c75c3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/EnumTables.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/FormatUtil.h": {
+      "git_blob": "17b5bfac9ac311b72132904006a3573a335c0928",
+      "sha256": "f7d82460a80afb08d665febfb10cad297bacdd4312c6037ac0e1d6793a729c24",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/FormatUtil.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/GSIStreamBuilder.h": {
+      "git_blob": "ff61fd7b9cc56994d208865e168f789c9256e957",
+      "sha256": "a4e23d4d6982bd3243fe3eea981dfd59ba966ee44cb4dce23339aa7b1367b6f3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/GSIStreamBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/GlobalsStream.h": {
+      "git_blob": "730167df019b6e0b6e3e06c0c113bc445916ba74",
+      "sha256": "7dfde0a28a621a5c411b3cf1d3fe6c4d048b76fffaf6cda305733d01a2edaa01",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/GlobalsStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/Hash.h": {
+      "git_blob": "ab036ce8c32818cd333319e66d85367bc88fd1c4",
+      "sha256": "3886e24a7c475ab3d32662818eb8085e78751c370a2595a6479a6d821dad6083",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/Hash.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/HashTable.h": {
+      "git_blob": "efece7a17676e8df4fd06fd910881a3ef1a086e0",
+      "sha256": "e506317acbedec884e7a3f227754253474c1233e99175516e9f7fc2bca8eabb7",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/HashTable.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/ISectionContribVisitor.h": {
+      "git_blob": "da4078365ff55f138aba608cb678b640ab86a80c",
+      "sha256": "0d05a6bb8a24cd68c8198734db0a3d6ba119a78c0911433185c93e1c1da3b0c1",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/ISectionContribVisitor.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/InfoStream.h": {
+      "git_blob": "d30787e558101ff1cff920b1d5a41477e7e046e0",
+      "sha256": "d5330e0100adfee8e2d76391ad47e1762e16334a26e86c239ddf9ea0f2d42905",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/InfoStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/InfoStreamBuilder.h": {
+      "git_blob": "692bc70f01238e9abcdf420a5faf985f1f7f09f0",
+      "sha256": "34ba4f7ccdf8f54bc3a83dc30bf576d3242165a2de65c0d2d2ed4f3ad6a3abd7",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/InfoStreamBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/InjectedSourceStream.h": {
+      "git_blob": "259c924d9d7c61ba20dfd1a968a301bb820d7caa",
+      "sha256": "6611689884be10257da256a0223d6443f2ae582b81810822d1e3d8550ce5e444",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/InjectedSourceStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/InputFile.h": {
+      "git_blob": "71df1d59c2177c5993cb21d13b2cb19104a03ba8",
+      "sha256": "cc61ec145181a25e52496476b1b21ff73c831ac0b150fa327bb53a359a5ca9ef",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/InputFile.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/LinePrinter.h": {
+      "git_blob": "95293ba0818d5ff65880759a56eefa0c6bbbaee9",
+      "sha256": "929d8a08347a68b0924ea1a1535c207ca4a3df78d4e9b5f882e5a6c4bd31280b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/LinePrinter.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/ModuleDebugStream.h": {
+      "git_blob": "65ae994e28ab6674ffcbaf5555851f542bb9af2f",
+      "sha256": "f9004c261895bda0f3cb67e41f56d2ad653c78f75b0229b0b38b7b4357843bac",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/ModuleDebugStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NamedStreamMap.h": {
+      "git_blob": "0a3690b8812838032a114ac86898a6da88808a00",
+      "sha256": "54634a2e91af596847bb3f688d630d38b4346f3e360ce30441841127009a00fd",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NamedStreamMap.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeCompilandSymbol.h": {
+      "git_blob": "50d437642d0f736ef4b2566e1f5dd4918cd65143",
+      "sha256": "e204dbf402ccac3ee0e7ed3c3886036b277573407d0cf1cb25ba750e4f034738",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeCompilandSymbol.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumGlobals.h": {
+      "git_blob": "c10e652efa8d2647457259a265549c93a5e0be42",
+      "sha256": "d73ddf40e0212ec00ede12711bbaeeb0fc9b4c134b974ac62e339b2f86cc36aa",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumGlobals.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumInjectedSources.h": {
+      "git_blob": "50d4c2db3c2aa323b86864c281281d28d148a0be",
+      "sha256": "00b59540c953d0a5fa344dfb9195791986e1942f0d04f4ed44765efbbf2dd1b1",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumInjectedSources.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumLineNumbers.h": {
+      "git_blob": "a936b769d688ceb74179cc883e05b2a76adeadfa",
+      "sha256": "ca31d0976a76149fa9a59e1bd825672e2a72ea2c4861885f73db480dcbc7d09c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumLineNumbers.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumModules.h": {
+      "git_blob": "94f1ee18ed9f43cbd4376d546b3860f6f9d58840",
+      "sha256": "b041024bc0836c56c6216845cd3c2c25e144a1c2ca7fd26d5cf0711c91449f12",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumModules.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumSymbols.h": {
+      "git_blob": "5fc91675f2092e3d4c1262fa812bd7b46b13e28c",
+      "sha256": "aaaeda26a99e8eac2815f99233b9746e4183bbb1828888ada3b9785f1d05adb2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumSymbols.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumTypes.h": {
+      "git_blob": "2ca000c1c0fe6e59257a0d71d3e888804407fbee",
+      "sha256": "90efd62427c8a911fe1094003ccd073a792ca4ae95a2bfd3ce4e4a25070a19a1",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeEnumTypes.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeExeSymbol.h": {
+      "git_blob": "82fdff130c4f7f498b3c01a996edae6a6a4becb0",
+      "sha256": "841822ff07c565a46d2853cee0380691ef4fcbe1efe872b1901a8dfc40a43d81",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeExeSymbol.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeFunctionSymbol.h": {
+      "git_blob": "c15e22f61077a489741526a27d9d934db3b2008c",
+      "sha256": "34000857a33c09e661b07f918d27053c84b546af9d1f9434d8c415d0a1367dd7",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeFunctionSymbol.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeInlineSiteSymbol.h": {
+      "git_blob": "3467ac912162e51b0c5ffb045d9010de1877f8cd",
+      "sha256": "b602e3c3e67288ef0278e948a7736b6dd70462d5d236c895e6f5b14ee9973269",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeInlineSiteSymbol.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeLineNumber.h": {
+      "git_blob": "53f2985833fd91f0eff56e829e44a4c8858a9d94",
+      "sha256": "4a09617724d0b8635e87b756917e91278ae4a3d69ad80adfd6501020ba109a73",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeLineNumber.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativePublicSymbol.h": {
+      "git_blob": "43de80507d0234112cc9f5ad3dd2da49779863ea",
+      "sha256": "1c1ae25893d00fd1c8d291a7971df19e7bda1f8444120a2d4b3eef9e6c7fcfa4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativePublicSymbol.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeRawSymbol.h": {
+      "git_blob": "21a93ae7a13bd87d8b9ae0508c43c2a16e2b65c0",
+      "sha256": "614b2d67ce746818341494279a0139070639a206cc3be3c127ac13f1a80f947f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeRawSymbol.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeSession.h": {
+      "git_blob": "2bdc9dc028adedf2b07572bde71986ddd5d5321e",
+      "sha256": "1d26577f6fca9970bae327fba430cd6effd159a71769a1a81114da980513387c",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeSession.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeSourceFile.h": {
+      "git_blob": "0506e644608ff1b0bc968242f2a253eefa396122",
+      "sha256": "7d27912bc9a9c5ac21f4501317fd4322ae880df1e8e3d126b7b79e42915557e6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeSourceFile.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeSymbolEnumerator.h": {
+      "git_blob": "ab4abc4d3c2cc7c2bf1030f367236525586d4a2a",
+      "sha256": "c920ceec1f1580c87591be760f9ceb6d34aa3ed32d0bd9e8d979015e09b8b770",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeSymbolEnumerator.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeArray.h": {
+      "git_blob": "262864fd709fa3a09c5c53482a63a782f1eef74f",
+      "sha256": "fa53cf50378e59eac984ac02dfb104cec66407371ed3f36df10347682703e089",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeArray.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeBuiltin.h": {
+      "git_blob": "8bb09f05d0bc64b47888ac7ac3286abf9ea14e3c",
+      "sha256": "46c5cbf27d9e594f89763e1b56692ff422f07a06fe0f4cc57cfbc0bf36d7f81e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeBuiltin.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeEnum.h": {
+      "git_blob": "01f13ce1073e1a72adb792654ec37ac01f0cbc6b",
+      "sha256": "343cee5a066d0ae744c744674f5d43c70006112a685ec0a05779fe722367f707",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeEnum.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeFunctionSig.h": {
+      "git_blob": "47ea722313c3638ba89804910d83c4de95aa47d4",
+      "sha256": "ab44ddd6a8003dc0d22d09c6b7e90c852b153fcfe1cf29df8e88442ec1c29b9b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeFunctionSig.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeTypePointer.h": {
+      "git_blob": "184e00086849ce6065cf7afd4d3a67e2a8102f43",
+      "sha256": "8eba09fb93f1b857f048fcd15e050a220e6123e2ef233deb4a84abee1284901a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeTypePointer.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeTypedef.h": {
+      "git_blob": "ce4ebcd00c4a8e11ce4afe7aafa5f83335b8801a",
+      "sha256": "5aaa83fe281f0e0987aaac2244ea9f352039f362c4f240d8aef19f15fa18547e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeTypedef.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeUDT.h": {
+      "git_blob": "79924a78cd218c927edc250efa5977aa0c8c22aa",
+      "sha256": "098810becdc6b969b29e722d5cdfebe323f410070e6c79387c3fe79f78a1e031",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeUDT.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeVTShape.h": {
+      "git_blob": "92d51706c1dac70f2fd89daf939c8b0eee74cae4",
+      "sha256": "65ec68a2d7e22fd7ef7d315fbaacdd21b7041fa7888dc9da173a09f2d5ffa98a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/NativeTypeVTShape.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/PDBFile.h": {
+      "git_blob": "62e2c665e546e7db10017eed29b8b29d3ee91d57",
+      "sha256": "de791c28e1ea75fc7f0ec27118abb31e3a8e906ef66bebf8c871fae0d0be261d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/PDBFile.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/PDBFileBuilder.h": {
+      "git_blob": "abb1b623c5a8ad9bf52b82e88d1d124fc24e96a8",
+      "sha256": "bed7b4d0863716c5d32176bc6c47706b26379e87e3f2d42269c26b2bf7576d27",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/PDBFileBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/PDBStringTable.h": {
+      "git_blob": "32fbc5914f864c685edb7e57cf57c69633998d3a",
+      "sha256": "ece122fdf2c5f5ebc9224b82715b8acd6b25b69af4914cb805324e076ccc309b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/PDBStringTable.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/PDBStringTableBuilder.h": {
+      "git_blob": "4ef583a227c0cdb705330ede4bc4464a70e802da",
+      "sha256": "c6f2b4240d22004902c19f016caa26a6e5c40e3963572ef5a173d48859632dad",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/PDBStringTableBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/PublicsStream.h": {
+      "git_blob": "c5fdad057e867028d373f8c09038c267c1e6b7d9",
+      "sha256": "edd11ffd1c001f8c59fda7bbcbe541bd3a8da882ca7bdf6d609385f42a850956",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/PublicsStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/RawConstants.h": {
+      "git_blob": "dacd0281ac53bcadc9635b5e0135bc9095a6eac9",
+      "sha256": "b66222ef2299c7c3be0545a11ab98e4225b877a5050ad528696c99177f0e6a2a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/RawConstants.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/RawError.h": {
+      "git_blob": "550f32421bde69d2223f8ff2fb8f26e4929313ff",
+      "sha256": "7ab65c563e4dfb9362cb0780a5907385b64b5450a6718e300ce48b0464010207",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/RawError.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/RawTypes.h": {
+      "git_blob": "4a9db4962fbbc1649f4cf485e7051223e677e96e",
+      "sha256": "57e79e7c9f45a97a8f7faf8860c62d077f5756b860f9abe0c225ada486b512ea",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/RawTypes.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/SymbolCache.h": {
+      "git_blob": "9bbceca14c81b144e6e5e41f8462d0a3e9a39798",
+      "sha256": "d281e4c97e73ec7bc68949f9774f94d1179dc054a96f329d2abc03ea8ae20a29",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/SymbolCache.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/SymbolStream.h": {
+      "git_blob": "846c8238c95c0edae1f03103a93a10014d14c932",
+      "sha256": "9e170e91bb737bd0a408ac53897670e3e506fe88410213bc2eb0e89b911e54e2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/SymbolStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/TpiHashing.h": {
+      "git_blob": "c76f3d1f2eb210ac89a8260de6d57356aa8f0cff",
+      "sha256": "0b70fd2775057511da909ad573bddad2010c1545ae39a84c2841f74ba43c7ef8",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/TpiHashing.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/TpiStream.h": {
+      "git_blob": "ec8ac8563b00c3a49c1790337927ec44df6b1e85",
+      "sha256": "32b4c2c5882e56502de535a2a1767c426111c9f328d42da358f437aeb656469a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/TpiStream.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/Native/TpiStreamBuilder.h": {
+      "git_blob": "255abb0e3e8d491cb0006a521de90a8833f1d4ac",
+      "sha256": "c6e6039216f775c0dbba681314bad52f71a5d009a7bd384f325cb3f4a9eba1c0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/Native/TpiStreamBuilder.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDB.h": {
+      "git_blob": "0116ff9996a346661d92b967454ec320d665d93d",
+      "sha256": "c64c2391c1d87bbc85cb2a221e13ec815c0c53c0722ed3569e50a1c2b7cec57d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDB.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBContext.h": {
+      "git_blob": "fedfcd483dcc3113b766ac702d0375032b7e94d1",
+      "sha256": "9ebd560756c31a3454c7c249b84ad3161838ecfd97a18a75a98fecd8bdff6d42",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBContext.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBExtras.h": {
+      "git_blob": "d35b162d56a6bd3d6b4de2d692ce21adf2cee838",
+      "sha256": "0dc52fc5c3821f84e06efe5d374be254403174647beeaf791eb07fef7a79e376",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBExtras.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymDumper.h": {
+      "git_blob": "721229413932fdccc7c3c73b4972accbf3ca53ac",
+      "sha256": "9c2a482a19843c5527d4141d45266ef52080c6e990448f87f58d38fa3a3f130d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymDumper.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbol.h": {
+      "git_blob": "6eee1d00a4691b8277d7a2474c09ea21ad546b14",
+      "sha256": "429285b5d9e5c277a808dc7cf6d3f8fbfdbd33c3a40499b205307df3133fe35a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbol.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolAnnotation.h": {
+      "git_blob": "c8d3d0b7bb9635b69b7fbd6badae758511e27640",
+      "sha256": "3e1b5a757b61ba1204d692b0b0490e4a530d7cbef9fb39803b04fc89834a568a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolAnnotation.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolBlock.h": {
+      "git_blob": "09142227b01762dd0f1a0afd708d67b4bc36509d",
+      "sha256": "f6565db06730e692a60827cc4162a2a5f043e2b6580536f3b6cb332326ff2f4e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolBlock.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolCompiland.h": {
+      "git_blob": "f48e0c4844addb8e5211a356b373289179b9a377",
+      "sha256": "b5a181d57e7f36e744ecb0efa76590be0ea23e151929c1f6b58b7f6b8dfc09e1",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolCompiland.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolCompilandDetails.h": {
+      "git_blob": "46c1592685338a1f3644bea3e393fa8037eaaf8b",
+      "sha256": "733422fd41f63ee4ebb7782c74c772b8ceddf5657740b96b0e6d6581ef002533",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolCompilandDetails.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolCompilandEnv.h": {
+      "git_blob": "cba082f2ff196685d54701fc7a5e0b4ab92bd7e1",
+      "sha256": "7c5638623389cc5c68c5c520c767ad6624998b591a9bff15b5e15314bd2f2a20",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolCompilandEnv.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolCustom.h": {
+      "git_blob": "c78b47ce99248bcab655860150cc294efa7b6a69",
+      "sha256": "885ac3a3083fc4501f1e8c450f9a06dde1861e9522c11f8dfa353499b2938c83",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolCustom.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolData.h": {
+      "git_blob": "f33d1d33d52f83b508d14d1298b4e8db509c48d3",
+      "sha256": "2ce915a88b0e712c12e7b264e0de509dbcf066e0abb79c5c7fbc4fcaa85562e3",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolData.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolExe.h": {
+      "git_blob": "686b4dc46024646954f8c76de2f722cff820d9b6",
+      "sha256": "dfb7e49806763bcdc3647db9398118c577ebbab5e895ae5eed24e3866d21dbca",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolExe.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolFunc.h": {
+      "git_blob": "a7e8e60af716046b4dd079bc0d5b4c80d97d948f",
+      "sha256": "8eb131e3861c976454fbfcebcf51f01685b3adb78d44ea51395821f817b4273d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolFunc.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolFuncDebugEnd.h": {
+      "git_blob": "9a024448c6f245f130e885ac040f38d489d0b174",
+      "sha256": "956f3af4c08108fe37d90c3cd5219f27c3f2b18726731946e1dcc3b214eb834f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolFuncDebugEnd.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolFuncDebugStart.h": {
+      "git_blob": "50f9c3de3b5ca9c16bebdfac5e2f644ee1cbd4e8",
+      "sha256": "51448a271e530d86f0cabbcbb822aa8b2243e635d32b5dd975c3f695703a65e4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolFuncDebugStart.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolLabel.h": {
+      "git_blob": "1c906209f22f3de1ccd2821c9c52d83b97d011e5",
+      "sha256": "6ff43f160ae45adc05d9d97a82fc46eddb978fc69efad09b24105b060054203f",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolLabel.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolPublicSymbol.h": {
+      "git_blob": "0b6f146699309c7b12313567c9aa4dfd4d043ed1",
+      "sha256": "4e62f200c073743eba66b72edf6e7b66c962ca667c4b7cc5afbf8fe2024018c0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolPublicSymbol.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolThunk.h": {
+      "git_blob": "b30141449671092676e6d978248e9bf067cfc7b2",
+      "sha256": "510ac7322e9938a7113da374a90f08095a7f701edc1cc5a1e42030a65a349c89",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolThunk.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeArray.h": {
+      "git_blob": "8deaf15fda5df4c67875b55ea3b6718f66cde962",
+      "sha256": "dee2828227c08118ab272379f94200af16a0cedff15e04c467c4d82bc696f1bf",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeArray.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeBaseClass.h": {
+      "git_blob": "69ce0159540a66542dbc70540b7b8d5a1cd1dec9",
+      "sha256": "3dd4505d0da2ed98e9b0fb171050bd86e506ed6aa26f442ec665e17879957258",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeBaseClass.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeBuiltin.h": {
+      "git_blob": "c0b315131a91105cc656985d8c4ace4fc7168c7c",
+      "sha256": "c6d3cfe0a60fe5d9aaf65bbf5c9a7c22ddf1dd7d5b513023a8ad4de4191742f4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeBuiltin.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeCustom.h": {
+      "git_blob": "b15abf7bedfd7de220e99d3fbf12c036f6609459",
+      "sha256": "99840daf5329dbd575a8b8de8d9e89311666e4ad98fd0e3e06041eb0d16a4c68",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeCustom.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeDimension.h": {
+      "git_blob": "e7570b41dd21b0b1cdc1ffda52ad443c866fc6d8",
+      "sha256": "1edd991ce408cbcdc5f07acce2fbd760f1ca69285fc2fa674a64e665518a00db",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeDimension.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeEnum.h": {
+      "git_blob": "acc58e10e71c7856c96ed2fa0a6b463cb7866ef8",
+      "sha256": "ee74ed28d50aa5672356b116af705d641ea99973ac66655bf58b08be47a1d50e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeEnum.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeFriend.h": {
+      "git_blob": "9fde421162614d7ca9f75f9e18e154f85ae7adf2",
+      "sha256": "5c21f1204d2f7174a87f30efc19d3421b6dc86206c34c607dfaf86e0c4abe0d4",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeFriend.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeFunctionArg.h": {
+      "git_blob": "0c8f66ccd5068ec842e2682251d73b52a812b7f1",
+      "sha256": "b3c61739698a307beca20fcb8d801bee412c242063e373b1adecb1ca32a2ba8d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeFunctionArg.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeFunctionSig.h": {
+      "git_blob": "19cdb7336e16270b697fb099a6a67acfb3da5ffc",
+      "sha256": "bcde965f6935b515ffa14ef4ed413a3fa4df8fca7e27ca2e918112420b39cc7b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeFunctionSig.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeManaged.h": {
+      "git_blob": "866bf520a3b26a3ba78c49555aa242d7f3907c5c",
+      "sha256": "16b773fd361999efccdbff0e95e982fcb0c418cd1343e03c79cc02e007e49028",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeManaged.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypePointer.h": {
+      "git_blob": "8e02d10fc989881f5b7564a18eefd7166d063b4b",
+      "sha256": "6925dc9bf1941a48d9e3ece4bd0ef6d15c237644b9407d982dc8449fa2d2ee44",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypePointer.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeTypedef.h": {
+      "git_blob": "6005699ba7b4c91ac187c41b3fd6b59807fd9494",
+      "sha256": "6245beccd2afe951e6686a553ae52fd4d3889a41cde0e3d6845f465953d4dbf2",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeTypedef.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeUDT.h": {
+      "git_blob": "6696e34bf2e4da0262a920857671dda1c19a319c",
+      "sha256": "9cd96aad74e1e886c878042573e1613111688bdf8aa4d684dcdd84bab391b14e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeUDT.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeVTable.h": {
+      "git_blob": "0960248b1080741f6b3fb5334ca55a764df17a8d",
+      "sha256": "a17b1d2b725a57c7c7dce2ff14a1c11d0efb852d88fc278f7865578f848b993a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeVTable.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeVTableShape.h": {
+      "git_blob": "90177c846c34343fc464e8ffb20f241296d76c1c",
+      "sha256": "47cf6e34fc8a78059c6aaeb6070b1c19ba2c1b20757d0a391fd9a677b122ea9d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolTypeVTableShape.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolUnknown.h": {
+      "git_blob": "27d381f361c7f4a61cb9ed7cc3d41d2c5a72cb89",
+      "sha256": "4661a7648259408081a152f2462325bb69bf9e71eda054ecad7dd890dea9ff6e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolUnknown.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBSymbolUsingNamespace.h": {
+      "git_blob": "1c221070670f67a5d0e3957e9b727d9067dc8eae",
+      "sha256": "2733fe79b851da4dcd971e4631e16cbd7cebbbc08bdd91f13b0a5508e893141a",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBSymbolUsingNamespace.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/PDBTypes.h": {
+      "git_blob": "c919b5f4d9f63f9610f7ba75f12786a4d2c62e71",
+      "sha256": "eb7dc29193514f239a1f70ae6117cc031083ae19096537bbd0e9207978471547",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/PDBTypes.h"
+    },
+    "llvm/include/llvm/DebugInfo/PDB/UDTLayout.h": {
+      "git_blob": "e07e2092aa63147d6fac5cd9650a16281fb9e3e0",
+      "sha256": "81e8d2a2aab4c8def719c6c5e7c85774338dc45c7acdd8665645566363768934",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/PDB/UDTLayout.h"
+    },
+    "llvm/include/llvm/DebugInfo/Symbolize/DIPrinter.h": {
+      "git_blob": "3b9bd8915717344c9293d417ae796dc7c95001ff",
+      "sha256": "7a76a51581f187b4facb9b0d50a5ebaee1aaa1b6b1a44353be1f9a030dba059b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/Symbolize/DIPrinter.h"
+    },
+    "llvm/include/llvm/DebugInfo/Symbolize/Markup.h": {
+      "git_blob": "699baf2a1c182b8747162e9f6a4be9bf3940c4a6",
+      "sha256": "25043a6f635490f46e12c3fa0fbb2e31a27d0944b00d41ef02e8696fc66c1301",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/Symbolize/Markup.h"
+    },
+    "llvm/include/llvm/DebugInfo/Symbolize/MarkupFilter.h": {
+      "git_blob": "60e2de50cf838b4ae5cbf1cd157c01bdbfb7034f",
+      "sha256": "3d1c7bab5dfaf643eab6e3399124a5794159059cbc06b579857baacec8f65699",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/Symbolize/MarkupFilter.h"
+    },
+    "llvm/include/llvm/DebugInfo/Symbolize/SymbolizableObjectFile.h": {
+      "git_blob": "5ef513f570b03f8ee987dae9b4a5fb106cb8af5d",
+      "sha256": "0ec0d65c34b74583a0a8ed2d7ff319cef6c38ae41f514681d292fe8d862e46fe",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/Symbolize/SymbolizableObjectFile.h"
+    },
+    "llvm/include/llvm/DebugInfo/Symbolize/Symbolize.h": {
+      "git_blob": "4fd7462d52cebcf5e543d13d443ff1ff4c83d42f",
+      "sha256": "6376a8d394d054e94668d8c777656a345067da4c89d0103dffc6b8e1a73c3a8e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/Symbolize/Symbolize.h"
+    },
+    "llvm/include/llvm/Support/BinaryItemStream.h": {
+      "git_blob": "472ef004744c5ce31b550348a55c358c2b5bf8b5",
+      "sha256": "5b18f3fcebc6064ddbd505063214cec3402c77bac365135394f7bdfb5aa93a6d",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/Support/BinaryItemStream.h"
+    },
+    "llvm/include/llvm/Support/FormatAdapters.h": {
+      "git_blob": "91e9c41d8a395f1588cca6b4087fcc81c0e028c0",
+      "sha256": "56488ea0f8ace83dc9265df79e2e87f2e7be3ab40bef41545236abd0f740d3d0",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/Support/FormatAdapters.h"
+    },
+    "llvm/include/llvm/ADT/AddressRanges.h": {
+      "git_blob": "6ea097d5440118c7ac5c892ad4dbb394403f5243",
+      "sha256": "057e89567f45515e900df21f3f38187ddecea434dbe1db112e1c502e8b1ba5a6",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/ADT/AddressRanges.h"
+    },
+    "llvm/include/llvm/ADT/SparseBitVector.h": {
+      "git_blob": "90e2336f9f488ccead9fafb5329e519e1fc0cd01",
+      "sha256": "e31a4660ac74fef3fff4f40a88309bdaebd1a7237f10b309f82b267e403a7f7b",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/ADT/SparseBitVector.h"
+    },
+    "llvm/include/llvm/DebugInfo/BTF/BTF.h": {
+      "git_blob": "bd666e42029855d9c6cb93cea454430eb4da8df4",
+      "sha256": "4300842b092a8308cff6954d4dd02002ff6bc1a8fab612ef36a0e28e3563d8ad",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/BTF/BTF.h"
+    },
+    "llvm/include/llvm/DebugInfo/CodeView/SymbolVisitorDelegate.h": {
+      "git_blob": "368d8b288315c2ece9b0eb9279bfffd7a46fcc3a",
+      "sha256": "01811a3f1e5b5c47e10108b890471ce5c4123f22cde54a612a230fe6bab04922",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/CodeView/SymbolVisitorDelegate.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/LineEntry.h": {
+      "git_blob": "e68624b21929ed897f65a9306d256d3640bc9805",
+      "sha256": "f7183d78d78b08735f019a12f56c08797d7e02817016185973cf604d460f7792",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/LineEntry.h"
+    },
+    "llvm/include/llvm/DebugInfo/GSYM/StringTable.h": {
+      "git_blob": "d9c9ede91be5f7cdce4400942a372d0f60f55068",
+      "sha256": "08ea1f3bfbeecc3708c3af9f4da8c0b65d0f57e361e34c7f1d71ec54a93a5a9e",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/GSYM/StringTable.h"
+    },
+    "llvm/include/llvm/DebugInfo/MSF/IMSFFile.h": {
+      "git_blob": "7e80f96b89ae1bf34114b2d995a09b97fc9aa794",
+      "sha256": "4fc20582baf151d1fd3e925dfa64a09bfd37244dcf124bcd900f4516c0568aed",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/MSF/IMSFFile.h"
+    },
+    "llvm/include/llvm/DebugInfo/Symbolize/SymbolizableModule.h": {
+      "git_blob": "8be2c22a93a9b8edc02e55cb3c82d672144e51dd",
+      "sha256": "dcd96f9f1a82bde40faa3790201a1768e0004edbb6f59df4a071f372527cd6fc",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/Symbolize/SymbolizableModule.h"
+    },
+    "llvm/include/llvm/DebugInfo/BTF/BTF.def": {
+      "git_blob": "1de0e51b4757058cfee70523cd4ae37497e80a94",
+      "sha256": "5dc927d9857dd2ea7d69e4b1491d0f28b61782530e6ab4a58ca375ca2a0eed38",
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/ca7933e47d3a3451d81e72ac174dcb5aa28b59d1/llvm/include/llvm/DebugInfo/BTF/BTF.def"
     }
   },
   "revision": "ca7933e47d3a3451d81e72ac174dcb5aa28b59d1"

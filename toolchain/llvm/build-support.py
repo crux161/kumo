@@ -4,6 +4,7 @@
 #J958_r24_001
 #J959_r25_001
 #J960_r26_001
+#J961_r27_001
 """Build LLVM's bootstrap libraries (llvmorg-22.1.8) for native KUMO.
 
 The sources are the measured closure pinned in toolchain/llvm/SOURCE.lock; toolchain/llvm/kumo.patch
@@ -52,22 +53,26 @@ def units(source):
 
 
 def main(component="support"):
-    if component not in ("support", "binaryformat", "targetparser", "object", "mc", "process", "redirect", "core", "irreader", "objectfull"):
+    if component not in ("support", "binaryformat", "targetparser", "object", "mc", "process", "redirect", "core", "irreader", "objectfull", "debuginfo"):
         raise ValueError(f"unknown LLVM bootstrap component: {component}")
     full_object = component == "objectfull"
-    irreader_library = component in ("irreader", "objectfull")
-    core_library = component in ("core", "irreader", "objectfull")
-    object_library = component in ("object", "objectfull")
-    mc_library = component in ("mc", "objectfull")
-    targetparser = component in ("targetparser", "object", "mc", "core", "irreader", "objectfull")
-    binaryformat = component in ("binaryformat", "targetparser", "object", "mc", "core", "irreader", "objectfull")
-    whole_closure = component in ("targetparser", "mc", "core", "irreader", "objectfull")
+    # SH9-d9: the debug-info libraries link against Object's complete closure (SH9-d8). — TEAL
+    debuginfo_library = component == "debuginfo"
+    object_closure = component in ("objectfull", "debuginfo")
+    irreader_library = component in ("irreader", "objectfull", "debuginfo")
+    core_library = component in ("core", "irreader", "objectfull", "debuginfo")
+    object_library = component in ("object", "objectfull", "debuginfo")
+    mc_library = component in ("mc", "objectfull", "debuginfo")
+    targetparser = component in ("targetparser", "object", "mc", "core", "irreader", "objectfull", "debuginfo")
+    binaryformat = component in ("binaryformat", "targetparser", "object", "mc", "core", "irreader", "objectfull", "debuginfo")
+    whole_closure = component in ("targetparser", "mc", "core", "irreader", "objectfull", "debuginfo")
     tag, label = {"support": ("SH9-d1", "LLVM Support"), "binaryformat": ("SH9-d2", "LLVM BinaryFormat"),
                   "targetparser": ("SH9-d3", "LLVM TargetParser"), "object": ("SH9-d4", "LLVM Object"),
                   "mc": ("SH9-d5", "LLVM MC"),
                   "core": ("SH9-d6", "LLVM Core"),
                   "irreader": ("SH9-d7", "LLVM IR readers"),
                   "objectfull": ("SH9-d8", "LLVM Object closure"),
+                  "debuginfo": ("SH9-d9", "LLVM debug info"),
                   "process": ("SH9-p1", "LLVM process launch"),
                   "redirect": ("P2c", "LLVM spawn redirects")}[component]
     parser = argparse.ArgumentParser(description=__doc__)
@@ -118,9 +123,11 @@ def main(component="support"):
     tablegen = (runpy.run_path(str(TOOL / "gen-target-tables.py"))["generate"](
         source, generated, lock, args.tblgen, object_tables=object_library or mc_library or core_library, core_tables=core_library) if targetparser else None)
     fixtures = (runpy.run_path(str(TOOL / "make-object-fixtures.py"))["generate"](
-        out / "fixtures", generated) if object_library else None)
+        out / "fixtures", generated) if object_library and not debuginfo_library else None)
+    if debuginfo_library:
+        fixtures = runpy.run_path(str(TOOL / "make-debuginfo-fixtures.py"))["generate"](out / "fixtures", generated)
 
-    if irreader_library:
+    if irreader_library and not debuginfo_library:
         ir_fixtures = runpy.run_path(str(TOOL / "make-ir-fixtures.py"))["generate"](
             out / ("ir-fixtures" if full_object else "fixtures"), generated)
         fixtures = {"object": fixtures, "ir": ir_fixtures} if full_object else ir_fixtures
@@ -159,14 +166,26 @@ def main(component="support"):
         component_paths.update({"Core": "IR", "Remarks": "Remarks", "BitstreamReader": "Bitstream/Reader"})
     if irreader_library:
         component_paths.update({"AsmParser": "AsmParser", "BitReader": "Bitcode/Reader", "IRReader": "IRReader"})
-    if full_object:
+    if object_closure:
         component_paths.update({"MCParser": "MC/MCParser", "TextAPI": "TextAPI"})
+    if debuginfo_library:
+        component_paths.update({"DebugInfoDWARF": "DebugInfo/DWARF", "DebugInfoCodeView": "DebugInfo/CodeView",
+                                "DebugInfoMSF": "DebugInfo/MSF", "DebugInfoPDB": "DebugInfo/PDB",
+                                "DebugInfoGSYM": "DebugInfo/GSYM", "DebugInfoBTF": "DebugInfo/BTF",
+                                "Symbolize": "DebugInfo/Symbolize"})
     for name, directory in component_paths.items():
         # Keep every unit from each pinned upstream component's source list. — KESTREL
         cmake = source / f"llvm/lib/{directory}/CMakeLists.txt"
-        names = re.findall(r"^  (\w+\.cpp)$", cmake.read_text(), re.MULTILINE)
-        found = sorted((source / f"llvm/lib/{directory}").glob("*.cpp"))
-        if not names or {path.name for path in found} != set(names):
+        base = source / f"llvm/lib/{directory}"
+        if directory == "DebugInfo/PDB":
+            # PDB lists its Native/ folder through a macro; DIA/ needs Microsoft's DIA SDK
+            # (LLVM_ENABLE_DIA_SDK is off), so it is neither listed here nor staged. — TEAL
+            names = re.findall(r"^\s+((?:Native/)?\w+\.cpp)$", cmake.read_text(), re.MULTILINE)
+            found = sorted(base.glob("*.cpp")) + sorted(base.glob("Native/*.cpp"))
+        else:
+            names = re.findall(r"^  (\w+\.cpp)$", cmake.read_text(), re.MULTILINE)
+            found = sorted(base.glob("*.cpp"))
+        if not names or {str(path.relative_to(base)) for path in found} != set(names):
             raise RuntimeError(f"{name} closure differs from its pinned CMake source list")
         library_units[name] = found
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -180,7 +199,7 @@ def main(component="support"):
 
     runtime_builtins = None
     runtime_depfiles = []
-    if full_object:
+    if object_closure:
         builtin = compile_unit(source / "compiler-rt/lib/builtins/clear_cache.c")
         runtime_builtins = libdir / "libkumo-builtins.a"
         runtime_builtins.unlink(missing_ok=True)
@@ -270,7 +289,8 @@ def main(component="support"):
         "unbuilt_link_components": unbuilt,
         "whole_archive_components": list(library_units)[2:] if whole_closure else [],
         "gc_sections": not whole_closure,
-        "proof_scope": ("complete Object linkage, generic binary factories, TextAPI and native indexed archives" if full_object else
+        "proof_scope": ("native DWARF, Symbolize, GSYM, CodeView/MSF/PDB and BTF" if debuginfo_library else
+                        "complete Object linkage, generic binary factories, TextAPI and native indexed archives" if full_object else
                         "native ELF and archive readers" if object_library else
                         "generic MC data directives and DWARF low-level APIs" if mc_library else
                         "native textual IR/bitcode readers and upstream llvm-dis" if irreader_library else
@@ -292,8 +312,10 @@ def main(component="support"):
             CXX / "build-libcxx.py", CXX / "SOURCE.lock", libc, layer / "lib/libc++.a", layer / "lib/libc++abi.a", layer / "lib/libunwind.a", layer / "include/c++/v1/__config_site",
             *((TOOL / f"build-{component}.py",) if component != "support" else ()),
             *((TOOL / "gen-target-tables.py",) if targetparser else ()),
-            *((TOOL / "make-object-fixtures.py", TOOL / "object-fixture.S") if object_library else ()),
-            *((TOOL / "make-ir-fixtures.py", TOOL / "ir-fixture.ll") if irreader_library else ()),
+            *((TOOL / "make-object-fixtures.py", TOOL / "object-fixture.S") if object_library and not debuginfo_library else ()),
+            *((TOOL / "make-ir-fixtures.py", TOOL / "ir-fixture.ll") if irreader_library and not debuginfo_library else ()),
+            *((TOOL / "make-debuginfo-fixtures.py", TOOL / "debuginfo-fixture.c", TOOL / "debuginfo-bpf-fixture.c")
+              if debuginfo_library else ()),
             *((TOOL / "make-format-fixtures.py", TOOL / "format-fixture.c") if full_object else ()))},
         "generated_sha256": {str(path.relative_to(generated)): sha(path)
                              for path in sorted(generated.rglob("*")) if path.is_file()},

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J936_r02_001
+#J961_r27_001
 """Offline native C++ exception ABI/RTTI build over relibc and SH9-a libunwind."""
 import argparse
 import hashlib
@@ -16,6 +17,10 @@ ABI_SOURCES = (
     "cxa_vector.cpp", "cxa_virtual.cpp", "stdlib_exception.cpp", "stdlib_stdexcept.cpp",
     "stdlib_typeinfo.cpp", "abort_message.cpp", "fallback_malloc.cpp", "private_typeinfo.cpp",
     "stdlib_new_delete.cpp", "cxa_exception.cpp", "cxa_personality.cpp",
+    # J961_r27_001 (SH9-d9): `thread_local` objects with destructors register through
+    # __cxa_thread_atexit; relibc provides __cxa_thread_atexit_impl and runs the list at
+    # pthread exit, so it is built forwarding to that (upstream's HAVE___CXA_THREAD_ATEXIT_IMPL).
+    "cxa_thread_atexit.cpp",
 )
 CXX_SOURCES = ("exception.cpp", "stdexcept.cpp", "verbose_abort.cpp")
 
@@ -64,6 +69,14 @@ def main():
     if text.count(anchor) != 1:
         raise RuntimeError("cxa_guard syscall-header anchor changed")
     guard.write_text(text.replace(anchor, anchor + " && !defined(__kumo__)"))
+    # J961_r27_001: __cxa_thread_atexit is defined only for Linux and Fuchsia upstream; KUMO's
+    # relibc supplies the same __cxa_thread_atexit_impl contract, so admit __kumo__ there too.
+    atexit = stage / "libcxxabi/src/cxa_thread_atexit.cpp"
+    text = atexit.read_text()
+    anchor = "#if defined(__linux__) || defined(__Fuchsia__)"
+    if text.count(anchor) != 1:
+        raise RuntimeError("cxa_thread_atexit platform anchor changed")
+    atexit.write_text(text.replace(anchor, anchor + " || defined(__kumo__)"))
     run(["python3", ROOT / "toolchain/unwind/build.py", "--sysroot", sysroot, "--out", out / "unwind"])
     flags = ["--target=aarch64-unknown-none", f"--sysroot={sysroot}", "-D__kumo__",
              "-nostdinc++", "-isystem", stage / "libcxx/include", "-isystem", sysroot / "include",
@@ -78,8 +91,9 @@ def main():
     for source in sources:
         obj = out / (source.stem + ".o")
         dep = out / (source.stem + ".d")
+        extra = ["-DHAVE___CXA_THREAD_ATEXIT_IMPL"] if source.name == "cxa_thread_atexit.cpp" else []
         run(["clang++", *flags, "-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI",
-             "-D_LIBCXXABI_BUILDING_LIBRARY", "-MD", "-MF", dep, "-c", source, "-o", obj])
+             "-D_LIBCXXABI_BUILDING_LIBRARY", *extra, "-MD", "-MF", dep, "-c", source, "-o", obj])
         objects.append(obj)
         deps.append(dep)
     archive = out / "libkumo-cxx-eh.a"

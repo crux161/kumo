@@ -3,6 +3,7 @@
 <!-- J958_r24_001 -->
 <!-- J959_r25_001 -->
 <!-- J960_r26_001 -->
+<!-- J961_r27_001 -->
 # LLVM for native KUMO — bootstrap libraries and tools
 
 The first native bootstrap slice of PLAN/022 SH9. LLVM's `Support` and `Demangle` libraries
@@ -74,6 +75,12 @@ SH9-d8 adds 37 LLVM files (754,752 bytes): all MCParser/TextAPI sources and reci
 seven measured headers. Six compiler-rt files (41,864 bytes), including its licence, add the
 unchanged AArch64 `__clear_cache` implementation and header closure. No libc++ or LLVM port
 patch changes are needed.
+
+SH9-d9 adds 421 LLVM files (2,526,408 bytes): every DebugInfo DWARF, CodeView, MSF, PDB (without
+DIA), GSYM, BTF and Symbolize unit, their seven CMake recipes and the measured header closure.
+Each fetched file's blob ID was checked against the pinned revision's tree. libc++abi gains one
+pinned unit, `cxa_thread_atexit.cpp` (see `toolchain/cxx/README.md`). No LLVM port patch change is
+needed.
 
 ## The KUMO port (`kumo.patch`)
 
@@ -439,3 +446,48 @@ This closes the Object library dependency set. It does not supply a native `llvm
 recipe also needs target components and driver libraries), a machine assembler, optimizer,
 code generator, linker, or native rustc/cargo. Native BitWriter prerequisites, real target
 instruction/codegen facilities, the compiler bootstrap, SMP and measured budgets remain open.
+
+## Debug information (SH9-d9)
+
+`build-debuginfo.py` builds 636 units in 22 libraries: SH9-d8's complete Object closure plus
+DebugInfoDWARF (29), DebugInfoCodeView (40), DebugInfoMSF (4), DebugInfoPDB (93: 40 top-level and
+53 `Native/`), DebugInfoGSYM (14), DebugInfoBTF (2) and Symbolize (5). PDB's `DIA/` sources need
+Microsoft's DIA SDK (`LLVM_ENABLE_DIA_SDK` is off), so the builder checks PDB against its pinned
+list of top-level and `Native/` units. Every component after Support/Demangle is retained whole
+without section GC; no link component is unbuilt and the ELF has no undefined symbols. GSYM's
+conversion pulls in LLVM's `Parallel.cpp`, the first `thread_local` with a destructor in these
+links, which needed `__cxa_thread_atexit` from libc++abi.
+
+`make-debuginfo-fixtures.py` compiles and links two inputs on the host from this directory by file
+name, under a fixed compilation directory `/kumo`, so the bytes depend on neither the checkout nor
+the working directory:
+
+- an AArch64 ELF with DWARF 5 (`debuginfo-fixture.c`, `-O0` so the `always_inline` call keeps its
+  own inlined frame);
+- a BPF object with `.BTF` and `.BTF.ext` (`debuginfo-bpf-fixture.c`).
+
+The native proof covers:
+
+- DWARF: the unit's name, directory and version; three subprograms and one inlined site; the line
+  table; an address-to-line lookup.
+- Symbolize, from the fixture file on the RAM FAT volume: code, two inlined frames (`kumo_twice`
+  line 5 inside `kumo_add` line 9) and a data symbol; a missing module is refused.
+- GSYM: the DWARF converted by `DwarfTransformer`, encoded, reloaded with `GsymReader`, and the same
+  function and inlined lookups; an address outside every function is refused.
+- CodeView/MSF/PDB: an arglist and a procedure record written into a PDB (MSF container with info,
+  DBI, TPI and IPI streams) on the volume, loaded through `NativeSession`, and the records
+  deserialized back. relibc's `mmap` maps no files, so `FileOutputBuffer` uses its upstream
+  in-memory fallback.
+- BTF: line info and a two-member struct from the BPF object, and Symbolize on the same object.
+- Two threads whose `thread_local` destructors run at thread exit.
+
+```sh
+scripts/relibc-headers.sh
+python3 scripts/llvm-debuginfo-smoke.py --run --tblgen /path/to/llvm-22.1.8/bin/llvm-tblgen
+python3 scripts/metal-sh9-d9.py
+```
+
+This is native reading and writing of debug information: no `llvm-symbolizer` or
+`llvm-dwarfdump` executable yet, no crash-time symbolization in the kernel or Sora, and no
+debug info produced by a native compiler. Next: ProfileData, FrontendHLSL, Analysis and BitWriter,
+the closure behind a native `llvm-as`.
