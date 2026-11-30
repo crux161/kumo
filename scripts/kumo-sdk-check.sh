@@ -1,6 +1,7 @@
 #!/bin/sh
 #j858
 #J968_r34_003
+#J968_r34_004
 # Gate I-d (PLAN/022 SH1): an external developer, given only kumo-sdk/, builds a Rust
 # AND a C hello for KUMO and runs both under QEMU without the KUMO source tree. This
 # check copies the assembled SDK outside the repo and uses nothing else from it.
@@ -30,7 +31,7 @@ if grep -q "TOWER" "$WORK/rust.log"; then
 fi
 
 # C hello: build with kumo-cc, boot with kumo-run.
-( cd "$SDK/examples/hello-c" && "$SDK/bin/kumo-cc" hello-c hello-c.c ) \
+( cd "$SDK/examples/hello-c" && "$SDK/bin/nimbus-cc" hello-c.c -o hello-c ) \
     > "$WORK/c-build.log" 2>&1 || { tail -20 "$WORK/c-build.log"; fail "C hello build failed"; }
 ( cd "$SDK/examples/hello-c" && "$SDK/bin/kumo-run" ./hello-c ) \
     > "$WORK/c.log" 2>&1 || { tail -40 "$WORK/c.log"; fail "C hello boot failed"; }
@@ -42,7 +43,7 @@ fi
 
 # J968_r34_003 (PLAN/027 SDK1 gate c): C++ hello (iostream, a thread, a caught exception)
 # through kumo-c++ and the SDK's own libc++, booted with kumo-run.
-( cd "$SDK/examples/hello-cxx" && "$SDK/bin/kumo-c++" hello-cxx hello-cxx.cpp ) \
+( cd "$SDK/examples/hello-cxx" && "$SDK/bin/nimbus-c++" hello-cxx.cpp -o hello-cxx ) \
     > "$WORK/cxx-build.log" 2>&1 || { tail -20 "$WORK/cxx-build.log"; fail "C++ hello build failed"; }
 ( cd "$SDK/examples/hello-cxx" && "$SDK/bin/kumo-run" ./hello-cxx ) \
     > "$WORK/cxx.log" 2>&1 || { tail -40 "$WORK/cxx.log"; fail "C++ hello boot failed"; }

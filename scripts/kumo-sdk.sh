@@ -2,6 +2,7 @@
 #j858
 #J968_r34_001
 #J968_r34_003
+#J968_r34_004
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -138,89 +139,28 @@ for spec in linked_list_allocator-0.10.6 lock_api-0.4.14 scopeguard-1.2.0 spinni
 done
 
 # ---- wrappers (self-relative; never bake absolute SDK paths) ----
-cat > "$OUT/bin/kumo-cc" <<'EOF'
+# J968_r34_004 (T9, N2, N7): normal compiler arguments, pinned host tools, final names.
+cp "$ROOT/toolchain/sdk/compiler.py" "$OUT/libexec/nimbus-compiler"
+mkdir -p "$OUT/share/cmake" "$OUT/share/meson" "$OUT/lib/pkgconfig"
+cp "$ROOT/toolchain/sdk/nimbus.toolchain.cmake" "$OUT/share/cmake/"
+cp "$ROOT/toolchain/sdk/nimbus-aarch64.ini" "$OUT/share/meson/"
+cp "$ROOT/toolchain/sdk/"*.pc "$OUT/lib/pkgconfig/"
+cp "$ROOT/toolchain/sdk/README.md" "$OUT/README.md"
+cp -R "$ROOT/toolchain/sdk/examples/build-systems" "$OUT/examples/"
+for tool in cc c++ ld ar ranlib nm strip pkg-config; do
+    mode="$tool"
+    [ "$mode" != cc ] || mode=c
+    cat > "$OUT/bin/nimbus-$tool" <<EOF
 #!/bin/sh
-# kumo-cc: compile and link a C program for KUMO against this SDK.
 set -eu
-SDK="$(cd "$(dirname "$0")/.." && pwd)"
-[ "$#" -ge 2 ] || { echo "usage: kumo-cc <out-elf> <source.c> [more.c ...]" >&2; exit 2; }
-out=$1; shift
-cc_bin="${CC_aarch64_unknown_kumo:-$(command -v clang)}"
-[ -n "$cc_bin" ] || { echo "kumo-cc: clang is required" >&2; exit 1; }
-ld_bin="${LD_aarch64_unknown_kumo:-$(command -v ld.lld || true)}"
-[ -n "$ld_bin" ] || { echo "kumo-cc: ld.lld is required" >&2; exit 1; }
-work="$(dirname "$out")/kumo-cc-obj"
-rm -rf "$work"; mkdir -p "$work"
-CFLAGS="--target=aarch64-unknown-none -D__kumo__ -O2 -ffreestanding \
-    -fno-pic -fno-pie -fno-stack-protector -ffunction-sections -fdata-sections \
-    --sysroot=$SDK/relibc -isystem $SDK/relibc/include"
-# shellcheck disable=SC2086
-"$cc_bin" $CFLAGS -c "$SDK/relibc/crt0.S" -o "$work/crt0.o"
-objects="$work/crt0.o"
-index=0
-for source in "$@"; do
-    index=$((index + 1))
-    # shellcheck disable=SC2086
-    "$cc_bin" $CFLAGS -c "$source" -o "$work/unit$index.o"
-    objects="$objects $work/unit$index.o"
+SDK="\$(cd "\$(dirname "\$0")/.." && pwd)"
+exec python3 "\$SDK/libexec/nimbus-compiler" "$mode" "\$@"
+EOF
+    chmod +x "$OUT/bin/nimbus-$tool"
+    ln -s "nimbus-$tool" "$OUT/bin/kumo-$tool"
 done
-# shellcheck disable=SC2086
-"$ld_bin" -static --gc-sections -z noexecstack -T "$SDK/relibc/link.ld" \
-    -o "$out" $objects "$SDK/relibc/lib/libc.a"
-"$SDK/libexec/kumo-set-stack" "$out"
-printf 'kumo-cc: %s\n' "$out"
-EOF
-cat > "$OUT/bin/kumo-ld" <<'EOF'
-#!/bin/sh
-# kumo-ld: link prebuilt objects into a KUMO image with this SDK's contract.
-set -eu
-SDK="$(cd "$(dirname "$0")/.." && pwd)"
-[ "$#" -ge 2 ] || { echo "usage: kumo-ld <out-elf> <object.o|archive.a ...>" >&2; exit 2; }
-out=$1; shift
-ld_bin="${LD_aarch64_unknown_kumo:-$(command -v ld.lld || true)}"
-[ -n "$ld_bin" ] || { echo "kumo-ld: ld.lld is required" >&2; exit 1; }
-"$ld_bin" -static --gc-sections -z noexecstack -T "$SDK/relibc/link.ld" \
-    -o "$out" "$@" "$SDK/relibc/lib/libc.a"
-exec "$SDK/libexec/kumo-set-stack" "$out"
-EOF
-cat > "$OUT/bin/kumo-c++" <<'EOF'
-#!/bin/sh
-# kumo-c++: compile and link a C++ program for KUMO against this SDK's libc++ (the full SH9
-# layer: exceptions, RTTI, iostream, threads, locale, filesystem, wide characters).
-set -eu
-SDK="$(cd "$(dirname "$0")/.." && pwd)"
-[ "$#" -ge 2 ] || { echo "usage: kumo-c++ <out-elf> <source.cpp> [more.cpp ...]" >&2; exit 2; }
-out=$1; shift
-cxx_bin="${CXX_aarch64_unknown_kumo:-$(command -v clang++ || true)}"
-[ -n "$cxx_bin" ] || { echo "kumo-c++: clang++ is required" >&2; exit 1; }
-ld_bin="${LD_aarch64_unknown_kumo:-$(command -v ld.lld || true)}"
-[ -n "$ld_bin" ] || { echo "kumo-c++: ld.lld is required" >&2; exit 1; }
-work="$(dirname "$out")/kumo-c++-obj"
-rm -rf "$work"; mkdir -p "$work"
-# Hosted C++: under -ffreestanding clang mangles main like any function (crt0 calls main),
-# and these libc++ headers do not depend on __STDC_HOSTED__ beyond one unused macro.
-CXXFLAGS="--target=aarch64-unknown-none -D__kumo__ -O2 -std=c++23 \
-    -fno-pic -fno-pie -fno-stack-protector -fexceptions -frtti -funwind-tables \
-    -ffunction-sections -fdata-sections --sysroot=$SDK/relibc -nostdinc++ \
-    -isystem $SDK/relibc/include/c++/v1 -isystem $SDK/relibc/include"
-"$cxx_bin" --target=aarch64-unknown-none -c "$SDK/relibc/crt0.S" -o "$work/crt0.o"
-objects="$work/crt0.o"
-index=0
-for source in "$@"; do
-    index=$((index + 1))
-    # shellcheck disable=SC2086
-    "$cxx_bin" $CXXFLAGS -c "$source" -o "$work/unit$index.o"
-    objects="$objects $work/unit$index.o"
-done
-# The EH section script goes first: lld assigns input sections in script order (SH9-b1).
-# shellcheck disable=SC2086
-"$ld_bin" -static --gc-sections --eh-frame-hdr -z noexecstack \
-    -T "$SDK/relibc/eh-sections.ld" -T "$SDK/relibc/link.ld" -o "$out" $objects \
-    --start-group "$SDK/relibc/lib/libc++.a" "$SDK/relibc/lib/libc++abi.a" \
-    "$SDK/relibc/lib/libunwind.a" "$SDK/relibc/lib/libc.a" --end-group
-"$SDK/libexec/kumo-set-stack" "$out"
-printf 'kumo-c++: %s\n' "$out"
-EOF
+# Ship startup once; compiler invocations never share or delete an object directory.
+"$OUT/bin/nimbus-cc" -c "$OUT/relibc/crt0.S" -o "$OUT/relibc/lib/crt0.o"
 cat > "$OUT/libexec/kumo-set-stack" <<'PYSTACK'
 #!/usr/bin/env python3
 """kumo-set-stack <elf> [bytes]: size thread zero's stack in a linked KUMO image.
@@ -374,7 +314,12 @@ def main():
 if __name__ == "__main__":
     sys.exit(main())
 PYRUN
-chmod +x "$OUT/bin/kumo-cc" "$OUT/bin/kumo-c++" "$OUT/bin/kumo-ld" "$OUT/bin/kumo-cargo" "$OUT/bin/kumo-run"
+# The remaining SH1 wrappers keep their behaviour but acquire the N7 command names.
+for tool in cargo run; do
+    mv "$OUT/bin/kumo-$tool" "$OUT/bin/nimbus-$tool"
+    chmod +x "$OUT/bin/nimbus-$tool"
+    ln -s "nimbus-$tool" "$OUT/bin/kumo-$tool"
+done
 
 # Examples: the gate I-d subjects.
 cat > "$OUT/examples/hello-rust/Cargo.toml" <<'EOF'
@@ -451,17 +396,17 @@ int main() {
 }
 EOF
 cat > "$OUT/cookbook/README.md" <<'EOF'
-# KUMO SDK cookbook (skeleton)
+# NIMBUS SDK cookbook
 
-Recipes here describe: fetch a source tree, pin it, apply KUMO patches, build it against
-this SDK, and stage the result into a boot image. The two examples beside this file are
-the worked reference:
+See `../README.md` for the compiler-driver contract, host requirements, and CMake/Meson
+commands. Worked examples:
 
-- `examples/hello-rust` uses `bin/kumo-cargo run --release` (the wrapper carries the
-  sysroot, the link contract and the QEMU runner).
-- `examples/hello-c` uses `bin/kumo-cc hello-c hello-c.c` and `bin/kumo-run ./hello-c`.
+- `examples/hello-rust`: `bin/nimbus-cargo run --release` (sysroot, link contract and runner).
+- `examples/hello-c`: `bin/nimbus-cc hello-c.c -o hello-c`, then `bin/nimbus-run ./hello-c`.
+- `examples/hello-cxx`: `bin/nimbus-c++ hello-cxx.cpp -o hello-cxx` (iostream, thread, exception).
+- `examples/build-systems`: a two-file C static library linked into C and C++ programs,
+  with both CMake and Meson project files and target pkg-config dependencies.
 
-No recipe is shipped yet; SH1 delivers the packaging and the runner only.
 EOF
 
 # The version stamp: one JSON naming the unit.

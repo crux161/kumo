@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/relibc/lib
+includedir=${prefix}/relibc/include/c++/v1
+
+Name: NIMBUS libc++
+Description: Static LLVM 22 libc++ with EH and RTTI (use nimbus-c++ to link)
+Version: 22.1.8
+Requires.private: nimbus-libc
+Libs: -L${libdir} -lc++ -lc++abi -lunwind
+Cflags: -I${includedir}

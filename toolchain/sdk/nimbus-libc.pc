@@ -1,0 +1,9 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/relibc/lib
+includedir=${prefix}/relibc/include
+
+Name: NIMBUS relibc
+Description: Static C runtime for aarch64-unknown-kumo (use nimbus-cc to link)
+Version: 0.1.0
+Libs: -L${libdir} -lc
+Cflags: -I${includedir}
