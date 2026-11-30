@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 #J966_r33_001
 #J966_r33_003
+#J966_r33_004
 """PLAN/014 MP0-a: run the counted one-core baseline workload on QEMU or the Orange Pi 5 Plus.
 
 One boot of a frozen, hashed payload. The staged `etc/autoexec` runs N segments of
@@ -179,7 +180,11 @@ class Watch:
 
     def poll(self, text, in_load):
         now = time.monotonic()
-        records = text.count("std: mp0 ")
+        # Only this run's records count (J966_r33_004): a board reset out of an earlier soak
+        # shows that soak's lines first, and the reboot then looked like a stalled workload.
+        records = text.split(BEGIN, 1)[1].count("std: mp0 ") if BEGIN in text else 0
+        if in_load and self.last_record is None:
+            self.last_record = now
         if records != self.records:
             if self.last_record is not None and in_load:
                 self.max_gap = max(self.max_gap, now - self.last_record)
