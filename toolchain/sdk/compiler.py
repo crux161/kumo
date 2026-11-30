@@ -82,9 +82,11 @@ def main():
     query = (not args or args == ["-v"] or any(
         a in ("--version", "-dumpversion", "-dumpmachine", "--help", "-help")
         or a.startswith(("-print-", "--print-")) for a in args)
-        or any(a in ("--version", "--help", "-v") for a in linker_args))
-    compile_only = any(a in ("-c", "-S", "-E", "-M", "-MM", "-fsyntax-only", "--analyze")
-                       for a in args)
+        or any(a in ("--version", "--help") for a in linker_args))
+    # -M/-S/-E have linker meanings too (map, strip debug, export dynamic). Only the
+    # compiler treats them as phases. Likewise lld -v with inputs still performs a link.
+    compile_only = not raw_ld and any(
+        a in ("-c", "-S", "-E", "-M", "-MM", "-fsyntax-only", "--analyze") for a in args)
     link = not (query or compile_only or partial)
     if "-shared" in args or "--shared" in args or "-shared" in linker_args or "--shared" in linker_args:
         sys.exit("nimbus: shared libraries are unsupported; build a static library")
@@ -94,7 +96,8 @@ def main():
     if raw_ld:
         command = [ld]
         if link:
-            command += ["-static", "--gc-sections", "-z", "noexecstack", "-T", str(sysroot / "link.ld")]
+            command += ["-static", "--gc-sections", "-z", "noexecstack", "-T", str(sysroot / "link.ld"),
+                        "-L", str(sysroot / "lib")]
         command += args
         if link:
             command += [str(sysroot / "lib/libc.a")]

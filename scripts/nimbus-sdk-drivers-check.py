@@ -110,6 +110,11 @@ def main():
     run("raw-ld", [sdk / "bin/nimbus-ld", sdk / "relibc/lib/crt0.o", "main.o", "libanswer.a",
                    "-o", "raw-c", "-z", "stack-size=2097152"])
     assert stack_size(direct / "raw-c") == 2097152
+    link_map = run("raw-ld-map", [sdk / "bin/nimbus-ld", "-M", "-S", "-E",
+                                  sdk / "relibc/lib/crt0.o", "main.o", "libanswer.a", "-o", "raw-map"])
+    assert "__relibc_kumo_start" in link_map and elf_type(direct / "raw-map") == 2
+    run("verbose-link", [cc, "main.o", "libanswer.a", "-Wl,-v", "-o", "verbose-c"])
+    assert elf_type(direct / "verbose-c") == 2 and stack_size(direct / "verbose-c") == 1048576
     run("partial-link", [cc, "-r", "answer one.o", "offset.o", "-o", "combined.o"])
     assert elf_type(direct / "combined.o") == 1
     run("raw-partial-link", [sdk / "bin/kumo-ld", "-r", "main.o", "combined.o", "-o", "combined-main.o"])
