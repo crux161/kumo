@@ -3,6 +3,7 @@
 #j872
 #j874
 #j891
+#J966_r33_002
 """SH3-e: the cargo-shaped metal suite on the Orange Pi 5 Plus, two PXE boots.
 
 Boot 1 (std::fs and C on the mounted volume, cross-process locks):
@@ -270,6 +271,10 @@ def classify(text):
     if "change the" in text or "Select Language" in text:
         return "firmware-menu"
     if "UEFI" in text:
+        return "firmware-menu"
+    # J966_r33_002 (PLAN/014 MP0): a poke can also redraw only the highlighted Reset entry's
+    # help panel, "Cold reset (reboots the computer).", and nothing else. — TEAL
+    if "Cold reset (reboots the" in text:
         return "firmware-menu"
     # j874: a poke at the front page can redraw ONLY the help panel of the highlighted
     # entry, so the capture holds one bare label (seen: "Reset" at row 8, column 71) and
