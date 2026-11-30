@@ -1,8 +1,8 @@
-//j719
 //j731
 //j824
 //j825
 //j871
+//J966_r33_006
 
 use alloc::vec::Vec;
 
@@ -158,6 +158,9 @@ struct EndpointState {
     /// once this observer says no owner remains; the kernel-retained end of a root
     /// channel has no observer and is never reaped. — TIMBERDOODLE
     references: Option<crate::object::HandleReferences>,
+    /// Messages ever read from this endpoint's inbox (J966_r33_006): with the inbox length
+    /// it tells whether a given queued message has been consumed, while writes continue.
+    reads: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -671,12 +674,14 @@ impl ChannelPair {
                 inbox: Vec::new(),
                 open: true,
                 references: None,
+                reads: 0,
             },
             right: EndpointState {
                 object: objects.create(ObjectKind::Channel),
                 inbox: Vec::new(),
                 open: true,
                 references: None,
+                reads: 0,
             },
         }
     }
@@ -712,10 +717,23 @@ impl ChannelPair {
         Ok(())
     }
 
+    /// The peer's read position: `reads + inbox.len()` is the count the peer will have read
+    /// once everything `from` has written so far is consumed (J966_r33_006). — TEAL
+    pub fn peer_drain_target(&self, from: ChannelEnd) -> u64 {
+        let peer = self.endpoint(peer(from));
+        peer.reads.wrapping_add(peer.inbox.len() as u64)
+    }
+
+    /// Messages the peer of `from` has read so far (J966_r33_006).
+    pub fn peer_reads(&self, from: ChannelEnd) -> u64 {
+        self.endpoint(peer(from)).reads
+    }
+
     pub fn read(&mut self, end: ChannelEnd) -> Result<KernelMessage, IpcError> {
         if !self.endpoint(end).inbox.is_empty() {
             let endpoint = self.endpoint_mut(end);
             let message = endpoint.inbox.remove(0);
+            endpoint.reads = endpoint.reads.wrapping_add(1);
             // AX4: a long-lived console/channel survives actor teardown. Release its burst
             // capacity as it drains; reclaiming only dead channel pairs leaves the console's
             // high-water allocation behind forever. Keep ordinary traffic inside the same
@@ -915,6 +933,31 @@ pub fn smoke() -> Result<IpcReport, IpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    //J966_r33_006
+    #[test]
+    fn drain_target_marks_a_probe_consumed_while_writes_continue() {
+        let mut objects = ObjectManager::new();
+        let mut pair = ChannelPair::new(&mut objects);
+        let log = |n| KernelMessage::new(n, b"log", &[]).unwrap();
+        pair.write(ChannelEnd::Left, log(1)).unwrap();
+        pair.write(ChannelEnd::Left, log(2)).unwrap();
+        // The probe is the third queued message: it is consumed at three reads.
+        pair.write(ChannelEnd::Left, KernelMessage::new(9, b"", &[]).unwrap())
+            .unwrap();
+        let target = pair.peer_drain_target(ChannelEnd::Left);
+        assert_eq!(target, 3);
+        pair.read(ChannelEnd::Right).unwrap();
+        pair.write(ChannelEnd::Left, log(3)).unwrap(); // later writes do not move the target
+        pair.read(ChannelEnd::Right).unwrap();
+        assert!(pair.peer_reads(ChannelEnd::Left) < target);
+        assert_eq!(pair.read(ChannelEnd::Right).unwrap().header.ordinal, 9);
+        assert_eq!(pair.peer_reads(ChannelEnd::Left), target);
+        // An empty read does not count.
+        pair.read(ChannelEnd::Right).unwrap();
+        assert!(pair.read(ChannelEnd::Right).is_err());
+        assert_eq!(pair.peer_reads(ChannelEnd::Left), 4);
+    }
 
     //j719
     #[test]

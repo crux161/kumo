@@ -3,6 +3,7 @@
 #J966_r33_003
 #J966_r33_004
 #J966_r33_005
+#J966_r33_006
 """PLAN/014 MP0-a: run the counted one-core baseline workload on QEMU or the Orange Pi 5 Plus.
 
 One boot of a frozen, hashed payload. The staged `etc/autoexec` runs N segments of
@@ -40,6 +41,8 @@ ROOT = Path(__file__).resolve().parent.parent
 AUTOEXEC_MAX = 1024  # Sora's manifest buffer (userland/sora/src/main.rs)
 BEGIN = "MP0-WORKLOAD-BEGIN"
 END = "MP0-WORKLOAD-END"
+# How long drive() waits after the login prompt for the POST banner (J966_r33_006).
+POST_GRACE_S = 30.0
 # Host-side bounds. The workload enforces its own per-operation bounds.
 PROBE_BOUND_S = {"help": 5.0, "tasks": 10.0}
 PROBE_REPLY = {"help": "sysrq: prefix is ctrl-", "tasks": "sysrq: tasks"}
@@ -226,6 +229,7 @@ def drive(watch, read_text, deadline, probe_every):
     """Run until END and INDRA login follow BEGIN; probe while the workload is in flight."""
     next_probe = time.monotonic() + probe_every
     flip = 0
+    post_grace = None
     while True:
         require(time.monotonic() < deadline, "soak timed out")
         text = read_text()
@@ -234,8 +238,16 @@ def drive(watch, read_text, deadline, probe_every):
         watch.poll(text, load)
         if begun and not load:
             tail = text.rsplit(END, 1)[1]
+            # J966_r33_006: stop at the Stage-A banner (POST done), not at the first login
+            # prompt; a prompt can precede the POST, and stopping there lost its lines. A board
+            # that prints no banner gets POST_GRACE_S, then validate() names what is missing.
             if "INDRA login:" in tail:
-                return text
+                if "Stage-A serial shell" in tail:
+                    return text
+                if post_grace is None:
+                    post_grace = time.monotonic() + POST_GRACE_S
+                elif time.monotonic() >= post_grace:
+                    return text
         if load and time.monotonic() >= next_probe:
             watch.probe(("help", "tasks")[flip % 2])
             flip += 1

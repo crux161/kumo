@@ -1,11 +1,11 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j914
 //j887
 //j933
 //J947_r13_001
 //J966_r33_001
+//J966_r33_006
 
 extern crate alloc;
 
@@ -1007,6 +1007,9 @@ fn await_sora_serve_loop(env: &mut shell::ShellEnv) {
     }
 }
 
+/// How long the userland POST waits for the console reader to consume its probe (J966_r33_006).
+const CONSOLE_PROBE_BUDGET_NS: u64 = 2_000_000_000;
+
 /// Shared userspace POST after Sora parks serving. Keep device discovery in each boot front end
 /// and release Sora borrows before any console write or userspace wake. — MILVUS
 fn userland_post(initrd: Option<&[u8]>, serving: bool) {
@@ -1017,25 +1020,23 @@ fn userland_post(initrd: Option<&[u8]>, serving: bool) {
     // back down so output never silently vanishes. Everything below — the remaining
     // POST lines and the serial shell — rides the userspace console server.
     if serving {
-        let svc_before = kumo_hal::active::syscall_count();
         usermode::enable_console_route();
         klog!("MUREX console     -> Sora console channel\n");
-        let _ = usermode::probe_console_route();
-        let probe_svcs = kumo_hal::active::syscall_count().saturating_sub(svc_before);
         // Keep the route as a bounded probe. Later POST checks call back into Sora and
         // can otherwise re-enter the console server while another Sora wake is active.
         usermode::disable_console_route();
-        if probe_svcs > 0 {
-            klog!(
-                "CONSOLE ROUTE      Check     probe {} svc  via sora   OK\n",
-                probe_svcs
-            );
-        } else {
-            usermode::disable_console_route();
-            klog_at!(
+        // J966_r33_006 (PLAN/014 MP0): the route works when its reader consumes the probe;
+        // a global syscall count proved nothing once drv-fb owned the console. — TEAL
+        match usermode::console_probe_consumed(CONSOLE_PROBE_BUDGET_NS) {
+            Some((reader, ms)) => klog!(
+                "CONSOLE ROUTE      Check     probe read in {} ms  via {}   OK\n",
+                ms,
+                reader
+            ),
+            None => klog_at!(
                 kmsg::ERR,
-                "CONSOLE ROUTE      Check     probe 0 svc  direct fallback   FAIL\n"
-            );
+                "CONSOLE ROUTE      Check     probe unread  direct fallback   FAIL\n"
+            ),
         }
         // P7-g: the kernel as a *client* of the userspace block server. Two reads of
         // the "disk" (the initrd) served by Sora over the block channel, verified by

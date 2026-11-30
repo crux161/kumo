@@ -1,8 +1,8 @@
-//j922
 //j932
 //j933
 //J947_r13_001
 //J966_r33_001
+//J966_r33_006
 //! P5-sora: two-party root channel + kernel-held Sora recipe + supervised restart.
 //!
 //! The kernel creates a root channel: one endpoint goes to Sora as a bootstrap handle
@@ -4082,16 +4082,55 @@ fn deliver_to_sora(bytes: &[u8]) -> bool {
     }
 }
 
-/// Probe the console route with an empty message (J559): Sora wakes, reads it, writes nothing
-/// and parks, so the probe proves the round trip at any console level. It used to be the
-/// first routed `klog!` line, which an INFO line now never is. Same gates as
-/// [`try_console_route`].
-pub fn probe_console_route() -> bool {
-    CONSOLE_ROUTE.load(core::sync::atomic::Ordering::Acquire)
-        && crate::user_thread::is_started()
-        && !crate::user_thread::is_done()
-        && crate::user_thread::is_parked()
-        && deliver_to_sora(&[])
+/// The userland POST's console check (J966_r33_006, PLAN/014 MP0): queue an empty message on
+/// the console channel, run userspace, and look each time the boot floor runs again. The reader
+/// is Sora, or drv-fb once it claims the framebuffer (Sora then hands it the console end and logs
+/// `console koid fail`); the old global-syscall check passed on the opi5 only by luck. The floor
+/// resumes only when userspace idles (~8 s after loop entry on the opi5), so the ms returned is
+/// when the read was seen, and `budget_ns` is checked at those resumes, not as a hard deadline.
+/// The caller must not hold the console route enabled: this pumps userspace. — TEAL
+pub fn console_probe_consumed(budget_ns: u64) -> Option<(&'static str, u64)> {
+    if !crate::user_thread::is_started() || crate::user_thread::is_done() {
+        return None;
+    }
+    let reader = if kumo_hal::active::framebuffer_console_owned_by_kernel() {
+        "sora"
+    } else {
+        "drv-fb"
+    };
+    let queued = with_sora_mut(|sora| {
+        let message = Message::new(1, &[], &[]).ok()?;
+        let msg = KernelMessage::from_borrowed(message).ok()?;
+        let end = sora.console_kernel_end;
+        let channel = sora
+            .engine
+            .ipc_mut()
+            .channel_pair_mut(sora.console_channel)?;
+        channel.write(end, msg).ok()?;
+        Some((channel.peer_drain_target(end), sora.console_koid))
+    });
+    let (target, koid) = queued?;
+    signal_and_wake(koid);
+    let start = kumo_hal::active::monotonic_nanos();
+    loop {
+        let reads = with_sora_mut(|sora| {
+            let end = sora.console_kernel_end;
+            sora.engine
+                .ipc_mut()
+                .channel_pair_mut(sora.console_channel)
+                .map(|channel| channel.peer_reads(end))
+        });
+        let elapsed = kumo_hal::active::monotonic_nanos().saturating_sub(start);
+        // Wrapping counters: consumed once the reader is at or past the probe's position.
+        if reads.is_some_and(|reads| target.wrapping_sub(reads) as i64 <= 0) {
+            return Some((reader, elapsed / 1_000_000));
+        }
+        if elapsed >= budget_ns || crate::user_thread::is_done() {
+            return None;
+        }
+        crate::user_thread::pump_idle_floor();
+        kumo_hal::active::spin_once();
+    }
 }
 
 /// Send one console message to the live Sora server (the P6-c live-wake demo path).
