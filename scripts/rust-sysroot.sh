@@ -1,5 +1,6 @@
 #!/bin/sh
 #j857
+#J967_r32_001
 # SH0 (PLAN/022): build and install the pinned prebuilt sysroot for
 # aarch64-unknown-kumo from the same staged std build the image uses, and stamp it.
 #
@@ -38,10 +39,31 @@ if [ ! -f "$LIBC_SYSROOT/lib/libc.a" ]; then
 fi
 
 # Build the std artifacts through the one staged build path the image uses.
-KUMO_RUST_STD_TARGET_DIR="$STD_TARGET_DIR" sh "$ROOT/scripts/rust-std-check.sh" \
-    || fail "rust-std-check failed"
+build_std() {
+    KUMO_RUST_STD_TARGET_DIR="$STD_TARGET_DIR" sh "$ROOT/scripts/rust-std-check.sh" \
+        || fail "rust-std-check failed"
+}
+# Crate names present under more than one metadata hash (PLAN/027 T15).
+dup_crates() {
+    ls "$1" | sed -n -E 's/^lib(.+)-[0-9a-f]{16}\.rlib$/\1/p' | sort | uniq -d | tr '\n' ' '
+}
+build_std
 deps="$STD_TARGET_DIR/aarch64-unknown-kumo/release/deps"
 [ -d "$deps" ] || fail "no std artifacts under $deps"
+# Cargo keeps earlier builds' artifacts under their old metadata hashes (a moved checkout,
+# or two clone paths sharing one target dir), and the install below copies the whole
+# directory: two libcore copies make every consumer fail with E0464. A clean build has
+# exactly one hash per crate, so a duplicate means stale artifacts: rebuild std once in an
+# emptied target dir.
+dups="$(dup_crates "$deps")"
+if [ -n "$dups" ]; then
+    printf 'rust-sysroot: stale std artifacts for %s; rebuilding in a clean %s\n' \
+        "$dups" "$STD_TARGET_DIR" >&2
+    rm -rf "$STD_TARGET_DIR"
+    build_std
+    dups="$(dup_crates "$deps")"
+    [ -z "$dups" ] || fail "a clean std build still has duplicate crates: $dups"
+fi
 [ -f "$STAGE/start.o" ] || fail "missing $STAGE/start.o"
 [ -f "$STAGE/stublibs/libkumo_shim.a" ] || fail "missing the kumo shim archive"
 
