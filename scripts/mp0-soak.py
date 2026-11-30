@@ -2,6 +2,7 @@
 #J966_r33_001
 #J966_r33_003
 #J966_r33_004
+#J966_r33_005
 """PLAN/014 MP0-a: run the counted one-core baseline workload on QEMU or the Orange Pi 5 Plus.
 
 One boot of a frozen, hashed payload. The staged `etc/autoexec` runs N segments of
@@ -47,7 +48,8 @@ RECORD_GAP_S = 30.0       # no new `std: mp0` record for this long fails
 GROWTH_FRAMES = 256       # in-use frames may not climb more than 1 MiB after warm-up...
 GROWTH_HEAP_KIB = 256     # ...nor the kernel heap more than 256 KiB
 EPILOGUE = ("run hello", "wc etc/autoexec", "relibc i-a3", "ls")
-POST_CHECK = re.compile(r"^([A-Z][A-Z0-9 ]+?)\s+Check\s+(.*?)\s+(OK|FAIL)\s*$", re.M)
+# tio's board capture stamps every line "[hh:mm:ss.mmm] " (J966_r33_005).
+POST_CHECK = re.compile(r"^(?:\[[\d:.]+\]\s*)?([A-Z][A-Z0-9 ]+?)\s+Check\s+(.*?)\s+(OK|FAIL)\s*$", re.M)
 LEAK = re.compile(r"std: mp0 leak kind=(\w+) cycles=(\d+) failures=(\d+) threads=(\d+) mappings (\d+)->(\d+)")
 
 CENSUS = re.compile(
@@ -476,7 +478,9 @@ def run_opi5(args, tree, work):
         watch = Watch(read_text, held_send(board))
         deadline = time.monotonic() + args.segments * args.seconds * 1.5 + args.boot_timeout
         text = drive(watch, read_text, deadline, args.probe_every)
-        return board.log_whole(log) or text, watch
+        # The raw capture, not tio's line log: prompts such as "INDRA login:" carry no newline
+        # and never reach the line log (J966_r33_005).
+        return board.capture_text(log), watch
     finally:
         for stop in (lambda: pxehost and pxehost.terminate(),
                      lambda: tio_pid and os.kill(tio_pid, 15),
@@ -492,6 +496,31 @@ def run_opi5(args, tree, work):
                 pxehost.kill()
 
 
+def revalidate(work):
+    """Re-run `validate` over a kept run: its transcript and its recorded probes. Writes
+    report.revalidated.json beside the untouched report.json (J966_r33_005: the first board
+    hour's runner read tio's line log, which drops prompts and stamps POST lines)."""
+    report = json.loads((work / "report.json").read_text())
+    manifest = json.loads((work / "manifest.json").read_text())
+    log = work / "serial.log"
+    text = load_board().capture_text(log) if manifest["target"] == "opi5" else log.read_text(errors="replace")
+    watch = Watch(lambda: text, lambda payload: None)
+    watch.probes = report.get("probes", [])
+    watch.max_gap = report.get("max_record_gap_s", 0.0)
+    failures, result = validate(text, {"segments": manifest["segments"], "mask": manifest.get("mask", 31)}, watch)
+    result.update(failures=failures, passed=not failures, revalidated_from="report.json",
+                  original_failures=report.get("failures"), original_wall_s=report.get("wall_s"),
+                  serial_log_sha256=sha(log), manifest_sha256=sha(work / "manifest.json"),
+                  runner_sha256=sha(__file__))
+    (work / "report.revalidated.json").write_text(json.dumps(result, indent=2) + "\n")
+    for failure in failures:
+        print(f"  FAIL {failure}", flush=True)
+    t = result["totals"]
+    print(f"MP0 revalidated {work.name}: rounds {t['rounds']} errors {t['errors']}; "
+          f"{'green' if not failures else 'FAILED'}", flush=True)
+    return not failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--target", choices=("qemu", "opi5"), default="qemu")
@@ -503,10 +532,14 @@ def main():
     parser.add_argument("--boot-timeout", type=float, default=240.0)
     parser.add_argument("--memory", type=int, default=1024, help="QEMU MiB")
     parser.add_argument("--pxehost", type=Path, default=ROOT / "build/tools/pxehost-kumo")
-    parser.add_argument("--output", type=Path, required=True, help="new evidence directory")
+    parser.add_argument("--output", type=Path, help="new evidence directory")
+    parser.add_argument("--revalidate", type=Path, help="re-check a kept run's evidence directory")
     parser.add_argument("--mask", type=int, default=31, help="diagnosis only: 1 spawn 2 kill 4 ring 8 file 16 sleep (+32 no read-back, 64 read-only, 128 no remove)")
     parser.add_argument("--trace", action="store_true", help="diagnosis only: a record per operation")
     args = parser.parse_args()
+    if args.revalidate:
+        sys.exit(0 if revalidate(args.revalidate.resolve()) else 1)
+    require(args.output is not None, "--output is required")
     require(1 <= args.segments <= 24 and 1 <= args.seconds <= 3600 and 0 <= args.mask <= 255, "segments 1..=24, seconds 1..=3600")
     if args.seed is None:
         args.seed = secrets.randbelow(1 << 32)
