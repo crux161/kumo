@@ -1,5 +1,6 @@
 #!/bin/sh
 #j858
+#J968_r34_003
 # Gate I-d (PLAN/022 SH1): an external developer, given only kumo-sdk/, builds a Rust
 # AND a C hello for KUMO and runs both under QEMU without the KUMO source tree. This
 # check copies the assembled SDK outside the repo and uses nothing else from it.
@@ -39,4 +40,18 @@ if grep -q "TOWER" "$WORK/c.log"; then
     fail "C hello faulted"
 fi
 
-printf 'KUMO-SDK CHECK OK: rust + c hello from a copied SDK, no source tree (%s)\n' "$WORK"
+# J968_r34_003 (PLAN/027 SDK1 gate c): C++ hello (iostream, a thread, a caught exception)
+# through kumo-c++ and the SDK's own libc++, booted with kumo-run.
+( cd "$SDK/examples/hello-cxx" && "$SDK/bin/kumo-c++" hello-cxx hello-cxx.cpp ) \
+    > "$WORK/cxx-build.log" 2>&1 || { tail -20 "$WORK/cxx-build.log"; fail "C++ hello build failed"; }
+( cd "$SDK/examples/hello-cxx" && "$SDK/bin/kumo-run" ./hello-cxx ) \
+    > "$WORK/cxx.log" 2>&1 || { tail -40 "$WORK/cxx.log"; fail "C++ hello boot failed"; }
+for marker in "hello-cxx: iostream from the kumo-sdk -> OK" "hello-cxx: thread summed 500500 -> OK" \
+    "hello-cxx: caught 'from the kumo-sdk' -> OK"; do
+    grep -qF "$marker" "$WORK/cxx.log" || { tail -40 "$WORK/cxx.log"; fail "C++ hello marker missing: $marker"; }
+done
+if grep -q "TOWER" "$WORK/cxx.log"; then
+    fail "C++ hello faulted"
+fi
+
+printf 'KUMO-SDK CHECK OK: rust + c + c++ hello from a copied SDK, no source tree (%s)\n' "$WORK"

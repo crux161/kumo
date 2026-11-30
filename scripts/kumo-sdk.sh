@@ -1,6 +1,7 @@
 #!/bin/sh
 #j858
 #J968_r34_001
+#J968_r34_003
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -26,6 +27,12 @@ fail() { printf 'kumo-sdk: %s\n' "$1" >&2; exit 1; }
     || fail "rust-sysroot failed"
 [ -f "$RELIBC_SYSROOT/lib/libc.a" ] || sh "$ROOT/scripts/relibc-headers.sh" \
     || fail "relibc-headers failed"
+# J968_r34_003 (PLAN/027 SDK1, N8): the full SH9 libc++ (EH + RTTI, locale, filesystem, wide)
+# over this relibc. build-libcxx.py also builds libc++abi + libunwind (build-eh.py) and proves
+# the layer with its own smoke link.
+CXX_OUT="$ROOT/target/cxx-libcxx"
+python3 "$ROOT/toolchain/cxx/build-libcxx.py" --sysroot "$RELIBC_SYSROOT" --out "$CXX_OUT" \
+    --eh-out "$ROOT/target/cxx-eh" >&2 || fail "C++ layer build failed"
 # The runner is the program's only window: the payloads are always built at
 # KUMO_CONSOLE_LOGLEVEL=6 so the transcript carries the autoexec and program records.
 # A quiet image hid them once (J858) and cost a whole diagnostic cycle.
@@ -35,7 +42,8 @@ fail() { printf 'kumo-sdk: %s\n' "$1" >&2; exit 1; }
 rm -rf "$OUT"
 mkdir -p "$OUT/targets" "$OUT/bin" "$OUT/sysroot" "$OUT/relibc/lib" "$OUT/relibc/include" \
     "$OUT/boot/EFI/BOOT" "$OUT/boot/EFI/KUMO/kernel" "$OUT/crates" "$OUT/vendor" \
-    "$OUT/examples/hello-rust/src" "$OUT/examples/hello-c" "$OUT/cookbook"
+    "$OUT/examples/hello-rust/src" "$OUT/examples/hello-c" "$OUT/examples/hello-cxx" \
+    "$OUT/cookbook" "$OUT/libexec" "$OUT/relibc/include/c++"
 
 # The prebuilt Rust sysroot (its manifest and cargo-config fragment ride along).
 cp -R "$SYSROOT_SRC/." "$OUT/sysroot/"
@@ -46,7 +54,23 @@ cp "$ROOT/targets/aarch64-unknown-kumo.json" "$OUT/targets/"
 # The C side of the SDK: headers, libc.a, crt0 and the link script.
 cp -R "$RELIBC_SYSROOT/include/." "$OUT/relibc/include/"
 cp "$RELIBC_SYSROOT/lib/libc.a" "$OUT/relibc/lib/"
-cp "$ROOT/toolchain/relibc/smoke/crt0.S" "$ROOT/toolchain/relibc/smoke/link.ld" "$OUT/relibc/"
+cp "$ROOT/toolchain/relibc/smoke/crt0.S" "$OUT/relibc/"
+# J968_r34_003 (T8): the shipped link script carries a PT_GNU_STACK header, the field Sora's
+# loader reads for thread zero's stack (else 16 KiB). lld does not size an explicit header, so
+# the wrappers set it after linking (libexec/kumo-set-stack, 1 MiB unless KUMO_STACK_SIZE).
+python3 - "$ROOT/toolchain/relibc/smoke/link.ld" "$OUT/relibc/link.ld" <<'PYLD'
+import sys
+script = open(sys.argv[1]).read()
+marker = "    tls    PT_TLS  FLAGS(4);"
+if script.count(marker) != 1:
+    sys.exit("kumo-sdk: relibc link.ld changed shape: no single PT_TLS line")
+open(sys.argv[2], "w").write(script.replace(marker, marker + "\n    stack  PT_GNU_STACK FLAGS(6);"))
+PYLD
+# The C++ layer: headers, libc++, libc++abi, libunwind and the EH section script.
+cp -R "$CXX_OUT/install/include/c++/." "$OUT/relibc/include/c++/"
+cp "$CXX_OUT/install/lib/libc++.a" "$CXX_OUT/install/lib/libc++abi.a" "$CXX_OUT/install/lib/libunwind.a" \
+    "$OUT/relibc/lib/"
+cp "$ROOT/toolchain/cxx/eh-sections.ld" "$OUT/relibc/eh-sections.ld"
 # Consumers' entry glue (include-source; see toolchain/rust/std-rt/glue.rs).
 cp "$ROOT/toolchain/rust/std-rt/glue.rs" "$OUT/sysroot/share/kumo/glue.rs"
 # The boot payloads the runner repacks.
@@ -143,6 +167,7 @@ done
 # shellcheck disable=SC2086
 "$ld_bin" -static --gc-sections -z noexecstack -T "$SDK/relibc/link.ld" \
     -o "$out" $objects "$SDK/relibc/lib/libc.a"
+"$SDK/libexec/kumo-set-stack" "$out"
 printf 'kumo-cc: %s\n' "$out"
 EOF
 cat > "$OUT/bin/kumo-ld" <<'EOF'
@@ -154,9 +179,76 @@ SDK="$(cd "$(dirname "$0")/.." && pwd)"
 out=$1; shift
 ld_bin="${LD_aarch64_unknown_kumo:-$(command -v ld.lld || true)}"
 [ -n "$ld_bin" ] || { echo "kumo-ld: ld.lld is required" >&2; exit 1; }
-exec "$ld_bin" -static --gc-sections -z noexecstack -T "$SDK/relibc/link.ld" \
+"$ld_bin" -static --gc-sections -z noexecstack -T "$SDK/relibc/link.ld" \
     -o "$out" "$@" "$SDK/relibc/lib/libc.a"
+exec "$SDK/libexec/kumo-set-stack" "$out"
 EOF
+cat > "$OUT/bin/kumo-c++" <<'EOF'
+#!/bin/sh
+# kumo-c++: compile and link a C++ program for KUMO against this SDK's libc++ (the full SH9
+# layer: exceptions, RTTI, iostream, threads, locale, filesystem, wide characters).
+set -eu
+SDK="$(cd "$(dirname "$0")/.." && pwd)"
+[ "$#" -ge 2 ] || { echo "usage: kumo-c++ <out-elf> <source.cpp> [more.cpp ...]" >&2; exit 2; }
+out=$1; shift
+cxx_bin="${CXX_aarch64_unknown_kumo:-$(command -v clang++ || true)}"
+[ -n "$cxx_bin" ] || { echo "kumo-c++: clang++ is required" >&2; exit 1; }
+ld_bin="${LD_aarch64_unknown_kumo:-$(command -v ld.lld || true)}"
+[ -n "$ld_bin" ] || { echo "kumo-c++: ld.lld is required" >&2; exit 1; }
+work="$(dirname "$out")/kumo-c++-obj"
+rm -rf "$work"; mkdir -p "$work"
+# Hosted C++: under -ffreestanding clang mangles main like any function (crt0 calls main),
+# and these libc++ headers do not depend on __STDC_HOSTED__ beyond one unused macro.
+CXXFLAGS="--target=aarch64-unknown-none -D__kumo__ -O2 -std=c++23 \
+    -fno-pic -fno-pie -fno-stack-protector -fexceptions -frtti -funwind-tables \
+    -ffunction-sections -fdata-sections --sysroot=$SDK/relibc -nostdinc++ \
+    -isystem $SDK/relibc/include/c++/v1 -isystem $SDK/relibc/include"
+"$cxx_bin" --target=aarch64-unknown-none -c "$SDK/relibc/crt0.S" -o "$work/crt0.o"
+objects="$work/crt0.o"
+index=0
+for source in "$@"; do
+    index=$((index + 1))
+    # shellcheck disable=SC2086
+    "$cxx_bin" $CXXFLAGS -c "$source" -o "$work/unit$index.o"
+    objects="$objects $work/unit$index.o"
+done
+# The EH section script goes first: lld assigns input sections in script order (SH9-b1).
+# shellcheck disable=SC2086
+"$ld_bin" -static --gc-sections --eh-frame-hdr -z noexecstack \
+    -T "$SDK/relibc/eh-sections.ld" -T "$SDK/relibc/link.ld" -o "$out" $objects \
+    --start-group "$SDK/relibc/lib/libc++.a" "$SDK/relibc/lib/libc++abi.a" \
+    "$SDK/relibc/lib/libunwind.a" "$SDK/relibc/lib/libc.a" --end-group
+"$SDK/libexec/kumo-set-stack" "$out"
+printf 'kumo-c++: %s\n' "$out"
+EOF
+cat > "$OUT/libexec/kumo-set-stack" <<'PYSTACK'
+#!/usr/bin/env python3
+"""kumo-set-stack <elf> [bytes]: size thread zero's stack in a linked KUMO image.
+
+Writes the image's one PT_GNU_STACK p_memsz, the field Sora's loader reads (else it gives
+16 KiB). lld does not size an explicit PHDRS header itself. Default 1 MiB, or KUMO_STACK_SIZE.
+"""
+import os
+import struct
+import sys
+
+if len(sys.argv) not in (2, 3):
+    sys.exit(__doc__.splitlines()[0])
+path = sys.argv[1]
+size = int(sys.argv[2] if len(sys.argv) == 3 else os.environ.get("KUMO_STACK_SIZE", 1 << 20))
+data = bytearray(open(path, "rb").read())
+if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+    sys.exit(f"kumo-set-stack: {path}: not an ELF64 little-endian image")
+phoff, = struct.unpack_from("<Q", data, 0x20)
+phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+hits = [phoff + i * phentsize for i in range(phnum)
+        if struct.unpack_from("<I", data, phoff + i * phentsize)[0] == 0x6474E551]
+if len(hits) != 1:
+    sys.exit(f"kumo-set-stack: {path}: expected exactly one PT_GNU_STACK, found {len(hits)}")
+struct.pack_into("<Q", data, hits[0] + 40, size)
+open(path, "wb").write(bytes(data))
+PYSTACK
+chmod +x "$OUT/libexec/kumo-set-stack"
 cat > "$OUT/bin/kumo-cargo" <<'EOF'
 #!/bin/sh
 # kumo-cargo: cargo for the SDK. Carries the --sysroot, the link contract, the glue
@@ -282,7 +374,7 @@ def main():
 if __name__ == "__main__":
     sys.exit(main())
 PYRUN
-chmod +x "$OUT/bin/kumo-cc" "$OUT/bin/kumo-ld" "$OUT/bin/kumo-cargo" "$OUT/bin/kumo-run"
+chmod +x "$OUT/bin/kumo-cc" "$OUT/bin/kumo-c++" "$OUT/bin/kumo-ld" "$OUT/bin/kumo-cargo" "$OUT/bin/kumo-run"
 
 # Examples: the gate I-d subjects.
 cat > "$OUT/examples/hello-rust/Cargo.toml" <<'EOF'
@@ -324,6 +416,37 @@ cat > "$OUT/examples/hello-c/hello-c.c" <<'EOF'
 
 int main(void) {
     printf("hello-c: hello from the kumo-sdk -> OK\n");
+    return 0;
+}
+EOF
+# J968_r34_003 (SDK1 gate c): iostream, a thread and a caught exception through kumo-c++.
+cat > "$OUT/examples/hello-cxx/hello-cxx.cpp" <<'EOF'
+#include <iostream>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+int main() {
+    std::cout << "hello-cxx: iostream from the kumo-sdk -> OK" << std::endl;
+
+    std::vector<int> values(1000);
+    std::iota(values.begin(), values.end(), 1);
+    long total = 0;
+    std::thread worker([&] { total = std::accumulate(values.begin(), values.end(), 0L); });
+    worker.join();
+    if (total != 500500) {
+        std::cout << "hello-cxx: thread sum " << total << " FAILED" << std::endl;
+        return 1;
+    }
+    std::cout << "hello-cxx: thread summed " << total << " -> OK" << std::endl;
+
+    try {
+        throw std::runtime_error("from the kumo-sdk");
+    } catch (const std::exception& error) {
+        std::cout << "hello-cxx: caught '" << error.what() << "' -> OK" << std::endl;
+    }
     return 0;
 }
 EOF

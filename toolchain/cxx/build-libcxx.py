@@ -2,6 +2,7 @@
 #J945_r11_001
 #J946_r12_001
 #J947_r13_001
+#J968_r34_003
 """Build the complete libc++ (wide characters included) for native KUMO and install it as a sysroot layer."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -160,7 +161,9 @@ def main():
     common = ["--target=aarch64-unknown-none", f"--sysroot={sysroot}", "-D__kumo__", "-nostdinc++",
               "-isystem", headers, "-isystem", sysroot / "include", "-std=c++23", "-O2", "-ffreestanding",
               "-fno-pic", "-fno-pie", "-fno-stack-protector", "-fexceptions", "-frtti", "-funwind-tables",
-              "-ffunction-sections", "-fdata-sections"]
+              "-ffunction-sections", "-fdata-sections",
+              # J968_r34_003 (PLAN/027 SDK1): the layer ships in the SDK; no builder path in it.
+              f"-ffile-prefix-map={ROOT}=/nimbus/src"]
     # As upstream builds libc++ against libc++abi, with LLVM-libc's shared float/charconv core
     # (FindLibcCommonUtils.cmake: the libc root on the include path, its own namespace).
     library = common + ["-I", stage / "libcxx/src", "-I", stage / "libcxx/src/include", "-I", stage / "libc",

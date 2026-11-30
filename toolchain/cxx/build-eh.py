@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 #J936_r02_001
 #J961_r27_001
+#J968_r34_003
 """Offline native C++ exception ABI/RTTI build over relibc and SH9-a libunwind."""
 import argparse
 import hashlib
@@ -83,7 +84,9 @@ def main():
              "-I", stage / "libcxxabi/include", "-I", stage / "libcxx/src",
              "-I", ROOT / "toolchain/unwind/vendor/include", "-std=c++23", "-O2",
              "-ffreestanding", "-fno-pic", "-fno-pie", "-fno-stack-protector",
-             "-fexceptions", "-frtti", "-funwind-tables", "-ffunction-sections", "-fdata-sections"]
+             "-fexceptions", "-frtti", "-funwind-tables", "-ffunction-sections", "-fdata-sections",
+             # J968_r34_003 (PLAN/027 SDK1): these archives ship in the SDK; no builder path.
+             f"-ffile-prefix-map={ROOT}=/nimbus/src"]
     sources = ([stage / "libcxxabi/src" / name for name in ABI_SOURCES]
                + [stage / "libcxx/src" / name for name in CXX_SOURCES]
                + [TOOL / "eh-runtime.cpp"])
