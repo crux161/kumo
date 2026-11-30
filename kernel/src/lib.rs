@@ -1,11 +1,11 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j913
 //j914
 //j887
 //j933
 //J947_r13_001
+//J966_r33_001
 
 extern crate alloc;
 
@@ -900,6 +900,22 @@ pub fn stage_a(boot: &BootInfo) -> ! {
         klog!("SORA HANDSHAKE     Check     no message on root channel   --\n");
     }
 
+    let mut env = shell::ShellEnv {
+        arch: report.arch,
+        abi_version: report.abi_version,
+        usable_frames: mm.usable_frames,
+        usable_bytes: report.usable_bytes,
+        total_bytes: report.total_bytes,
+        heap_kib: mm.heap_bytes >> 10,
+        uptime_ns: 0,
+        preempt_ticks: 0,
+        preempt_switches: 0,
+        preempted_runaways: 0,
+        census: shell::Census::default(),
+    };
+    if u.serving {
+        await_sora_serve_loop(&mut env);
+    }
     userland_post(initrd, u.serving);
 
     if !stage_a_uses_serial_floor(
@@ -925,18 +941,6 @@ pub fn stage_a(boot: &BootInfo) -> ! {
         // this serial floor. The kernel runs shell::run_command on each line. This is scaffold
         // under DESIGN/006 §b — the line-edit loop is IPC, not a TTY. — KESTREL 2026-07-18
         kdemo::install_preemption_probe();
-        let mut env = shell::ShellEnv {
-            arch: report.arch,
-            abi_version: report.abi_version,
-            usable_frames: mm.usable_frames,
-            usable_bytes: report.usable_bytes,
-            total_bytes: report.total_bytes,
-            heap_kib: mm.heap_bytes >> 10,
-            uptime_ns: 0,
-            preempt_ticks: 0,
-            preempt_switches: 0,
-            preempted_runaways: 0,
-        };
         let mut sysrq_out = bootstrap::console::Writer;
         klog!("\nKUMO MUREX core Stage-A serial shell. Type 'help'.\n");
         klog!("escape hatch: ctrl-\\ or ~~~ then '?' (works even if userland wedges).\n");
@@ -963,6 +967,43 @@ pub fn stage_a(boot: &BootInfo) -> ! {
             }
             user_thread::pump_idle_floor();
         }
+    }
+}
+
+/// J966_r33_001 (PLAN/014 MP0): hold the userland POST until Sora's serve loop is live.
+///
+/// `spawn_user` returns at Sora's first park, and during autoexec that park is a child wait:
+/// the POST's served checks (console route, block, FAT, file, net loopback) then got no
+/// answer and reported FAIL whenever an autoexec child slept. Until the marker arrives this
+/// runs the boot floor's own duties, the REPL loop's minus the banner: serial input to
+/// userland, deferred escape actions, forwarded kernel-shell lines (autoexec's `mem`), and
+/// user scheduling. No deadline: an eight-hour soak autoexec simply defers the POST, with
+/// the console working throughout. A Sora that exits ends the wait and the POST reports it.
+/// — TEAL
+fn await_sora_serve_loop(env: &mut shell::ShellEnv) {
+    let mut sysrq_out = bootstrap::console::Writer;
+    let mut passes = 0u32;
+    while !usermode::sora_serve_loop_reached() && !user_thread::is_done() {
+        // Say so only after one pass: a short autoexec's marker is usually already queued.
+        if passes == 1 {
+            klog_at!(
+                kmsg::NOTICE,
+                "POST               Wait      Sora in autoexec; checks follow its serve loop\n"
+            );
+        }
+        passes = passes.saturating_add(1);
+        if let Some(byte) = conin::next_byte() {
+            if conin::forwarded_to_userland(byte) {
+                usermode::kbd_forward(byte);
+            }
+        }
+        if let Some(action) = conin::take_deferred_action() {
+            run_sysrq(action, env, &mut sysrq_out);
+        }
+        if usermode::poll_root_command(env) > 0 {
+            klog!("{}", shell::PROMPT);
+        }
+        user_thread::pump_idle_floor();
     }
 }
 

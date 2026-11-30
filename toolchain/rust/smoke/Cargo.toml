@@ -14,7 +14,8 @@ path = "main.rs"
 
 [dependencies]
 kumo-abi = { path = "../../../lib/kumo-abi" }
-kumo-rt = { path = "../../../userland/kumo-rt" }
+# J966_r33_001: std's System allocator (relibc malloc) is the only heap here.
+kumo-rt = { path = "../../../userland/kumo-rt", default-features = false }
 
 [profile.release]
 opt-level = 2

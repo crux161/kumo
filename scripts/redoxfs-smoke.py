@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-#j928
 #j929
 #j930
 #j931
 #j932
+#J966_r33_001
 """SH8-b: one QEMU boot proving RedoxFS through the VFS (PLAN/008 S5, PLAN/022 SH8).
 
 The autoexec makes the RAM work volume (`workvol`), which Sora mounts at /media/WORK with
@@ -299,34 +299,6 @@ def check(text, ordered, mounts_expected, passes):
         raise RuntimeError("redoxfs: a probe or proof line other than the passes")
 
 
-def subset_post_validate(axh):
-    """AXH's validate, except that any SUBSET of its five known POST failures passes.
-
-    POST runs at Sora's first idle. Which of the five known failures (CONSOLE ROUTE, BLOCK
-    SERVE/FAT32/FILE, NET LOOPBACK, all pre-existing) appear depends on where that idle falls
-    in the autoexec. The SH8-b autoexec has let CONSOLE ROUTE pass, which AXH's all-or-none
-    rule reports as "partial". An unknown FAIL line is still refused. The shared harness is
-    left as it is. — TEAL"""
-    original = axh.validate
-
-    def validate(case, text):
-        try:
-            return original(case, text)
-        except RuntimeError as error:
-            if str(error) != "partial/unknown POST failure set":
-                raise
-        post = [line for line in text.splitlines() if re.match(r"[A-Z][A-Z 0-9]+\s+Check\s", line)]
-        failures = [line for line in text.splitlines() if re.search(r"\bFAIL\b", line)]
-        names = {line.split("Check")[0].strip() for line in failures}
-        if not names <= set(axh.POST_NAMES) or len(names) != len(failures):
-            raise RuntimeError("redoxfs: a FAIL outside the known POST set")
-        if not all(line in post for line in failures):
-            raise RuntimeError("redoxfs: a FAIL line that is not a POST report")
-        return {"post": post, "known_post_failures": len(failures), "instances": [], "expected_exit2": case.towers}
-
-    axh.validate = validate
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "build/verification/sh8/sh8b")
@@ -335,8 +307,8 @@ def main():
     parser.add_argument("--persist", action="store_true", help="SH8-d: four boots on one virtio disk")
     args = parser.parse_args()
 
+    # J966_r33_001: no POST allowance any more; the kernel holds POST until Sora serves.
     axh = load_axh()
-    subset_post_validate(axh)
     qemu = shutil.which("qemu-system-aarch64")
     if qemu is None:
         sys.exit("qemu-system-aarch64 missing")

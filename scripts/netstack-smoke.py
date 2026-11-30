@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-#j869
 #j870
 #j891
 #j917
 #j924
+#J966_r33_001
 """AXH: build, boot and check native NET2 loopback/recovery; restore the default image.
 
 No NIC, credentials or board access. Artifacts remain under build/verification. POST is
@@ -234,13 +234,12 @@ def validate(case, text):
         reports = [line for line in post if " ".join(line.split("Check")[0].split()) == name]
         require(len(reports) == 1 and reports[0].endswith(("OK", "FAIL")), f"missing/duplicated POST {name}")
     failures = [line for line in text.splitlines() if re.search(r"\bFAIL\b", line)]
-    # Do not ignore arbitrary FAIL output: exactly the known five POST lines, or none.
-    # The idle case never blocks autoexec and must keep POST green. — TIMBERDOODLE
-    expected_failures = [line for line in post if line.endswith("FAIL") and line.startswith(POST_NAMES)]
-    require(failures == expected_failures, "unexpected FAIL outside known POST checks")
-    require(not failures or (len(failures) == 5 and {line.split("Check")[0].strip() for line in failures} == set(POST_NAMES)), "partial/unknown POST failure set")
-    require(case.name != "idle" or not failures, "idle POST failure")
-    return {"post": post, "known_post_failures": len(failures), "instances": ready, "expected_exit2": case.towers}
+    # J966_r33_001 (PLAN/014 MP0): the kernel holds its userland POST until Sora's serve loop
+    # is live, so the five POST checks that failed whenever an autoexec child blocked
+    # (TIMBERDOODLE's tolerated "known five") are green in every case. Any FAIL line, POST
+    # or not, now fails the case. — TEAL
+    require(not failures, f"FAIL output: {failures[:3]}")
+    return {"post": post, "known_post_failures": 0, "instances": ready, "expected_exit2": case.towers}
 
 
 # j924: QEMU's directory-backed FAT is FAT16 and refuses a tree over 516 MB; the SH7-f toolchain
@@ -396,17 +395,17 @@ class TranscriptTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 validate(case, broken)
 
-    def test_only_complete_known_post_failure_set_is_allowed(self):
+    def test_any_post_failure_is_refused(self):
+        # J966_r33_001: the old "known five POST failures" allowance is gone.
         case = CASES[2]
         text = self.fixture(case)
-        failures = [f"{name} Check baseline FAIL" for name in POST_NAMES]
+        self.assertEqual(validate(case, text)["known_post_failures"], 0)
         known = text
         for name in POST_NAMES:
             known = known.replace(f"{name} Check baseline OK", f"{name} Check baseline FAIL")
-        self.assertEqual(validate(case, known)["known_post_failures"], 5)
-        for extra in (failures[0], "ALIEN Check unexpected FAIL", "random FAIL"):
+        for broken in (known, text + "\nALIEN Check unexpected FAIL", text + "\nrandom FAIL"):
             with self.assertRaises(RuntimeError):
-                validate(case, text + "\n" + extra)
+                validate(case, broken)
 
     def test_exit2_is_allowed_only_for_authority(self):
         case = CASES[0]

@@ -2,6 +2,7 @@
 //j932
 //j933
 //J947_r13_001
+//J966_r33_001
 //! P5-sora: two-party root channel + kernel-held Sora recipe + supervised restart.
 //!
 //! The kernel creates a root channel: one endpoint goes to Sora as a bootstrap handle
@@ -1769,9 +1770,12 @@ extern "C" fn fault_resume_hook(esr: u64, far: u64, frame: *mut u64) -> u64 {
     };
     // SAFETY: `frame` is the faulting exception's live 34-word trap frame on this
     // thread's kernel stack (`kumo_svc_common`); the vector restores it right after.
-    let (fault_pc, fault_sp) = unsafe {
+    let (fault_pc, fault_sp, fault_lr) = unsafe {
         let fault_pc = *frame.add(ELR);
         let fault_sp = *frame.add(SP_EL0);
+        // J966_r33_001: the faulting x30 names the caller when `pc` is in a shared leaf
+        // (an allocator, memcpy); read it before the handler frame clears it.
+        let fault_lr = *frame.add(X30);
         let sp = if stack_top != 0 {
             stack_top & !15
         } else {
@@ -1785,18 +1789,19 @@ extern "C" fn fault_resume_hook(esr: u64, far: u64, frame: *mut u64) -> u64 {
         *frame.add(X30) = 0;
         *frame.add(ELR) = entry;
         *frame.add(SP_EL0) = sp;
-        (fault_pc, fault_sp)
+        (fault_pc, fault_sp, fault_lr)
     };
     let process = crate::user_thread::current_process_koid().map_or(0, |koid| koid.0);
     let thread = crate::user_thread::current_thread_koid().map_or(0, |koid| koid.0);
     crate::klog_at!(
         crate::kmsg::NOTICE,
-        "signal: process {:#x} thread {:#x} sig {} addr {:#x} pc {:#x} sp {:#x} -> handler\n",
+        "signal: process {:#x} thread {:#x} sig {} addr {:#x} pc {:#x} lr {:#x} sp {:#x} -> handler\n",
         process,
         thread,
         signo,
         far,
         fault_pc,
+        fault_lr,
         fault_sp
     );
     1
@@ -4279,6 +4284,15 @@ pub fn kbd_forward(byte: u8) -> bool {
     true
 }
 
+/// J966_r33_001 (PLAN/014 MP0): Sora has written [`kumo_abi::sys::SORA_SERVING`], so its serve
+/// loop is live and can answer the userland POST. Cleared only by a new boot.
+static SORA_SERVE_LOOP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Whether Sora has reached its serve loop (see [`SORA_SERVE_LOOP`]).
+pub fn sora_serve_loop_reached() -> bool {
+    SORA_SERVE_LOOP.load(core::sync::atomic::Ordering::Acquire)
+}
+
 /// P8-b: check the root channel for a completed command line from Sora. If one is
 /// waiting, run it through the kernel shell and return the byte count. Returns 0 if
 /// no line is available. The caller should emit the prompt after the command output.
@@ -4303,6 +4317,11 @@ pub fn poll_root_command(env: &mut crate::shell::ShellEnv) -> usize {
     });
 
     if len == 0 {
+        return 0;
+    }
+    // J966_r33_001: the serve-loop marker is a notice, not a shell line (no prompt).
+    if buf[..len] == kumo_abi::sys::SORA_SERVING {
+        SORA_SERVE_LOOP.store(true, core::sync::atomic::Ordering::Release);
         return 0;
     }
     //j825
@@ -4351,10 +4370,26 @@ pub fn poll_root_command(env: &mut crate::shell::ShellEnv) -> usize {
     env.preempt_ticks = preempt.ticks;
     env.preempt_switches = preempt.switches;
     env.preempted_runaways = crate::user_thread::preempted_runaways();
+    env.census = shell_census();
     let tasks = crate::kdemo::tasks();
     let mut out = crate::bootstrap::console::Writer;
     crate::shell::run_command(line, env, &tasks, &mut out);
     len
+}
+
+/// J966_r33_001 (PLAN/014 MP0): the `mem` census, copied before anything prints. — TEAL
+fn shell_census() -> crate::shell::Census {
+    let residents = crate::user_thread::resident_snapshot_wide();
+    crate::shell::Census {
+        heap_used_kib: (crate::mm::heap::used() >> 10) as u64,
+        frames_issued: crate::mm::frames_issued(),
+        frames_free: crate::mm::free_frame_count() as u64,
+        frames_freed: crate::mm::frames_freed(),
+        frames_reused: crate::mm::frames_reused(),
+        residents_live: residents.live,
+        residents_stored: residents.stored,
+        resident_capacity: residents.capacity,
+    }
 }
 
 /// Offer a console fragment to the live Sora server. Returns true if Sora rendered it

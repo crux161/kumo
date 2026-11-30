@@ -1,13 +1,8 @@
-//j881
-//j884
-//j897
-//J944_r10_001
-//J947_r13_001
-//J953_r19_001
 //J954_r20_001
 //J955_r21_001
 //J956_r22_001
 //J957_r23_001
+//J966_r33_001
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -2109,6 +2104,26 @@ fn timer_create_raw(delay_ns: u64) -> Option<u32> {
     syscall_ok(syscall4(SYSCALL_TIMER_CREATE, delay_ns, 0, 0, 0))
 }
 
+/// One timed park (J966_r33_001): a private port bound to a one-shot timer of `delay_ns`.
+/// Every handle is closed before returning; a refused timer, bind or wait is EIO.
+fn sleep_once(delay_ns: u64) -> Result<()> {
+    use crate::header::errno::EIO;
+
+    let port = port_create_raw().ok_or(Errno(EIO))?;
+    let Some(timer) = timer_create_raw(delay_ns) else {
+        close_handle(port);
+        return Err(Errno(EIO));
+    };
+    let bound = port_bind_raw(port, timer) == 0;
+    let woke = bound && port_wait_raw(port) != 0;
+    if bound {
+        let _ = port_unbind_raw(port, timer);
+    }
+    close_handle(timer);
+    close_handle(port);
+    if woke { Ok(()) } else { Err(Errno(EIO)) }
+}
+
 /// Park until the process behind `process` terminates (SH4 waitpid): a private port bound
 /// to the process object, which the kernel signals `TERMINATED` — replayed at bind time
 /// when the child already ended. Any wake releases the caller; it re-reaps and re-checks.
@@ -4114,8 +4129,41 @@ impl Pal for Sys {
         }
     }
 
+    /// J966_r33_001 (PLAN/014 MP0): sleep on the kernel's only timed block, a one-shot Timer
+    /// bound to a private Port (the shape `kumo_rt::sleep_ns` uses). Timers resolve to the
+    /// scheduler tick, so a sleep may overshoot by up to a tick; it never returns early, because
+    /// the deadline is re-read from the monotonic clock and any remainder is slept again. No
+    /// signal interrupts it (there is no EINTR here), so a non-null `rmtp` reads zero. — TEAL
     unsafe fn nanosleep(rqtp: *const timespec, rmtp: *mut timespec) -> Result<()> {
-        Err(unsupported())
+        use crate::header::errno::{EFAULT, EINVAL};
+
+        if rqtp.is_null() {
+            return Err(Errno(EFAULT));
+        }
+        let request = unsafe { &*rqtp };
+        if request.tv_sec < 0 || request.tv_nsec < 0 || request.tv_nsec >= 1_000_000_000 {
+            return Err(Errno(EINVAL));
+        }
+        let delay = (request.tv_sec as u64)
+            .saturating_mul(1_000_000_000)
+            .saturating_add(request.tv_nsec as u64);
+        let deadline = syscall4(SYSCALL_CLOCK_GET, 0, 0, 0, 0).saturating_add(delay);
+        loop {
+            let now = syscall4(SYSCALL_CLOCK_GET, 0, 0, 0, 0);
+            if now >= deadline {
+                break;
+            }
+            sleep_once(deadline - now)?;
+        }
+        if !rmtp.is_null() {
+            unsafe {
+                *rmtp = timespec {
+                    tv_sec: 0,
+                    tv_nsec: 0,
+                };
+            }
+        }
+        Ok(())
     }
 
     /// Open a file through the granted filesystem server.

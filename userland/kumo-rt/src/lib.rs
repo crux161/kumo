@@ -2,6 +2,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 //j894
 //j913
+//J966_r33_001
 
 extern crate alloc;
 
@@ -166,12 +167,16 @@ macro_rules! entry {
     };
 }
 
+// J966_r33_001 (PLAN/014 MP0): only with the `global-allocator` feature (default). A std
+// program on relibc turns it off; see Cargo.toml. — TEAL
+#[cfg(feature = "global-allocator")]
 #[global_allocator]
 static ALLOC: heap::KumoHeap = heap::KumoHeap::empty();
 
 /// How many regions back this process's heap. `1` is the bootstrap floor alone; anything more means
 /// the growth path ran, which is the only thing that distinguishes a heap that *can* grow from one
 /// that merely says so.
+#[cfg(feature = "global-allocator")]
 pub fn heap_region_count() -> usize {
     ALLOC.region_count()
 }

@@ -1,12 +1,11 @@
 #![no_std]
 #![no_main]
 
-//j930
-//j931
 //j932
 //j933
 //j934
 //J954_r20_001
+//J966_r33_001
 
 extern crate alloc;
 
@@ -6703,6 +6702,13 @@ extern "C" fn sora_main(
         // arrive through the ordinary loop below. Do not probe the channel with blocking
         // `channel_read`: an empty HID channel would park Sora inside the syscall's SoraState
         // borrow, leaving the boot floor alive but unable to forward any ordinary console input.
+        // J966_r33_001 (PLAN/014 MP0): tell the kernel the serve loop is live, so its userland
+        // POST asks a Sora that can answer rather than one still in autoexec. — TEAL
+        channel_write(
+            root,
+            kumo_abi::sys::SORA_SERVING.as_ptr(),
+            kumo_abi::sys::SORA_SERVING.len(),
+        );
         loop {
             // A typed `gfx-log on` lands mid-loop; arm the mirror cadence on the next pass.
             if LOG_MIRROR.load(Ordering::Relaxed) && log_mirror_timer.is_none() {

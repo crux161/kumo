@@ -10,5 +10,13 @@ kumo-abi.workspace = true
 kumo-ipc.workspace = true
 linked_list_allocator = "0.10.6"
 
+[features]
+default = ["global-allocator"]
+# The no_std process heap (KumoHeap) as the program's #[global_allocator]. A Rust std
+# program on relibc must turn it off: std's System allocator is relibc's malloc, and
+# relibc's own Rust code allocates through the program's allocator shim but frees into
+# dlmalloc directly. Two heaps there corrupt both (J966_r33_001).
+global-allocator = []
+
 [lib]
 path = "src/lib.rs"

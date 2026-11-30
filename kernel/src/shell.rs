@@ -1,6 +1,7 @@
 //j493
 //j565
 //j822
+//J966_r33_001
 
 //! A tiny Stage-A serial command shell — KUMO's first interactive surface.
 //!
@@ -28,6 +29,23 @@ pub struct ShellEnv {
     pub preempt_switches: u64,
     /// Children preempted for monopolising the CPU — a rising count is a misbehaving program.
     pub preempted_runaways: u64,
+    /// Live allocation census, refreshed with `uptime_ns`. PLAN/014 MP0 records it between
+    /// workload segments to tell retention from growth. — TEAL
+    pub census: Census,
+}
+
+/// What `mem`'s second line reports: kernel heap and frame use plus the resident child set,
+/// read at dispatch time. All zero before the REPL first refreshes it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Census {
+    pub heap_used_kib: u64,
+    pub frames_issued: u64,
+    pub frames_free: u64,
+    pub frames_freed: u64,
+    pub frames_reused: u64,
+    pub residents_live: u32,
+    pub residents_stored: u32,
+    pub resident_capacity: u32,
 }
 
 /// One row of the `ps` table — a kernel object from the task substrate.
@@ -92,6 +110,21 @@ pub fn run_command(line: &str, env: &ShellEnv, tasks: &[TaskInfo], out: &mut dyn
                 env.usable_frames,
                 env.total_bytes >> 20,
                 env.heap_kib
+            );
+            let c = env.census;
+            // Frames in use = issued from the watermark minus those waiting for reuse.
+            let _ = write!(
+                out,
+                "census heap-used {} KiB; frames issued {} free-list {} in-use {} freed {} reused {}; residents {} live {} stored / {}\r\n",
+                c.heap_used_kib,
+                c.frames_issued,
+                c.frames_free,
+                c.frames_issued.saturating_sub(c.frames_free),
+                c.frames_freed,
+                c.frames_reused,
+                c.residents_live,
+                c.residents_stored,
+                c.resident_capacity
             );
         }
         "ps" => {
@@ -158,6 +191,16 @@ mod tests {
             preempt_ticks: 7,
             preempt_switches: 3,
             preempted_runaways: 5,
+            census: Census {
+                heap_used_kib: 300,
+                frames_issued: 900,
+                frames_free: 40,
+                frames_freed: 70,
+                frames_reused: 30,
+                residents_live: 2,
+                residents_stored: 3,
+                resident_capacity: 24,
+            },
         }
     }
 
@@ -242,6 +285,9 @@ mod tests {
         assert!(out.contains("100 frames"));
         assert!(out.contains("128 MiB total"));
         assert!(out.contains("1024 KiB"));
+        assert!(out.contains(
+            "census heap-used 300 KiB; frames issued 900 free-list 40 in-use 860 freed 70 reused 30; residents 2 live 3 stored / 24"
+        ));
     }
 
     #[test]

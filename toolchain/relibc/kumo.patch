@@ -1656,3 +1656,111 @@ diff --git a/src/header/spawn/file_actions.rs b/src/header/spawn/file_actions.rs
          }
      }));
      0
+diff --git a/src/header/time/mod.rs b/src/header/time/mod.rs
+--- a/src/header/time/mod.rs
++++ b/src/header/time/mod.rs
+@@ -7,7 +7,7 @@
+     error::{Errno, ResultExt},
+     header::{
+         bits_locale_t::locale_t,
+-        errno::{EFAULT, ENOMEM, EOVERFLOW, ETIMEDOUT},
++        errno::{EFAULT, EINVAL, ENOMEM, EOVERFLOW, ETIMEDOUT},
+         signal::sigevent,
+         stdlib::getenv,
+         unistd::readlink,
+@@ -287,14 +287,51 @@
+ }
+
+ /// See <https://pubs.opengroup.org/onlinepubs/9799919799/functions/clock_nanosleep.html>.
+-// #[unsafe(no_mangle)]
++///
++/// KUMO (J966_r33_001): built on `clock_gettime` and the platform `nanosleep`. Rust std's
++/// `thread::sleep` calls this with `CLOCK_MONOTONIC`. A clock `clock_gettime` refuses is
++/// refused here. `TIMER_ABSTIME` sleeps the remainder to the deadline. Like POSIX, the
++/// result is the error number itself, never -1 with errno. — TEAL
++#[unsafe(no_mangle)]
+ pub extern "C" fn clock_nanosleep(
+     clock_id: clockid_t,
+     flags: c_int,
+     rqtp: *const timespec,
+     rmtp: *mut timespec,
+ ) -> c_int {
+-    unimplemented!();
++    if rqtp.is_null() {
++        return EFAULT;
++    }
++    let mut now = timespec {
++        tv_sec: 0,
++        tv_nsec: 0,
++    };
++    if let Err(Errno(e)) = Sys::clock_gettime(clock_id, unsafe { Out::nonnull(&raw mut now) }) {
++        return e;
++    }
++    let request = unsafe { &*rqtp };
++    let result = if flags & TIMER_ABSTIME != 0 {
++        if request.tv_nsec < 0 || request.tv_nsec >= 1_000_000_000 {
++            return EINVAL;
++        }
++        let want = i128::from(request.tv_sec) * 1_000_000_000 + i128::from(request.tv_nsec);
++        let have = i128::from(now.tv_sec) * 1_000_000_000 + i128::from(now.tv_nsec);
++        if want <= have {
++            return 0;
++        }
++        let left = want - have;
++        let remainder = timespec {
++            tv_sec: (left / 1_000_000_000) as time_t,
++            tv_nsec: (left % 1_000_000_000) as c_long,
++        };
++        unsafe { Sys::nanosleep(&raw const remainder, ptr::null_mut()) }
++    } else {
++        unsafe { Sys::nanosleep(rqtp, rmtp) }
++    };
++    match result {
++        Ok(()) => 0,
++        Err(Errno(e)) => e,
++    }
+ }
+
+ /// See <https://pubs.opengroup.org/onlinepubs/9799919799/functions/clock_getres.html>.
+diff --git a/src/cxa.rs b/src/cxa.rs
+--- a/src/cxa.rs
++++ b/src/cxa.rs
+@@ -85,10 +85,21 @@
+ }
+
+ // called internally
++//
++// KUMO (J966_r33_001, PLAN/014 MP0): take the whole list each pass. Popping in place never
++// freed the list's buffer, and the thread's TLS is unmapped right after, so every exiting
++// thread leaked it (one heap mapping per ~220 std threads). Releasing the borrow before
++// the destructors run also lets one register another; it runs in the next pass. Order
++// stays last-registered first. — TEAL
+ pub unsafe fn __cxa_thread_finalize() {
+-    let mut dtors = DTORS.borrow_mut();
+-    while let Some(entry) = dtors.pop() {
+-        (entry.func)(entry.obj);
++    loop {
++        let dtors = core::mem::take(&mut *DTORS.borrow_mut());
++        if dtors.is_empty() {
++            break;
++        }
++        for entry in dtors.into_iter().rev() {
++            (entry.func)(entry.obj);
++        }
+     }
+ }
+
+diff --git a/src/header/pthread/tls.rs b/src/header/pthread/tls.rs
+--- a/src/header/pthread/tls.rs
++++ b/src/header/pthread/tls.rs
+@@ -135,4 +135,10 @@
+     // implementation-defined. We can choose to stop calling them or continue
+     // calling them until none are left. Both musl and glibc choose to stop
+     // calling them so we do the same.
++
++    // KUMO (J966_r33_001, PLAN/014 MP0): free this thread's value map. It is the last
++    // thread-local heap user on the exit path (C++ thread destructors ran first), and the
++    // thread's TLS is unmapped next, so leaving it leaked a tree node per exiting thread:
++    // std sets one value on every thread for its exit guard. — TEAL
++    drop(core::mem::take(&mut *VALUES.borrow_mut()));
+ }

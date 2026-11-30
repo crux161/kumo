@@ -1,10 +1,8 @@
-//j873
-//j875
-//j877
 //j879
 //j881
 //J955_r21_001
 //J957_r23_001
+//J966_r33_001
 #![feature(restricted_std)]
 //! The gate I-b program: std::fs, std::io, std::collections, and std::time over the kumo
 //! PAL, with every acceptance line mirrored to the kernel-log ring (the metal serial
@@ -274,6 +272,29 @@ fn main() {
                 Ok(_) => print!("nogrant: open succeeded\n"),
             }
             std::io::stdout().flush().ok();
+            std::process::exit(0);
+        }
+        // PLAN/014 MP0: the one-core baseline workload (scripts/mp0-soak.py drives `mp0`;
+        // `mp0child` and `mp0spin` are the children it spawns from SMOKE.ELF).
+        Some("mp0") => {
+            let args: Vec<String> = std::env::args().collect();
+            mp0_suite(&args);
+            return;
+        }
+        Some("mp0leak") => {
+            mp0_leak_probe();
+            return;
+        }
+        Some("mp0child") => {
+            let code = std::env::args().nth(2).and_then(|c| c.parse::<i32>().ok()).unwrap_or(250);
+            std::process::exit(code);
+        }
+        Some("mp0spin") => {
+            // A runaway victim for the kill injection; it never outlives its bound.
+            let deadline = Instant::now() + std::time::Duration::from_secs(10);
+            while Instant::now() < deadline {
+                std::hint::spin_loop();
+            }
             std::process::exit(0);
         }
         Some("net") => {
@@ -2655,4 +2676,472 @@ fn gate_ib() {
     );
     std::io::stdout().flush().ok();
     klog("std: gate I-b fs+io+collections+time -> OK\n");
+}
+
+
+/// MP0's ring record, one formatted entry under "std: mp0".
+fn mp0_line(args: core::fmt::Arguments<'_>) {
+    let text = format!("std: mp0 {}\n", args);
+    let bytes = text.as_bytes();
+    let _ = kumo_rt::log_write(
+        kumo_abi::sys::log_level::NOTICE,
+        &bytes[..bytes.len().min(240)],
+    );
+}
+
+macro_rules! mp0log {
+    ($($arg:tt)*) => { mp0_line(format_args!($($arg)*)) };
+}
+
+/// MP0's response-time bounds. Generous on purpose: the gate records the measured maxima,
+/// and a bound exists to catch a stuck wait, not to grade speed. A 20 Hz tick means sleeps
+/// overshoot by up to ~50 ms by design.
+mod mp0b {
+    use std::time::Duration;
+    pub const SPAWN: Duration = Duration::from_secs(5);
+    pub const KILL: Duration = Duration::from_secs(5);
+    pub const RING: Duration = Duration::from_secs(5);
+    pub const FS: Duration = Duration::from_secs(5);
+    pub const SLEEP_OVER: Duration = Duration::from_millis(500);
+    pub const WAKE_OVER: Duration = Duration::from_millis(500);
+    /// No progress record may be further apart than this.
+    pub const PROGRESS: Duration = Duration::from_secs(10);
+}
+
+#[derive(Default)]
+struct Mp0Stats {
+    rounds: u64,
+    spawns: u64,
+    kills: u64,
+    hops: u64,
+    fs_bytes: u64,
+    sleeps: u64,
+    idles: u64,
+    errors: u64,
+    spawn_max_us: u128,
+    kill_max_us: u128,
+    ring_max_us: u128,
+    fs_max_us: u128,
+    sleep_over_max_us: u128,
+    wake_over_max_us: u128,
+    threads_hw: u64,
+    mappings_hw: u64,
+}
+
+impl Mp0Stats {
+    fn fail(&mut self, what: core::fmt::Arguments<'_>) {
+        self.errors += 1;
+        // Only the first few failures get a record each; the count carries the rest.
+        if self.errors <= 16 {
+            mp0log!("FAIL round={} {}", self.rounds, what);
+        }
+    }
+
+    fn census(&mut self) -> (u64, u64) {
+        let (_, threads, mappings) = kumo_rt::thread_self();
+        self.threads_hw = self.threads_hw.max(threads);
+        self.mappings_hw = self.mappings_hw.max(mappings);
+        (threads, mappings)
+    }
+}
+
+/// xorshift64*: a deterministic workload from the recorded seed. Not entropy.
+struct Mp0Rng(u64);
+
+impl Mp0Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+}
+
+/// PLAN/014 MP0-a: one bounded segment of the one-core baseline workload. Each round does
+/// counted work across the paths MP0 names and checks every result exactly: a child
+/// spawn/exit with a chosen status, every 8th round a contained kill of a spinning child
+/// (victim reports SIGKILL, this process carries on), a mutex/condvar token ring over four
+/// threads with per-thread TLS, a seeded file written, read back byte for byte and removed
+/// on the disposable image volume, a short timed sleep, every 16th round a 2 s idle, and a
+/// flat thread/mapping census after each round. `mp0 <seconds> <seed> <segment> [mask]`; the
+/// optional mask (default 31) selects operations for diagnosis: 1 spawn, 2 kill, 4 ring,
+/// 8 file, 16 sleep/idle. A masked run is not an MP0 pass. — TEAL
+fn mp0_suite(args: &[String]) {
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let seconds = args.get(2).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let seed = args.get(3).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let segment = args.get(4).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let mask = args.get(5).and_then(|v| v.parse::<u64>().ok()).unwrap_or(31);
+    let trace = args.get(6).map(|v| v == "trace").unwrap_or(false);
+    if seconds == 0 || seconds > 3600 {
+        mp0log!("FAIL usage: mp0 <seconds 1..=3600> <seed> <segment>");
+        return;
+    }
+    let mut rng = Mp0Rng((seed ^ segment.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1);
+    let mut st = Mp0Stats::default();
+    macro_rules! step {
+        ($what:expr) => {
+            if trace {
+                let local = 0u8;
+                let probe = Box::new(0u64);
+                mp0log!(
+                    "trace round={} {} sp~{:#x} heap~{:#x}",
+                    st.rounds,
+                    $what,
+                    core::ptr::addr_of!(local) as usize,
+                    &*probe as *const u64 as usize
+                );
+            }
+        };
+    }
+    let (t0, m0) = settle_threads(1);
+    mp0log!(
+        "begin seg={} seconds={} seed={} mask={} threads={} mappings={}",
+        segment, seconds, seed, mask, t0, m0
+    );
+    let start = Instant::now();
+    let budget = Duration::from_secs(seconds);
+    let mut last_progress = start;
+    let mut warm_mappings: Option<u64> = None;
+    let mut fs_buf = vec![0u8; 16 * 1024];
+
+    while start.elapsed() < budget {
+        st.rounds += 1;
+        let round = st.rounds;
+
+        // 1. Spawn and exit with a chosen status.
+        let code = (rng.next() % 120 + 1) as i32;
+        step!("spawn");
+        if mask & 1 != 0 {
+        let t = Instant::now();
+        match Command::new("/SMOKE.ELF")
+            .args(["mp0child", &code.to_string()])
+            .stdin(Stdio::piped())
+            .status()
+        {
+            Ok(status) if status.code() == Some(code) => st.spawns += 1,
+            Ok(status) => st.fail(format_args!("spawn want {} got {:?}", code, status)),
+            Err(e) => st.fail(format_args!("spawn {:?} {:?}", e.kind(), e.raw_os_error())),
+        }
+        let took = t.elapsed();
+        st.spawn_max_us = st.spawn_max_us.max(took.as_micros());
+        if took > mp0b::SPAWN {
+            st.fail(format_args!("spawn took {} us", took.as_micros()));
+        }
+        }
+
+        // 2. Contained failure: kill a spinning child; the victim must report SIGKILL.
+        step!("kill");
+        if round % 8 == 0 && mask & 2 != 0 {
+            let t = Instant::now();
+            match Command::new("/SMOKE.ELF")
+                .arg("mp0spin")
+                .stdin(Stdio::piped())
+                .spawn()
+            {
+                Ok(mut child) => {
+                    let killed = child.kill().is_ok();
+                    match child.wait() {
+                        Ok(status)
+                            if killed && {
+                                use std::os::unix::process::ExitStatusExt;
+                                status.signal() == Some(9)
+                            } =>
+                        {
+                            st.kills += 1
+                        }
+                        Ok(status) => st.fail(format_args!("kill killed={} {:?}", killed, status)),
+                        Err(e) => st.fail(format_args!("kill wait {:?}", e.kind())),
+                    }
+                }
+                Err(e) => st.fail(format_args!("kill spawn {:?} {:?}", e.kind(), e.raw_os_error())),
+            }
+            let took = t.elapsed();
+            st.kill_max_us = st.kill_max_us.max(took.as_micros());
+            if took > mp0b::KILL {
+                st.fail(format_args!("kill took {} us", took.as_micros()));
+            }
+        }
+
+        // 3. Four-thread token ring: exact hop counts, TLS intact, census at full width.
+        step!("ring");
+        if mask & 4 != 0 {
+        let t = Instant::now();
+        let (hops, ok, live) = mp0_ring(4, 200);
+        st.hops += hops;
+        if !ok || hops != 200 {
+            st.fail(format_args!("ring hops={} ok={}", hops, ok));
+        }
+        st.threads_hw = st.threads_hw.max(live);
+        let took = t.elapsed();
+        st.ring_max_us = st.ring_max_us.max(took.as_micros());
+        if took > mp0b::RING {
+            st.fail(format_args!("ring took {} us", took.as_micros()));
+        }
+        }
+
+        // 4. Disposable file: write a seeded pattern, read it back exactly, remove it.
+        let len = 4096 + (rng.next() % (12 * 1024)) as usize;
+        let mut x = rng.next();
+        step!("fs");
+        if mask & 8 != 0 {
+        let t = Instant::now();
+        for byte in fs_buf[..len].iter_mut() {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *byte = (x >> 56) as u8;
+        }
+        let path = "/MP0SOAK.DAT";
+        // Diagnosis sub-bits: 64 reads the image's /HELLO.TXT only, 32 skips the read-back,
+        // 128 skips the remove.
+        let (written, read, removed) = if mask & 64 != 0 {
+            let back = std::fs::read("/HELLO.TXT");
+            let ok = back.as_ref().map(|b| b.starts_with(b"hello")).unwrap_or(false);
+            (Ok(()), if ok { Ok(fs_buf[..len].to_vec()) } else { back }, Ok(()))
+        } else {
+            let written = std::fs::write(path, &fs_buf[..len]);
+            let read = if mask & 32 != 0 { Ok(fs_buf[..len].to_vec()) } else { std::fs::read(path) };
+            let removed = if mask & 128 != 0 { Ok(()) } else { std::fs::remove_file(path) };
+            (written, read, removed)
+        };
+        match (written, read, removed) {
+            (Ok(()), Ok(back), Ok(())) if back == fs_buf[..len] => st.fs_bytes += len as u64,
+            (w, r, d) => st.fail(format_args!(
+                "fs len={} write={:?} read={:?} remove={:?}",
+                len,
+                w.err().map(|e| e.kind()),
+                r.map(|b| b.len() == len && b == fs_buf[..len]).map_err(|e| e.kind()),
+                d.err().map(|e| e.kind())
+            )),
+        }
+        let took = t.elapsed();
+        st.fs_max_us = st.fs_max_us.max(took.as_micros());
+        if took > mp0b::FS {
+            st.fail(format_args!("fs took {} us", took.as_micros()));
+        }
+        }
+
+        // 5. A short timed sleep; 6. every 16th round a 2 s idle and wake.
+        let (nap, bound, idle) = if round % 16 == 0 {
+            (Duration::from_secs(2), mp0b::WAKE_OVER, true)
+        } else {
+            (Duration::from_millis(10), mp0b::SLEEP_OVER, false)
+        };
+        step!("sleep");
+        if mask & 16 != 0 {
+        let t = Instant::now();
+        std::thread::sleep(nap);
+        let slept = t.elapsed();
+        if slept < nap {
+            st.fail(format_args!("sleep short {} us of {}", slept.as_micros(), nap.as_micros()));
+        }
+        let over = slept.saturating_sub(nap);
+        if idle {
+            st.idles += 1;
+            st.wake_over_max_us = st.wake_over_max_us.max(over.as_micros());
+        } else {
+            st.sleeps += 1;
+            st.sleep_over_max_us = st.sleep_over_max_us.max(over.as_micros());
+        }
+        if over > bound {
+            st.fail(format_args!("wake over {} us idle={}", over.as_micros(), idle));
+        }
+        }
+        step!("census");
+
+        // 7. Census: one thread again, mappings flat after the first (warm-up) round.
+        let (threads, mappings) = settle_threads(1);
+        st.threads_hw = st.threads_hw.max(threads);
+        st.mappings_hw = st.mappings_hw.max(mappings);
+        let _ = st.census();
+        if threads != 1 {
+            st.fail(format_args!("census threads {}", threads));
+        }
+        match warm_mappings {
+            None => warm_mappings = Some(mappings),
+            Some(w) if w != mappings => {
+                st.fail(format_args!("census mappings {} warm {}", mappings, w));
+                warm_mappings = Some(mappings);
+            }
+            Some(_) => {}
+        }
+
+        if last_progress.elapsed() >= Duration::from_secs(5) {
+            let gap = last_progress.elapsed();
+            if gap > mp0b::PROGRESS {
+                st.fail(format_args!("progress gap {} ms", gap.as_millis()));
+            }
+            last_progress = Instant::now();
+            mp0log!(
+                "progress seg={} rounds={} ms={} spawns={} kills={} hops={} fs={} idles={} errors={}",
+                segment,
+                st.rounds,
+                start.elapsed().as_millis(),
+                st.spawns,
+                st.kills,
+                st.hops,
+                st.fs_bytes,
+                st.idles,
+                st.errors
+            );
+        }
+    }
+
+    let (t1, m1) = settle_threads(1);
+    let verdict = if st.errors == 0 && st.rounds > 0 { "OK" } else { "FAIL" };
+    mp0log!(
+        "end seg={} rounds={} ms={} spawns={} kills={} hops={} fs={} sleeps={} idles={} errors={} threads={} mappings={}->{} hw={}/{} -> {}",
+        segment,
+        st.rounds,
+        start.elapsed().as_millis(),
+        st.spawns,
+        st.kills,
+        st.hops,
+        st.fs_bytes,
+        st.sleeps,
+        st.idles,
+        st.errors,
+        t1,
+        m0,
+        m1,
+        st.threads_hw,
+        st.mappings_hw,
+        verdict
+    );
+    mp0log!(
+        "latency seg={} spawn={} kill={} ring={} fs={} sleep_over={} wake_over={} (max us)",
+        segment,
+        st.spawn_max_us,
+        st.kill_max_us,
+        st.ring_max_us,
+        st.fs_max_us,
+        st.sleep_over_max_us,
+        st.wake_over_max_us
+    );
+}
+
+/// `workers` threads pass one token round a mutex/condvar ring for `hops` hops. Returns the
+/// hops taken, whether every count and TLS slot checked out exactly, and the live thread
+/// count one worker saw while all of them were running.
+fn mp0_ring(workers: usize, hops: u64) -> (u64, bool, u64) {
+    use std::cell::Cell;
+    use std::sync::{Arc, Barrier, Condvar, Mutex};
+
+    thread_local! {
+        static MINE: Cell<u64> = const { Cell::new(u64::MAX) };
+    }
+    struct Token {
+        turn: usize,
+        taken: u64,
+    }
+    let shared = Arc::new((Mutex::new(Token { turn: 0, taken: 0 }), Condvar::new()));
+    let gate = Arc::new(Barrier::new(workers));
+    let mut handles = Vec::new();
+    for id in 0..workers {
+        let (shared, gate) = (shared.clone(), gate.clone());
+        handles.push(std::thread::spawn(move || {
+            MINE.with(|m| m.set(id as u64));
+            gate.wait();
+            let live = if id == 0 { kumo_rt::thread_self().1 } else { 0 };
+            let (lock, cv) = &*shared;
+            let mut mine = 0u64;
+            let mut guard = lock.lock().unwrap();
+            loop {
+                while guard.turn != id && guard.taken < hops {
+                    guard = cv.wait(guard).unwrap();
+                }
+                if guard.taken >= hops {
+                    break;
+                }
+                guard.taken += 1;
+                mine += 1;
+                guard.turn = (id + 1) % workers;
+                cv.notify_all();
+            }
+            drop(guard);
+            cv.notify_all();
+            let tls = MINE.with(|m| m.get()) == id as u64;
+            (mine, tls, live)
+        }));
+    }
+    let mut total = 0u64;
+    let mut ok = true;
+    let mut live = 0u64;
+    let even = hops / workers as u64;
+    for handle in handles {
+        match handle.join() {
+            Ok((mine, tls, seen)) => {
+                total += mine;
+                ok &= tls && mine == even;
+                live = live.max(seen);
+            }
+            Err(_) => ok = false,
+        }
+    }
+    let taken = shared.0.lock().map(|t| t.taken).unwrap_or(0);
+    (total, ok && taken == hops && live == workers as u64 + 1, live)
+}
+
+
+/// MP0 regression proof (J966_r33_001): 2000 create/join cycles each of bare pthreads, std
+/// threads and std threads with a TLS destructor must leave the mapping census flat. relibc
+/// leaked its per-thread `__cxa_thread_atexit` list and pthread key map at every exit, so
+/// dlmalloc grew one mapping per ~220 std threads.
+fn mp0_leak_probe() {
+    use core::ffi::c_void;
+    unsafe extern "C" {
+        fn pthread_create(
+            thread: *mut usize,
+            attr: *const c_void,
+            start: extern "C" fn(*mut c_void) -> *mut c_void,
+            arg: *mut c_void,
+        ) -> i32;
+        fn pthread_join(thread: usize, retval: *mut *mut c_void) -> i32;
+    }
+    extern "C" fn nothing(_: *mut c_void) -> *mut c_void {
+        core::ptr::null_mut()
+    }
+    struct Noisy;
+    impl Drop for Noisy {
+        fn drop(&mut self) {
+            std::hint::black_box(self);
+        }
+    }
+    thread_local! {
+        static GUARD: core::cell::RefCell<Option<Noisy>> = const { core::cell::RefCell::new(None) };
+    }
+    const N: u32 = 2000;
+    for kind in ["pthread", "std", "stdtls"] {
+        let (_, m0) = settle_threads(1);
+        let mut failures = 0u32;
+        for _ in 0..N {
+            match kind {
+                "pthread" => unsafe {
+                    let mut t = 0usize;
+                    if pthread_create(&mut t, core::ptr::null(), nothing, core::ptr::null_mut()) != 0
+                        || pthread_join(t, core::ptr::null_mut()) != 0
+                    {
+                        failures += 1;
+                    }
+                },
+                "std" => {
+                    if std::thread::spawn(|| ()).join().is_err() {
+                        failures += 1;
+                    }
+                }
+                _ => {
+                    let worker = std::thread::spawn(|| GUARD.with(|g| *g.borrow_mut() = Some(Noisy)));
+                    if worker.join().is_err() {
+                        failures += 1;
+                    }
+                }
+            }
+        }
+        let (t1, m1) = settle_threads(1);
+        mp0log!("leak kind={} cycles={} failures={} threads={} mappings {}->{}", kind, N, failures, t1, m0, m1);
+    }
+    mp0log!("leak probe done");
 }

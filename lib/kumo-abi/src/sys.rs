@@ -1,8 +1,8 @@
-//j916
 //j919
 //j922
 //j924
 //J947_r13_001
+//J966_r33_001
 
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -290,6 +290,12 @@ pub const KERNEL_SHELL_COMMANDS: &[&str] = &[
     "help", "ver", "banner", "mem", "ps", "ticks", "uptime", "echo", "clear", "ipcstat",
     "shutdown", "poweroff", "halt", "reboot", "reset",
 ];
+
+/// J966_r33_001 (PLAN/014 MP0): what Sora writes on the root channel as it enters its serve
+/// loop. The kernel holds its userland POST until it arrives: the POST's served checks need
+/// Sora answering requests, and before this Sora may still be running autoexec, parked in a
+/// child wait. A leading NUL keeps it from ever being a typed shell line.
+pub const SORA_SERVING: [u8; 4] = *b"\0SRV";
 
 /// `LogLevel`'s level argument that reports the console level without changing it.
 pub const LOG_LEVEL_QUERY: u64 = u64::MAX;

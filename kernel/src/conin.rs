@@ -22,6 +22,7 @@
 //! those are the ones that matter.
 
 //j536
+//J966_r33_001
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -103,29 +104,52 @@ const DRAIN_BUDGET: usize = 16;
 /// bounded-context rules stay legible at the call site.
 #[must_use]
 pub fn poll_from_irq() -> Option<crate::sysrq::Action> {
-    let mut action = None;
+    drain_bytes(
+        &mut || kumo_hal::active::console_read_byte(),
+        &mut |byte| SYSRQ.feed(byte),
+        // A dropped byte is a lost keystroke, which is preferable to overwriting one the shell
+        // has not read yet — and the ring is far larger than any human's burst.
+        &mut |byte| {
+            let _ = RING.push(byte);
+        },
+        &mut defer,
+    )
+}
+
+/// One bounded drain, the logic of [`poll_from_irq`] over injectable ends (host-tested).
+///
+/// The prefix alone (`Armed`) does not stop the drain. J966_r33_001 (PLAN/014 MP0): a
+/// `Ctrl-\ ?` arriving in one burst stopped at `Armed` and left `?` in the UART FIFO, waiting
+/// for an interrupt that a busy-but-sleeping workload never caused, so the hatch answered
+/// only "armed". A resolving action still ends the drain; bytes after it wait, as before. A
+/// heavy action is deferred and the drain reports nothing (or `Armed` if only that was seen).
+/// — TEAL
+fn drain_bytes(
+    read: &mut dyn FnMut() -> Option<u8>,
+    feed: &mut dyn FnMut(u8) -> (bool, Option<crate::sysrq::Action>),
+    queue: &mut dyn FnMut(u8),
+    defer: &mut dyn FnMut(crate::sysrq::Action),
+) -> Option<crate::sysrq::Action> {
+    let mut armed = None;
     for _ in 0..DRAIN_BUDGET {
-        let Some(byte) = kumo_hal::active::console_read_byte() else {
+        let Some(byte) = read() else {
             break;
         };
-        let (consumed, found) = SYSRQ.feed(byte);
-        if found.is_some() {
-            action = found;
-        }
+        let (consumed, found) = feed(byte);
         if !consumed {
-            // A dropped byte is a lost keystroke, which is preferable to overwriting one the shell
-            // has not read yet — and the ring is far larger than any human's burst.
-            let _ = RING.push(byte);
+            queue(byte);
         }
-        if let Some(found) = action {
-            if !safe_in_irq(found) {
+        match found {
+            None => {}
+            Some(crate::sysrq::Action::Armed) => armed = Some(crate::sysrq::Action::Armed),
+            Some(found) if safe_in_irq(found) => return Some(found),
+            Some(found) => {
                 defer(found);
-                action = None;
+                return None;
             }
-            break;
         }
     }
-    action
+    armed
 }
 
 /// Actions too heavy for interrupt context, handed to the boot floor instead.
@@ -314,6 +338,50 @@ mod tests {
         let (consumed, action) = sysrq.feed(0x11);
         assert!(!consumed && action.is_none());
         assert!(forwarded_to_userland(0x11));
+    }
+
+    fn drain_script(bytes: &[u8]) -> (Option<crate::sysrq::Action>, Vec<u8>, Vec<u8>) {
+        let mut sysrq = crate::sysrq::Sysrq::new();
+        let mut input = bytes.iter().copied();
+        let mut queued = Vec::new();
+        let mut deferred = Vec::new();
+        let action = drain_bytes(
+            &mut || input.next(),
+            &mut |byte| sysrq.feed(byte),
+            &mut |byte| queued.push(byte),
+            &mut |action| deferred.push(action),
+        );
+        let rest: Vec<u8> = input.collect();
+        (
+            action,
+            queued,
+            rest.into_iter()
+                .chain(deferred.iter().map(|_| 0xee))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_prefix_and_its_command_in_one_burst_resolve_in_one_drain() {
+        // J966_r33_001: `Ctrl-\ ?` stopped at Armed and stranded the `?`.
+        let (action, queued, rest) = drain_script(&[crate::sysrq::PREFIX, b'?']);
+        assert_eq!(action, Some(crate::sysrq::Action::Help));
+        assert!(queued.is_empty() && rest.is_empty());
+        // Ordinary bytes before the prefix still reach the ring.
+        let (action, queued, _) = drain_script(&[b'l', b's', crate::sysrq::PREFIX, b'?']);
+        assert_eq!(action, Some(crate::sysrq::Action::Help));
+        assert_eq!(queued, b"ls");
+    }
+
+    #[test]
+    fn a_lone_prefix_still_reports_armed_and_a_deferred_action_reports_nothing() {
+        let (action, _, _) = drain_script(&[crate::sysrq::PREFIX]);
+        assert_eq!(action, Some(crate::sysrq::Action::Armed));
+        // Tasks is deferred to the floor: nothing to run in IRQ context.
+        let (action, _, rest) = drain_script(&[crate::sysrq::PREFIX, b't', b'x']);
+        assert_eq!(action, None);
+        // The byte after a resolving action waits for the next drain; the 0xee marks the defer.
+        assert_eq!(rest, [b'x', 0xee]);
     }
 
     #[test]
