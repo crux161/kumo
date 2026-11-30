@@ -1,6 +1,7 @@
 #!/bin/sh
 #j857
 #j897
+#J968_r34_002
 # SH0 (PLAN/022): build the multi-file, multi-crate sdk-smoke against the prebuilt
 # sysroot, with no -Z build-std. The sysroot carries the link contract (start.o,
 # link.ld, the kumo shim, relibc's libc.a), so the consumer's whole Rust toolchain
@@ -27,7 +28,9 @@ export RUSTFLAGS="--sysroot=$SYSROOT \
 -C link-arg=$SYSROOT/share/kumo/libkumo_shim.a \
 -C link-arg=$SYSROOT/share/kumo/libc.a \
 -C link-arg=-L$SYSROOT/share/kumo \
--C link-arg=-z -C link-arg=muldefs"
+-C link-arg=-z -C link-arg=muldefs \
+--remap-path-prefix=$ROOT=/nimbus/src \
+--remap-path-prefix=$(rustc +"$TOOLCHAIN" --print sysroot)=/nimbus/rust"
 export CARGO_TARGET_DIR="$TARGET_DIR"
 
 out="$TARGET_DIR/aarch64-unknown-kumo/release/sdk-smoke"

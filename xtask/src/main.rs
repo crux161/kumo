@@ -1,8 +1,8 @@
-//j929
 //j930
 //j931
 //j933
 //j934
+//J968_r34_002
 
 use std::env;
 use std::fmt;
@@ -3151,8 +3151,20 @@ fn preflight(root: &Path) -> Result<(), String> {
     }
 }
 
+/// J968_r34_002 (PLAN/027 SDK1): every build through `run_cargo` remaps the checkout root, so
+/// no builder path (vendored crates are absolute under `vendor/cargo`) reaches a shipped image.
+/// Cargo ignores `build.rustflags` whenever `RUSTFLAGS` is set, so a caller's flags still win.
+fn remap_rustflags_config(root: &Path) -> String {
+    format!(
+        "build.rustflags=[\"--remap-path-prefix={}=/nimbus/src\"]",
+        root.display()
+    )
+}
+
 fn run_cargo(root: &Path, args: &[&str]) -> Result<(), String> {
     let status = Command::new("cargo")
+        .arg("--config")
+        .arg(remap_rustflags_config(root))
         .args(args)
         .current_dir(root)
         .status()

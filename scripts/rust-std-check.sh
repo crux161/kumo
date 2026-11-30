@@ -2,6 +2,7 @@
 #j853
 #j857
 #J935_r01_001
+#J968_r34_002
 # Build KUMO's Rust std smoke from the pinned nightly's rust-src: stage the library tree,
 # alias the vendored libc to the linux surface for target_os = "kumo" (the same mechanical
 # admission relibc's kumo.patch makes in its headers), apply toolchain/rust/overlay, and
@@ -148,7 +149,12 @@ fi
 clang --target=aarch64-unknown-none -O2 -ffreestanding -fno-builtin $shim_flags \
     -c "$TOOL/shim/shim.c" -o "$stage/shim.o" || fail "compiling the shim"
 "$armar" rcs "$stublibs/libkumo_shim.a" "$stage/shim.o"
-export RUSTFLAGS="-C link-arg=-T$TOOL/smoke/link.ld -C link-arg=$stage/start.o -C link-arg=$stublibs/libkumo_shim.a -C link-arg=$SYSROOT/lib/libc.a -C link-arg=-L$SYSROOT/lib -C link-arg=-L$stublibs -C link-arg=-z -C link-arg=muldefs $panic_flags"
+# J968_r34_002 (PLAN/027 SDK1): these artifacts become the SDK's Rust sysroot, so no builder
+# path may reach them. Later remaps win in rustc: the most specific prefixes come last.
+remap_flags="--remap-path-prefix=$ROOT=/nimbus/src"
+remap_flags="$remap_flags --remap-path-prefix=$(rustc +"$TOOLCHAIN" --print sysroot)=/nimbus/rust"
+remap_flags="$remap_flags --remap-path-prefix=$stage=/nimbus/rust-std --remap-path-prefix=$vendor_union=/nimbus/vendor"
+export RUSTFLAGS="-C link-arg=-T$TOOL/smoke/link.ld -C link-arg=$stage/start.o -C link-arg=$stublibs/libkumo_shim.a -C link-arg=$SYSROOT/lib/libc.a -C link-arg=-L$SYSROOT/lib -C link-arg=-L$stublibs -C link-arg=-z -C link-arg=muldefs $panic_flags $remap_flags"
 cd "$SMOKE"
 cargo +"$TOOLCHAIN" build --release -Z "build-std=core,alloc,std,panic_$PANIC" -Zjson-target-spec \
     --config 'source.crates-io.replace-with="kumo-std-vendor"' \

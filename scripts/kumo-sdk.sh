@@ -39,6 +39,9 @@ mkdir -p "$OUT/targets" "$OUT/bin" "$OUT/sysroot" "$OUT/relibc/lib" "$OUT/relibc
 
 # The prebuilt Rust sysroot (its manifest and cargo-config fragment ride along).
 cp -R "$SYSROOT_SRC/." "$OUT/sysroot/"
+# J968_r34_002: cargo-config.toml is the in-repo consumer fragment; it names this checkout's
+# absolute paths, and the SDK's kumo-cargo derives every path from its own location instead.
+rm -f "$OUT/sysroot/cargo-config.toml"
 cp "$ROOT/targets/aarch64-unknown-kumo.json" "$OUT/targets/"
 # The C side of the SDK: headers, libc.a, crt0 and the link script.
 cp -R "$RELIBC_SYSROOT/include/." "$OUT/relibc/include/"
