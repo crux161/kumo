@@ -1,5 +1,6 @@
 #!/bin/sh
 #j858
+#J968_r34_001
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -339,8 +340,12 @@ EOF
 
 # The version stamp: one JSON naming the unit.
 python3 - "$OUT" "$TOOLCHAIN" "$ROOT" <<'PY'
-import hashlib, json, pathlib, subprocess, sys
+import datetime, hashlib, json, os, pathlib, subprocess, sys
 out, toolchain, root = pathlib.Path(sys.argv[1]), sys.argv[2], pathlib.Path(sys.argv[3])
+# J968_r34_001 (PLAN/027 SDK1): the assembly date is the source's, never a literal or the clock.
+epoch = os.environ.get("SOURCE_DATE_EPOCH") or subprocess.check_output(
+    ["git", "-C", str(root), "log", "-1", "--format=%ct", "HEAD"], text=True).strip()
+assembled = datetime.datetime.fromtimestamp(int(epoch), datetime.timezone.utc).strftime("%Y-%m-%d")
 def sha(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -354,7 +359,7 @@ stamp = {
     "target": "aarch64-unknown-kumo",
     "toolchain": toolchain,
     "rustc": version.strip().splitlines()[0],
-    "assembled": "2026-11-10",
+    "assembled": assembled,
     "artifacts": {
         "sysroot/manifest.json": sha(out / "sysroot/manifest.json"),
         "relibc/lib/libc.a": sha(out / "relibc/lib/libc.a"),

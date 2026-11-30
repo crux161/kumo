@@ -1,9 +1,9 @@
 #!/bin/sh
-#j505
 #j506
 #j507
 #j508
 #j738
+#J968_r34_001
 # Build KUMO's out-of-tree relibc platform and its I-a3 C smoke without touching the
 # pinned upstream checkout. Installed headers remain absent.
 set -eu
@@ -74,7 +74,17 @@ if [ -n "${KUMO_RELIBC_STAGE_OUT:-}" ]; then
 else
     stage="$(mktemp -d "$ROOT/target/relibc-source.XXXXXX")"
 fi
-vendor_union="$(mktemp -d "$ROOT/target/relibc-vendor.XXXXXX")"
+# J968_r34_001 (PLAN/027 SDK1): the sysroot build (KUMO_RELIBC_STAGE_OUT) is what the SDK
+# ships, so its source paths must not vary: a mktemp vendor union put a random directory name
+# into libc.a's panic locations and made two builds of one tree differ. The check-only build
+# keeps a private temporary union.
+if [ -n "${KUMO_RELIBC_STAGE_OUT:-}" ]; then
+    vendor_union="$stage.vendor"
+    rm -rf "$vendor_union"
+    mkdir -p "$vendor_union"
+else
+    vendor_union="$(mktemp -d "$ROOT/target/relibc-vendor.XXXXXX")"
+fi
 cleanup() {
     if [ -n "${KUMO_RELIBC_STAGE_OUT:-}" ]; then
         rm -rf "$vendor_union"
@@ -145,9 +155,16 @@ if [ -n "$ranlib_bin" ]; then
     set -- "$@" RANLIB_aarch64_unknown_kumo="$ranlib_bin"
 fi
 
+# J968_r34_001: no builder path reaches the archive. Later remaps win in rustc, so the most
+# specific prefixes come last.
+rust_sysroot="$(rustc +"$TOOLCHAIN" --print sysroot)"
+remaps="\"--remap-path-prefix=$ROOT=/nimbus/src\", \"--remap-path-prefix=$rust_sysroot=/nimbus/rust\""
+remaps="$remaps, \"--remap-path-prefix=$stage=/nimbus/relibc\", \"--remap-path-prefix=$vendor_union=/nimbus/vendor\""
+
 "$@" cargo +"$TOOLCHAIN" \
     --config "$TOOL/cargo-sources.toml" \
     --config "source.vendored-sources.directory=\"$vendor_union\"" \
+    --config "build.rustflags=[$remaps]" \
     build \
     --release \
     --locked \
