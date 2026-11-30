@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J966_r33_001
+#J966_r33_003
 """PLAN/014 MP0-a: run the counted one-core baseline workload on QEMU or the Orange Pi 5 Plus.
 
 One boot of a frozen, hashed payload. The staged `etc/autoexec` runs N segments of
@@ -173,6 +174,7 @@ class Watch:
         self.records = 0
         self.last_record = None
         self.max_gap = 0.0
+        self.armed_seen = 0
         self.started = time.monotonic()
 
     def poll(self, text, in_load):
@@ -185,6 +187,12 @@ class Watch:
         elif in_load and self.last_record is not None:
             require(now - self.last_record <= RECORD_GAP_S,
                     f"no workload record for {now - self.last_record:.0f} s")
+        armed = text.count("sysrq: armed")
+        if armed > self.armed_seen:
+            self.armed_seen = armed
+            pending = [p for p in self.probes if p["answered_s"] is None]
+            if pending:
+                pending[0]["lone_prefix_seen"] = True
         for kind, reply in PROBE_REPLY.items():
             count = text.count(reply)
             while count > self.seen[kind]:
@@ -411,6 +419,21 @@ def load_board():
     return module
 
 
+def held_send(board):
+    """Send a probe on a tio-socket connection held open after the write. One `Ctrl-\\ t` on
+    the 1 h run reached the board as the prefix alone: tio relayed the 2-byte write in two
+    pieces and the second never arrived once the client had closed (J966_r33_003). 30
+    split and paired probes under the same load all answered, so the kernel path holds."""
+    def send(payload):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(10)
+        sock.connect(board.TIO_SOCKET)
+        with sock:
+            sock.sendall(payload)
+            time.sleep(1.0)
+    return send
+
+
 def run_opi5(args, tree, work):
     board = load_board()
     pxehost_bin = args.pxehost.resolve()
@@ -424,6 +447,15 @@ def run_opi5(args, tree, work):
     try:
         pxehost = board.start_pxehost(tree, work / "pxehost.log")
         tio_pid, master = board.start_tio(log)
+        # A board still running an earlier soak's autoexec is ours to reset: the kernel escape
+        # hatch reboots it from any state (J966_r33_003). wake_board knows only prompts and
+        # firmware screens.
+        time.sleep(3.0)
+        board.send_raw(b"\n")
+        time.sleep(3.0)
+        if "std: mp0 " in board.capture_text(log):
+            board.send_raw(b"\x1cr")
+            time.sleep(5.0)
         try:
             board.wake_board(log)
         except RuntimeError:
@@ -436,7 +468,7 @@ def run_opi5(args, tree, work):
         def read_text():
             return board.capture_text(log)
 
-        watch = Watch(read_text, board.send_raw)
+        watch = Watch(read_text, held_send(board))
         deadline = time.monotonic() + args.segments * args.seconds * 1.5 + args.boot_timeout
         text = drive(watch, read_text, deadline, args.probe_every)
         return board.log_whole(log) or text, watch
