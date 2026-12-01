@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J971_r37_007
+#J971_r37_008
 """NS1-b4: arbitrary descriptor actions, inherited channels, file aliases and ordered redirects."""
 import argparse
 import json
@@ -21,6 +22,8 @@ int main(int argc,char**argv){
   if(strcmp(argv[1],"file")==0){char b[3]={0};assert(read(9,b,2)==2 && strcmp(b,"bc")==0);assert(read(10,b,1)==1 && b[0]=='d');assert(fcntl(11,F_GETFD)==-1 && errno==EBADF);assert(write(13,"one",3)==3);assert(write(1,"two",3)==3);return 46;}
   if(strcmp(argv[1],"pipe")==0){assert(write(12,"fd-twelve",9)==9);return 47;}
   if(strcmp(argv[1],"seq")==0){assert(write(1,"old",3)==3);assert(write(9,"new",3)==3);return 48;}
+  if(strcmp(argv[1],"stdio-hidden")==0){assert(write(1,"leaked",6)==-1 && errno==EBADF);return 50;}
+  if(strcmp(argv[1],"stdio-dup")==0){assert(write(1,"leaked",6)==-1 && errno==EBADF);assert(write(12,"kept",4)==4);return 51;}
  }
  mkdir("/fd",0755);int input=open("/fd/in",O_CREAT|O_RDWR|O_TRUNC|O_CLOEXEC,0644);assert(input>=0);assert(write(input,"aabcdef",7)==7);assert(lseek(input,2,SEEK_SET)==2);
  int hidden=open("/dev/null",O_RDONLY|O_CLOEXEC);assert(hidden>=0);assert(dup2(hidden,11)==11);assert(fcntl(11,F_SETFD,FD_CLOEXEC)==0);close(hidden);
@@ -39,6 +42,11 @@ int main(int argc,char**argv){
  fd=open("/fd/old",O_RDONLY);memset(buf,0,sizeof buf);assert(read(fd,buf,3)==3 && strcmp(buf,"old")==0);close(fd);fd=open("/fd/new",O_RDONLY);memset(buf,0,sizeof buf);assert(read(fd,buf,3)==3 && strcmp(buf,"new")==0);close(fd);
  puts("ns1-b4: channel-to-file and repeated open/dup actions preserve order -> OK");
  posix_spawn_file_actions_init(&a);posix_spawn_file_actions_adddup2(&a,63,9);assert(posix_spawn(&pid,"/SMOKE.ELF",&a,NULL,args,env)==EBADF);posix_spawn_file_actions_destroy(&a);
+ int saved=fcntl(1,F_DUPFD_CLOEXEC,15);assert(saved>=15);assert(pipe2(pipes,O_CLOEXEC)==0);assert(dup2(pipes[1],1)==1);assert(fcntl(1,F_SETFD,FD_CLOEXEC)==0);close(pipes[1]);args[1]="stdio-hidden";
+ assert(posix_spawn(&pid,"/SMOKE.ELF",NULL,NULL,args,env)==0);assert(waitpid(pid,&status,0)==pid && WEXITSTATUS(status)==50);
+ posix_spawn_file_actions_init(&a);posix_spawn_file_actions_adddup2(&a,1,12);args[1]="stdio-dup";assert(posix_spawn(&pid,"/SMOKE.ELF",&a,NULL,args,env)==0);posix_spawn_file_actions_destroy(&a);assert(waitpid(pid,&status,0)==pid && WEXITSTATUS(status)==51);
+ assert(dup2(saved,1)==1);close(saved);memset(buf,0,sizeof buf);assert(read(pipes[0],buf,sizeof buf)==4 && strcmp(buf,"kept")==0);assert(read(pipes[0],buf,1)==0);close(pipes[0]);
+ puts("ns1-b4: CLOEXEC stdio is hidden unless an explicit dup action retains it -> OK");
  puts("NS1-B4 FD ACTIONS OK");return 0;
 }
 '''

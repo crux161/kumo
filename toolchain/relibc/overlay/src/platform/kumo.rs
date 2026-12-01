@@ -1,8 +1,8 @@
-//J971_r37_003
 //J971_r37_004
 //J971_r37_005
 //J971_r37_006
 //J971_r37_007
+//J971_r37_008
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -1250,7 +1250,10 @@ fn vmar_map_child(
 
 /// Build one startup VMO in the argv/env wire format: `[count u32][item\0 ...]`.
 fn startup_image(items: &[&[u8]]) -> Option<u32> {
-    let mut wire = [0u8; ARGV_BYTES];
+    let len = items.iter().try_fold(4usize, |n, item| n.checked_add(item.len() + 1))?;
+    if len > ARGV_BYTES { return None; }
+    // Spawn can run on the original launcher's 16KiB stack. — KESTREL
+    let mut wire = alloc::vec![0u8; len];
     wire[0..4].copy_from_slice(&(items.len() as u32).to_le_bytes());
     let mut at = 4usize;
     for item in items {
@@ -3227,8 +3230,10 @@ unsafe fn install_environ(env_vmo: u32) {
 
     let mut pointers: Vec<*mut c_char> = Vec::new();
     if env_vmo != 0 {
-        let mut buffer = [0u8; ENV_BYTES];
-        if startup_read(env_vmo, &mut buffer) >= 4 {
+        // Only one startup path runs before user threads. Keep the expanded input
+        // in the process startup storage: legacy launchers have a 16KiB stack. — KESTREL
+        let buffer = unsafe { core::slice::from_raw_parts_mut((&raw mut ENV_IMAGE).cast::<u8>(), ENV_BYTES) };
+        if startup_read(env_vmo, buffer) >= 4 {
             let count = u32::from_le_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]) as usize;
             let mut pos = 4usize;
             let mut taken = 0usize;
@@ -5059,30 +5064,27 @@ impl Pal for Sys {
             if attr.flags & 4 != 0 { ignored &= !(attr.sigdefault as u64); }
             // D5c: SETPGROUP is accepted until process groups arrive in NS5. — KESTREL
         }
-        let tags = [STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_STDERR];
-        let mut args: [&[u8]; ARGV_MAX] = [b""; ARGV_MAX];
-        let mut argn = 0usize;
+        let mut args: alloc::vec::Vec<&[u8]> = alloc::vec::Vec::new();
         for arg in argv {
-            if argn == args.len() {
+            if args.len() == ARGV_MAX {
                 return Err(Errno(E2BIG));
             }
-            args[argn] = unsafe { CStr::from_ptr(*arg) }.to_bytes();
-            argn += 1;
+            args.push(unsafe { CStr::from_ptr(*arg) }.to_bytes());
         }
+        let argn = args.len();
         if argn == 0 {
             return Err(Errno(EINVAL));
         }
-        let mut envs: [&[u8]; ENV_MAX] = [b""; ENV_MAX];
-        let mut envn = 0usize;
+        let mut envs: alloc::vec::Vec<&[u8]> = alloc::vec::Vec::new();
         if let Some(envp) = envp {
             for env in envp {
-                if envn == envs.len() {
+                if envs.len() == ENV_MAX {
                     return Err(Errno(E2BIG));
                 }
-                envs[envn] = unsafe { CStr::from_ptr(*env) }.to_bytes();
-                envn += 1;
+                envs.push(unsafe { CStr::from_ptr(*env) }.to_bytes());
             }
         }
+        let envn = envs.len();
 
         for items in [&args[..argn], &envs[..envn]] {
             let total = items.iter().try_fold(4usize, |n, item| n.checked_add(item.len() + 1));
@@ -5090,7 +5092,12 @@ impl Pal for Sys {
         }
 
         let grant = spawn_grant(&envs[..envn]);
-        let original: alloc::vec::Vec<FdSlot> = (0..FD_SLOTS as c_int).map(|fd| fd_slot(fd).copied().unwrap_or(FdSlot::Closed)).collect();
+        // Snapshot occupied slots only: a path-bearing slot is large, and cloning
+        // 64 empty entries needlessly grows the allocator's retained arena. — KESTREL
+        let original: alloc::vec::Vec<(usize, FdSlot)> = (0..FD_SLOTS).filter_map(|fd| {
+            let slot = fd_slot(fd as c_int).copied()?;
+            (!matches!(slot, FdSlot::Closed)).then_some((fd, slot))
+        }).collect();
         let mut planned = original.clone();
         let mut touched = [false; FD_SLOTS]; let mut needed = [false; FD_SLOTS];
         let mut actions: alloc::vec::Vec<Redirect> = alloc::vec::Vec::new();
@@ -5106,18 +5113,20 @@ impl Pal for Sys {
                         require_directory(&resolved[..len])?; cwd[..len].copy_from_slice(&resolved[..len]); cwd_len = len;
                     }
                     Action::FChdir(fd) => {
-                        let Some(FdSlot::Dir { path, path_len, .. }) = usize::try_from(fd).ok().and_then(|i| planned.get(i)).copied() else { return Err(Errno(crate::header::errno::ENOTDIR)); };
+                        let Some(FdSlot::Dir { path, path_len, .. }) = planned.iter().find(|(n, _)| *n as c_int == fd).map(|(_, slot)| *slot) else { return Err(Errno(crate::header::errno::ENOTDIR)); };
                         cwd_len = usize::from(path_len); cwd[..cwd_len].copy_from_slice(&path[..cwd_len]);
                     }
                     Action::Dup2(from, to) => {
-                        if !(0..FD_SLOTS as c_int).contains(&from) || !(0..FD_SLOTS as c_int).contains(&to) || matches!(planned[from as usize], FdSlot::Closed) { return Err(Errno(crate::header::errno::EBADF)); }
+                        if !(0..FD_SLOTS as c_int).contains(&from) || !(0..FD_SLOTS as c_int).contains(&to) { return Err(Errno(crate::header::errno::EBADF)); }
+                        let source = planned.iter().find(|(n, _)| *n == from as usize).map(|(_, slot)| *slot).ok_or(Errno(crate::header::errno::EBADF))?;
                         if !touched[from as usize] { needed[from as usize] = true; }
-                        planned[to as usize] = planned[from as usize]; touched[to as usize] = true;
+                        if let Some((_, slot)) = planned.iter_mut().find(|(n, _)| *n == to as usize) { *slot = source; } else { planned.push((to as usize, source)); }
+                        touched[to as usize] = true;
                         actions.push(make(REDIRECT_DUP, from as u8, to as u8, 0));
                     }
                     Action::Close(fd) => {
                         if !(0..FD_SLOTS as c_int).contains(&fd) { return Err(Errno(crate::header::errno::EBADF)); }
-                        planned[fd as usize] = FdSlot::Closed; touched[fd as usize] = true;
+                        planned.retain(|(n, _)| *n != fd as usize); touched[fd as usize] = true;
                         actions.push(make(REDIRECT_CLOSE, fd as u8, 0, 0));
                     }
                     Action::Open { fd, path, flag, mode } => {
@@ -5131,7 +5140,8 @@ impl Pal for Sys {
                         }
                         let path = alloc::ffi::CString::new(&resolved[..len]).map_err(|_| Errno(EINVAL))?;
                         let probe = Sys::openat(AT_FDCWD, CStr::borrow(&path), flag, mode)?;
-                        planned[fd as usize] = fd_slot(probe).copied().unwrap(); let _ = Sys::close(probe);
+                        let source = fd_slot(probe).copied().unwrap(); let _ = Sys::close(probe);
+                        if let Some((_, slot)) = planned.iter_mut().find(|(n, _)| *n == fd as usize) { *slot = source; } else { planned.push((fd as usize, source)); }
                         let mut record = make(REDIRECT_OPEN, fd as u8, 0, (flag & !(O_CREAT | O_TRUNC | O_EXCL)) as u32);
                         record.path[..len].copy_from_slice(&resolved[..len]); record.path_len = len;
                         actions.push(record); touched[fd as usize] = true;
@@ -5142,9 +5152,14 @@ impl Pal for Sys {
         let mut inherited = alloc::vec::Vec::new();
         let mut initial = alloc::vec::Vec::new();
         let mut files: alloc::vec::Vec<(u32, u8)> = alloc::vec::Vec::new();
-        for (fd, &slot) in original.iter().enumerate() {
+        for &(fd, slot) in &original {
             let cloexec = fd_cloexec(fd as c_int);
-            if cloexec && !needed[fd] { continue; }
+            if cloexec && !needed[fd] {
+                // Explicitly erase stdio after the legacy intake's fallback aliases;
+                // a CLOEXEC channel must never reach the child by that route. — KESTREL
+                if fd < 3 { inherited.push((fd as u8, FdSlot::Null, false, true)); }
+                continue;
+            }
             match slot {
                 FdSlot::Closed => {},
                 FdSlot::Input(_) | FdSlot::Output(_) | FdSlot::LocalSocket(_) | FdSlot::Null => inherited.push((fd as u8, slot, fd_nonblock(fd as c_int), cloexec)),
@@ -5176,7 +5191,8 @@ impl Pal for Sys {
         if initial.len() > REDIRECT_MAX { return Err(Errno(E2BIG)); }
         let mut stdio = [None; 3];
         for fd in 0..3usize {
-            if let FdSlot::Input(handle) | FdSlot::Output(handle) = original[fd] {
+            if fd_cloexec(fd as c_int) && !needed[fd] { continue; }
+            if let Some(FdSlot::Input(handle) | FdSlot::Output(handle)) = original.iter().find(|(n, _)| *n == fd).map(|(_, slot)| *slot) {
                 stdio[fd] = Some(([STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_STDERR][fd], handle));
             }
         }
