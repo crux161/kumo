@@ -24,9 +24,6 @@ env["RUSTUP_TOOLCHAIN"] = "nightly-2026-06-22"
 env["RUST_TARGET_PATH"] = str(sdk / "targets")
 env["RUSTC_WRAPPER"] = str(sdk / "libexec/nimbus-rustc")
 env["KUMO_GLUE"] = str(sdk / "sysroot/share/kumo/glue.rs")  # one-version source compatibility
-# std ships native objects without LLVM bitcode (PLAN/028 D7b). The rustc wrapper
-# also enforces this for custom profiles and explicit cargo rustc options. — KESTREL
-env["CARGO_PROFILE_RELEASE_LTO"] = "off"
 config = ["--config", f"target.{target}.linker=" + json.dumps(str(sdk / "libexec/nimbus-rust-link")),
           "--config", f"target.{target}.runner=" + json.dumps([str(sdk / "bin/nimbus-run")])]
 for index, pin in enumerate(json.loads((sdk / "ADMISSIONS.json").read_text())["crates"]):

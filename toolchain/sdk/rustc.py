@@ -24,6 +24,8 @@ if target and (target == "aarch64-unknown-kumo" or Path(target).name == "aarch64
     # This nightly records different target identities for a lookup name and JSON path.
     # Normalize to the path used to build std while keeping Cargo's public named target.
     # Cargo's target-information probes also need rustc's unstable-options gate.
+    # Last compiler options enforce D7b for every KUMO profile without changing
+    # host build-script/proc-macro or host-only Cargo profile settings. — KESTREL
     args += ["-Zunstable-options", "--sysroot", str(sdk / "sysroot"),
              "--cfg", "rustix_use_libc", "--cfg", "mio_unsupported_force_waker_pipe",
              "--cfg", 'getrandom_backend="linux_getrandom"',
