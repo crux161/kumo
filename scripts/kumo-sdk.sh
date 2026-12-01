@@ -386,6 +386,29 @@ for example in hello-rust hello-deps; do
     "$OUT/bin/nimbus-cargo" generate-lockfile --offline \
         --manifest-path "$OUT/examples/$example/Cargo.toml" >&2
 done
+# J971_r37_009: Cargo orders [[patch.unused]] nondeterministically when one crate is patched from
+# two sources (nix from crates.io and from its Git URL), so two clean SDK builds shipped the same
+# lockfile with its records in different orders. Sort them by (name, version, source); the
+# packages and their resolution are unchanged. Cargo's own --locked check is flaky on such graphs
+# whatever the file order, so the SDK never builds these examples with --locked.
+python3 - "$OUT/examples/hello-rust/Cargo.lock" "$OUT/examples/hello-deps/Cargo.lock" <<'PYCANON'
+import re
+import sys
+from pathlib import Path
+
+def key(block):
+    fields = dict(re.findall(r'^(\w+) = "([^"]*)"', block, re.M))
+    return fields.get("name", ""), fields.get("version", ""), fields.get("source", "")
+
+for name in sys.argv[1:]:
+    path = Path(name)
+    head, _, body = path.read_text().partition("\n[[")
+    blocks = [("[[" + b if not b.startswith("[[") else b).rstrip("\n")
+              for b in ("[[" + body).split("\n\n[[")]
+    packages = [b for b in blocks if not b.startswith("[[patch.unused]]")]
+    unused = sorted((b for b in blocks if b.startswith("[[patch.unused]]")), key=key)
+    path.write_text((head + "\n" + "\n\n".join(packages + unused)).rstrip("\n") + "\n")
+PYCANON
 
 # The version stamp: one JSON naming the unit.
 python3 - "$OUT" "$TOOLCHAIN" "$ROOT" <<'PY'
