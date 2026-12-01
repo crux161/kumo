@@ -1,8 +1,8 @@
-//J971_r37_006
 //J971_r37_007
 //J971_r37_008
 //J971_r37_010
 //J971_r37_011
+//J971_r37_012
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -1678,26 +1678,21 @@ struct PipeStash {
     bytes: [u8; CHANNEL_MESSAGE_MAX],
 }
 
-static PIPE_STASH_LOCK: AtomicU32 = AtomicU32::new(0);
-static mut PIPE_STASH: [PipeStash; PIPE_STASH_SLOTS] = [const {
+// Pipe readiness and readers can contend on different runtime threads. Sleep on
+// relibc's futex mutex so a waiter does not spin while its owner needs the CPU.
+// The guard also releases the stash during unwinding. — KESTREL
+static PIPE_STASH: crate::sync::Mutex<[PipeStash; PIPE_STASH_SLOTS]> = crate::sync::Mutex::new([const {
     PipeStash {
         handle: 0,
         start: 0,
         end: 0,
         bytes: [0; CHANNEL_MESSAGE_MAX],
     }
-}; PIPE_STASH_SLOTS];
+}; PIPE_STASH_SLOTS]);
 
 fn with_pipe_stash<R>(f: impl FnOnce(&mut [PipeStash; PIPE_STASH_SLOTS]) -> R) -> R {
-    while PIPE_STASH_LOCK
-        .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
-    }
-    let result = f(unsafe { &mut *core::ptr::addr_of_mut!(PIPE_STASH) });
-    PIPE_STASH_LOCK.store(0, Ordering::Release);
-    result
+    let mut stash = PIPE_STASH.lock();
+    f(&mut *stash)
 }
 
 /// Copy a parked remainder for `handle` into `buf`, if one exists.
@@ -2370,7 +2365,9 @@ fn channel_ready(handle: u32) -> bool {
         if stash.iter().any(|s| s.handle == handle && s.start < s.end) { return true; }
         let Some(slot) = stash.iter_mut().find(|s| s.handle == 0) else { return false; };
         let n = channel_read_bytes_nonblock(handle, &mut slot.bytes);
-        if n == u64::MAX || n as u32 as i32 == KUMO_SHOULD_WAIT { return false; }
+        // A watch can have been copied just before another thread closes its last
+        // descriptor. An invalid capability is not readable data. — KESTREL
+        if (n as u32 as i32) < 0 { return false; }
         if n != 0 {
             slot.handle = handle;
             slot.start = 0;
@@ -2419,6 +2416,21 @@ fn epoll_release(set: u8) {
             }
         }
         close_handle(instance.port);
+    }
+}
+
+/// Like close on Linux epoll: discard watches when their final descriptor alias
+/// closes. A watch remains live if another fd still owns the same channel.
+fn epoll_forget_handle(handle: u32) {
+    for set in 0..EPOLL_SETS {
+        let Some(instance) = epoll_set(set as u8) else { continue; };
+        for watched in &mut instance.entries {
+            if watched.is_some_and(|entry| entry.handle == handle) {
+                if let Some(entry) = watched.take() {
+                    if entry.bound { let _ = port_unbind_raw(instance.port, handle); }
+                }
+            }
+        }
     }
 }
 
@@ -3727,6 +3739,7 @@ impl Pal for Sys {
                 // Release the channel end with its last alias (SH4): a pipe peer must see
                 // PEER_CLOSED when this process is done writing or reading.
                 if channel_alias_count(handle, fildes) == 0 {
+                    epoll_forget_handle(handle);
                     pipe_stash_drop(handle);
                     close_handle(handle);
                 }
@@ -3780,6 +3793,7 @@ impl Pal for Sys {
                 // The replaced channel end is released with its last alias (SH4).
                 *fd_slot(fildes2).ok_or(Errno(EBADF))? = FdSlot::Closed;
                 if channel_alias_count(handle, fildes2) == 0 && handle_matches_no_source(handle, source) {
+                    epoll_forget_handle(handle);
                     pipe_stash_drop(handle);
                     close_handle(handle);
                 }
@@ -5629,7 +5643,7 @@ impl PalEpoll for Sys {
         let existing = instance
             .entries
             .iter()
-            .position(|entry| entry.is_some_and(|entry| entry.fd == fd));
+            .position(|entry| entry.is_some_and(|entry| entry.fd == fd && entry.handle == handle));
         match op {
             EPOLL_CTL_ADD => {
                 if existing.is_some() {
