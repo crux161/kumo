@@ -173,8 +173,9 @@ pub enum Syscall {
     /// process ending this way ends the process with status 0, exactly as `ProcessExit(0)`.
     ThreadExit = 59,
     /// Self-introspection (SH5): returns `x0` = the calling thread's koid, `x1` = the live
-    /// threads of the caller's process (the caller included), and `x2` = the caller's
-    /// recorded mappings. Names nothing outside the caller's own process.
+    /// threads of the caller's process (the caller included), `x2` = the caller's recorded
+    /// mappings, and (J971_r37_001) `x3` = the caller's own process koid, POSIX `getpid`.
+    /// Names nothing outside the caller's own process.
     ThreadSelf = 60,
     /// Register the CALLING thread's synchronous-fault entry (SH6): `(entry, stack_base,
     /// stack_size)`. When this thread later takes a data or instruction abort (SIGSEGV), an

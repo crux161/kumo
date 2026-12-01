@@ -2822,6 +2822,9 @@ extern "C" fn svc_hook(regs: *mut u64) {
         r[0] = thread;
         r[1] = threads;
         r[2] = mappings;
+        // J971_r37_001 (PLAN/028 D3a): `x3` = the caller's process koid, relibc's getpid. A
+        // caller that predates it ignores x3. — TEAL
+        r[3] = process.map_or(0, |koid| koid.0 as u64);
         return;
     }
 

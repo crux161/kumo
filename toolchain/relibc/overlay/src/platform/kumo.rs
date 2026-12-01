@@ -12,7 +12,7 @@
 
 use core::{
     num::NonZeroU64,
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
 };
 
 use super::{
@@ -104,8 +104,6 @@ const CHILD_STACK_TOP: u64 = 0x1001_0000;
 const DEFAULT_CHILD_STACK: u64 = 0x4000;
 const MAX_CHILD_STACK: u64 = 8 * 1024 * 1024;
 const MAX_CHILDREN: usize = 8;
-/// Child pids are table slots offset by 100, clear of the standard descriptors.
-const CHILD_PID_BASE: c_int = 100;
 const PT_LOAD: u32 = 1;
 const PT_GNU_STACK: u32 = 0x6474_E551;
 /// `ChannelRead` x3: answer `ShouldWait` on an empty inbox instead of parking (SH4; mirrors
@@ -153,6 +151,10 @@ const VFS_SESSION_READ_WRITE: u8 = 1;
 /// J956_r22_001 (PROPOSAL/027 P2c): one replayed spawn file action per startup message: a
 /// read-only VMO holding `[kind u8][fd u8][to u8][0][flags u32 LE]` + the path (open only).
 const STARTUP_TAG_REDIRECT: u8 = b'r';
+/// J971_r37_001 (PLAN/028 NS1): relibc's process record, a read-only VMO holding
+/// `[parent pid u64 LE][cwd bytes]`. Only relibc's spawn sends it; any other child closes it
+/// as an unknown tag, and a process without it seeds its cwd from `PWD`. — TEAL
+const STARTUP_TAG_PROC: u8 = b'p';
 const REDIRECT_OPEN: u8 = 1;
 const REDIRECT_DUP: u8 = 2;
 const REDIRECT_CLOSE: u8 = 3;
@@ -1490,6 +1492,12 @@ fn spawn_elf(
                 return Err(Errno(EIO));
             }
         }
+        // J971_r37_001: our pid and the child's working directory.
+        let proc_vmo = proc_record().ok_or(Errno(ENOMEM))?;
+        if channel_write_tag(sender, STARTUP_TAG_PROC, proc_vmo) != 0 {
+            close_handle(proc_vmo);
+            return Err(Errno(EIO));
+        }
         // The child's intake reads until EOF: the sender must close after the queue.
         close_handle(sender);
         sender = 0;
@@ -1737,14 +1745,207 @@ fn tty_call(request: &[u8], reply: &mut [u8]) -> Result<usize> {
     Ok(n as usize)
 }
 
+// ---- J971_r37_001 (PLAN/028 NS1): the working directory and this process's pid ----------
+// A process's working directory is an absolute, normalized path inside its filesystem grant
+// (the grant's root is `/`). It is seeded by the spawner's STARTUP_TAG_PROC record, else by
+// `PWD` from the environment (Sora's launcher sets it), else `/`. `chdir` checks that the
+// target is a directory; every relative path resolves against it. A pid is the process koid
+// (D3a): ThreadSelf returns it in x3, and a parent names a child by the same koid. — TEAL
+static mut CWD: [u8; VFS_MAX_PATH] = [0; VFS_MAX_PATH];
+/// Length of CWD; 0 means not yet seeded.
+static CWD_LEN: AtomicUsize = AtomicUsize::new(0);
+static CWD_LOCK: AtomicU32 = AtomicU32::new(0);
+static SELF_PID: AtomicU64 = AtomicU64::new(0);
+static PARENT_PID: AtomicU64 = AtomicU64::new(0);
+
+fn with_cwd<R>(f: impl FnOnce(&mut [u8; VFS_MAX_PATH], &AtomicUsize) -> R) -> R {
+    while CWD_LOCK
+        .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+    let result = f(unsafe { &mut *core::ptr::addr_of_mut!(CWD) }, &CWD_LEN);
+    CWD_LOCK.store(0, Ordering::Release);
+    result
+}
+
+/// Join `path` onto the absolute `base` (ignored when `path` is absolute), resolving `.`
+/// and `..` (clamped at the root) into `out`. Returns the length, or None when too long.
+fn normalize_path(base: &[u8], path: &[u8], out: &mut [u8; VFS_MAX_PATH]) -> Option<usize> {
+    let mut len = 0usize;
+    let mut push = |component: &[u8], len: &mut usize| -> Option<()> {
+        match component {
+            b"" | b"." => Some(()),
+            b".." => {
+                while *len > 0 && out[*len - 1] != b'/' {
+                    *len -= 1;
+                }
+                if *len > 0 {
+                    *len -= 1;
+                }
+                Some(())
+            }
+            name => {
+                let end = *len + 1 + name.len();
+                if end > out.len() {
+                    return None;
+                }
+                out[*len] = b'/';
+                out[*len + 1..end].copy_from_slice(name);
+                *len = end;
+                Some(())
+            }
+        }
+    };
+    if path.first() != Some(&b'/') {
+        for component in base.split(|byte| *byte == b'/') {
+            push(component, &mut len)?;
+        }
+    }
+    for component in path.split(|byte| *byte == b'/') {
+        push(component, &mut len)?;
+    }
+    if len == 0 {
+        out[0] = b'/';
+        len = 1;
+    }
+    Some(len)
+}
+
+fn cwd_seed(path: &[u8]) {
+    let mut seeded = [0u8; VFS_MAX_PATH];
+    let len = if path.first() == Some(&b'/') {
+        normalize_path(b"/", path, &mut seeded).unwrap_or(0)
+    } else {
+        0
+    };
+    let (path, len) = if len == 0 { (&b"/"[..], 1) } else { (&seeded[..len], len) };
+    with_cwd(|cwd, cwd_len| {
+        cwd[..len].copy_from_slice(path);
+        cwd_len.store(len, Ordering::Relaxed);
+    });
+}
+
+/// Copy the working directory into `out`, seeding it from `PWD` on first use.
+fn cwd_copy(out: &mut [u8; VFS_MAX_PATH]) -> usize {
+    if CWD_LEN.load(Ordering::Relaxed) == 0 {
+        let pwd = unsafe { crate::header::stdlib::getenv(c"PWD".as_ptr().cast()) };
+        let bytes = if pwd.is_null() {
+            &b""[..]
+        } else {
+            unsafe { core::ffi::CStr::from_ptr(pwd.cast()) }.to_bytes()
+        };
+        with_cwd(|_, cwd_len| cwd_len.load(Ordering::Relaxed)).eq(&0).then(|| cwd_seed(bytes));
+    }
+    with_cwd(|cwd, cwd_len| {
+        let len = cwd_len.load(Ordering::Relaxed);
+        out[..len].copy_from_slice(&cwd[..len]);
+        len
+    })
+}
+
+/// ThreadSelf's x3 (J971_r37_001): the caller's process koid, 0 on a kernel that predates it.
+fn thread_self_process_koid() -> u64 {
+    let koid;
+    unsafe {
+        core::arch::asm!(
+            "svc #0",
+            in("x8") SYSCALL_THREAD_SELF,
+            inlateout("x0") 0_u64 => _,
+            inlateout("x1") 0_u64 => _,
+            inlateout("x2") 0_u64 => _,
+            inlateout("x3") 0_u64 => koid,
+            clobber_abi("C"),
+            options(nostack),
+        );
+    }
+    koid
+}
+
+fn self_pid() -> pid_t {
+    let cached = SELF_PID.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached as pid_t;
+    }
+    let koid = thread_self_process_koid();
+    let pid = if koid != 0 && koid <= i32::MAX as u64 { koid } else { 1 };
+    SELF_PID.store(pid, Ordering::Relaxed);
+    pid as pid_t
+}
+
+/// The record a spawned child takes as STARTUP_TAG_PROC: our pid and the child's cwd.
+fn proc_record() -> Option<u32> {
+    let mut wire = [0u8; 8 + VFS_MAX_PATH];
+    wire[..8].copy_from_slice(&(self_pid() as u64).to_le_bytes());
+    let mut cwd = [0u8; VFS_MAX_PATH];
+    let len = cwd_copy(&mut cwd);
+    wire[8..8 + len].copy_from_slice(&cwd[..len]);
+    let vmo = vmo_create_raw((8 + len) as u64)?;
+    if vmo_write(vmo, 0, wire.as_ptr(), 8 + len) != 0 {
+        close_handle(vmo);
+        return None;
+    }
+    Some(vmo)
+}
+
+/// Take a STARTUP_TAG_PROC record: the parent's pid and our initial cwd.
+fn take_proc_record(vmo: u32) {
+    let mut wire = [0u8; 8 + VFS_MAX_PATH];
+    let mut read = 0usize;
+    while read < wire.len() {
+        let take = (wire.len() - read).min(256);
+        let n = vmo_read(vmo, read as u64, wire[read..].as_mut_ptr(), take);
+        if n == 0 || n == u64::MAX {
+            break;
+        }
+        read += n as usize;
+        if (n as usize) < take {
+            break;
+        }
+    }
+    close_handle(vmo);
+    if read >= 8 {
+        PARENT_PID.store(u64::from_le_bytes(wire[..8].try_into().unwrap()), Ordering::Relaxed);
+        if read > 8 {
+            cwd_seed(&wire[8..read]);
+        }
+    }
+}
+
+/// A directory check for chdir: VFS_OP_STAT on an already resolved absolute path.
+fn require_directory(path: &[u8]) -> Result<()> {
+    use crate::header::errno::{EIO, ENOTDIR};
+
+    if path == b"/" {
+        return Ok(());
+    }
+    let mut request = [0u8; 3 + VFS_MAX_PATH];
+    request[0] = VFS_OP_STAT;
+    request[1..3].copy_from_slice(&(path.len() as u16).to_le_bytes());
+    request[3..3 + path.len()].copy_from_slice(path);
+    let mut reply = [0u8; VFS_STAT_REPLY_LEN];
+    let n = vfs_call(&request[..3 + path.len()], &mut reply)?;
+    if reply[0] != VFS_OK {
+        return Err(vfs_errno(reply[0]));
+    }
+    if n < VFS_STAT_REPLY_LEN_V1 {
+        return Err(Errno(EIO));
+    }
+    if reply[1] != VFS_STAT_KIND_DIRECTORY {
+        return Err(Errno(ENOTDIR));
+    }
+    Ok(())
+}
+
 /// Resolve an `open` path for the vfs wire, writing a relative one into `buf`.
 ///
 /// A process's only directory is the root of the filesystem capability it was granted, so a
 /// relative path names an entry under that root: `new.txt` and `./new.txt` are `/new.txt`.
 /// Refusing relative paths with `EINVAL` made every relative `fopen` fail in a way no POSIX
 /// program reads as "absent": kilo's `kilo new.txt` died on "Opening file: Invalid argument"
-/// instead of starting an empty buffer. `.` alone is the root itself, which is not a file.
-/// — TIMBERDOODLE
+/// instead of starting an empty buffer. — TIMBERDOODLE
+/// J971_r37_001: "under that root" is now "under the working directory". — TEAL
 fn vfs_path<'a>(path: &'a [u8], buf: &'a mut [u8; VFS_MAX_PATH]) -> Result<&'a [u8]> {
     use crate::header::errno::{EISDIR, ENAMETOOLONG};
 
@@ -1755,19 +1956,14 @@ fn vfs_path<'a>(path: &'a [u8], buf: &'a mut [u8; VFS_MAX_PATH]) -> Result<&'a [
             Ok(path)
         };
     }
-    let mut rest = path;
-    while let Some(tail) = rest.strip_prefix(b"./") {
-        rest = tail;
-    }
-    if rest.is_empty() || rest == b"." {
+    if path.is_empty() {
         return Err(Errno(EISDIR));
     }
-    let len = rest.len() + 1;
-    if len > VFS_MAX_PATH {
-        return Err(Errno(ENAMETOOLONG));
-    }
-    buf[0] = b'/';
-    buf[1..len].copy_from_slice(rest);
+    // J971_r37_001: a relative path resolves against the working directory (`.` is the
+    // directory itself), so `cd sub && cat file` reads /sub/file. — TEAL
+    let mut cwd = [0u8; VFS_MAX_PATH];
+    let cwd_len = cwd_copy(&mut cwd);
+    let len = normalize_path(&cwd[..cwd_len], path, buf).ok_or(Errno(ENAMETOOLONG))?;
     Ok(&buf[..len])
 }
 
@@ -2187,17 +2383,7 @@ struct ChildSlot {
 static mut CHILD_TABLE: [Option<ChildSlot>; MAX_CHILDREN] = [None; MAX_CHILDREN];
 
 fn child_slot(pid: c_int) -> Option<&'static mut ChildSlot> {
-    let index = usize::try_from(pid.checked_sub(CHILD_PID_BASE)?).ok()?;
-    if index >= MAX_CHILDREN {
-        return None;
-    }
-    unsafe {
-        (&raw mut CHILD_TABLE)
-            .cast::<Option<ChildSlot>>()
-            .add(index)
-            .as_mut()?
-            .as_mut()
-    }
+    child_by_koid(u64::try_from(pid).ok().filter(|pid| *pid > 0)?)
 }
 
 fn child_by_koid(koid: u64) -> Option<&'static mut ChildSlot> {
@@ -2224,6 +2410,8 @@ fn child_alloc(process: u32, koid: u64, signal: u32) -> Option<c_int> {
                 .as_mut()?
         };
         if slot.is_none() {
+            // J971_r37_001 (D3a): the child's pid is its process koid.
+            let pid = c_int::try_from(koid).ok().filter(|pid| *pid > 0)?;
             *slot = Some(ChildSlot {
                 state: ChildState::Live,
                 process,
@@ -2232,23 +2420,26 @@ fn child_alloc(process: u32, koid: u64, signal: u32) -> Option<c_int> {
                 caught: 0,
                 ignored: 0,
             });
-            return Some(CHILD_PID_BASE + index as c_int);
+            return Some(pid);
         }
     }
     None
 }
 
 fn child_entry(pid: c_int) -> Option<&'static mut Option<ChildSlot>> {
-    let index = usize::try_from(pid.checked_sub(CHILD_PID_BASE)?).ok()?;
-    if index >= MAX_CHILDREN {
-        return None;
+    let koid = u64::try_from(pid).ok().filter(|pid| *pid > 0)?;
+    for index in 0..MAX_CHILDREN {
+        let entry = unsafe {
+            (&raw mut CHILD_TABLE)
+                .cast::<Option<ChildSlot>>()
+                .add(index)
+                .as_mut()?
+        };
+        if entry.as_ref().is_some_and(|child| child.koid == koid) {
+            return Some(entry);
+        }
     }
-    unsafe {
-        (&raw mut CHILD_TABLE)
-            .cast::<Option<ChildSlot>>()
-            .add(index)
-            .as_mut()
-    }
+    None
 }
 
 fn close_handle(handle: u32) {
@@ -2784,6 +2975,7 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
             STARTUP_TAG_ENV => {
                 close_handle(core::mem::replace(&mut env_vmo, handle));
             }
+            STARTUP_TAG_PROC => take_proc_record(handle),
             _ => close_handle(handle),
         }
     }
@@ -3180,7 +3372,9 @@ impl Sys {
                 };
                 Ok(0)
             }
-            _ => Err(unsupported()),
+            // J971_r37_001: Linux answers ENOTTY for a terminal request it does not
+            // serve; ENOSYS made Rust and nix callers treat a probe as a hard failure.
+            _ => Err(Errno(crate::header::errno::ENOTTY)),
         }
     }
 }
@@ -3231,8 +3425,13 @@ impl Pal for Sys {
         Err(unsupported())
     }
 
+    /// J971_r37_001: resolve, check that it is a directory, then make it the cwd. — TEAL
     fn chdir(path: CStr) -> Result<()> {
-        Err(unsupported())
+        let mut resolved = [0u8; VFS_MAX_PATH];
+        let path = vfs_path(path.to_bytes(), &mut resolved)?;
+        require_directory(path)?;
+        cwd_seed(path);
+        Ok(())
     }
 
     //j759
@@ -3393,8 +3592,18 @@ impl Pal for Sys {
         }
     }
 
+    /// J971_r37_001: a directory descriptor's recorded path becomes the cwd. — TEAL
     fn fchdir(fildes: c_int) -> Result<()> {
-        Err(unsupported())
+        use crate::header::errno::{EBADF, ENOTDIR};
+
+        match fd_slot(fildes).map(|slot| *slot) {
+            Some(FdSlot::Dir { path, path_len, .. }) => {
+                cwd_seed(&path[..usize::from(path_len)]);
+                Ok(())
+            }
+            None | Some(FdSlot::Closed) => Err(Errno(EBADF)),
+            Some(_) => Err(Errno(ENOTDIR)),
+        }
     }
 
     fn fchmodat(dirfd: c_int, path: Option<CStr>, mode: mode_t, flags: c_int) -> Result<()> {
@@ -3742,8 +3951,18 @@ impl Pal for Sys {
         Err(unsupported())
     }
 
-    fn getcwd(buf: Out<[u8]>) -> Result<()> {
-        Err(unsupported())
+    /// J971_r37_001: the working directory, NUL-terminated; ERANGE when `buf` is short.
+    fn getcwd(mut buf: Out<[u8]>) -> Result<()> {
+        use crate::header::errno::ERANGE;
+
+        let mut cwd = [0u8; VFS_MAX_PATH];
+        let len = cwd_copy(&mut cwd);
+        if buf.len() < len + 1 {
+            return Err(Errno(ERANGE));
+        }
+        buf.subslice(0, len).copy_from_slice(&cwd[..len]);
+        buf.index(len).write(0);
+        Ok(())
     }
 
     /// Page OP_READ_DIR from the caller's entry-index cookie (SH3-d2c). Only whole,
@@ -3817,12 +4036,18 @@ impl Pal for Sys {
         Err(unsupported())
     }
 
+    /// J971_r37_001 (PLAN/028 D3a, T16): the process koid.
     fn getpid() -> pid_t {
-        0
+        self_pid()
     }
 
+    /// J971_r37_001: the spawning process's pid from STARTUP_TAG_PROC; 1 (the supervisor)
+    /// for a process Sora launched directly.
     fn getppid() -> pid_t {
-        0
+        match PARENT_PID.load(Ordering::Relaxed) {
+            0 => 1,
+            pid => pid as pid_t,
+        }
     }
 
     fn getpriority(which: c_int, who: id_t) -> Result<c_int> {
@@ -4791,8 +5016,26 @@ impl Pal for Sys {
         0
     }
 
-    fn uname(utsname: Out<utsname>) -> Result<()> {
-        Err(unsupported())
+    /// J971_r37_001 (PLAN/028 NS1): name the system. KUMO has one host name until a
+    /// naming service exists; the release is the kernel ABI the program was built for.
+    fn uname(mut utsname: Out<utsname>) -> Result<()> {
+        fn field(out: &mut [c_char], text: &[u8]) {
+            let n = text.len().min(out.len() - 1);
+            for (slot, byte) in out.iter_mut().zip(text[..n].iter()) {
+                *slot = *byte as c_char;
+            }
+            for slot in &mut out[n..] {
+                *slot = 0;
+            }
+        }
+        let mut value: utsname = unsafe { core::mem::zeroed() };
+        field(&mut value.sysname, b"KUMO");
+        field(&mut value.nodename, b"nimbus");
+        field(&mut value.release, b"abi4");
+        field(&mut value.version, b"NIMBUS");
+        field(&mut value.machine, b"aarch64");
+        utsname.write(value);
+        Ok(())
     }
 
     fn unlinkat(fd: c_int, path: CStr, flags: c_int) -> Result<()> {
