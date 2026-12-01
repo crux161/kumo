@@ -5,6 +5,22 @@ Homebrew `llvm@22` and `lld@22` (`brew install llvm@22 lld@22`), and QEMU to run
 The compiler and archive drivers use the versioned `/opt/homebrew/opt` kegs and refuse
 other LLVM major versions. CMake, Meson >= 1.3, Ninja, and pkg-config are optional build tools.
 
+## Install
+
+```sh
+brew install llvm@22 lld@22 qemu            # cmake ninja meson pkg-config: optional
+rustup toolchain install nightly-2026-06-22 --profile minimal   # for Rust only
+shasum -a 256 -c nimbus-sdk-0.1.0+abi4-macos-arm64.tar.xz.sha256
+mkdir -p ~/NIMBUS
+tar -xf nimbus-sdk-0.1.0+abi4-macos-arm64.tar.xz -C ~/NIMBUS
+SDK=~/NIMBUS/nimbus-sdk-0.1.0+abi4-macos-arm64
+```
+
+macOS's own `tar` unpacks the `.tar.xz` with no extra tool, and macOS's `/usr/bin/python3`
+is enough to run the SDK's Python drivers. The SDK is relocatable: any directory works, and
+nothing outside it is written at install time. `NIMBUS-SDK.json` lists every installed
+file's size, mode and sha256.
+
 The compiler drivers accept normal clang arguments, including separate compilation,
 dependency files, response files, objects, archives, `-I`, `-D`, and `-o`:
 

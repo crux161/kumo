@@ -3,6 +3,7 @@
 #J968_r34_004
 #J968_r34_005
 #J968_r34_007
+#J969_r35_001
 # PLAN/027 SDK1: build the NIMBUS SDK bundle for macOS on Apple Silicon (N9). The SH1 assembly
 # (scripts/kumo-sdk.sh) fills a staging tree named for the release; this driver stamps it with
 # NIMBUS-SDK.json (every file's sha256, the input pins, the toolchain) and packs a reproducible
@@ -11,9 +12,9 @@
 #     scripts/nimbus-sdk.sh [--check-repro]
 #
 # Output (build/nimbus-sdk by default, NIMBUS_SDK_OUT overrides):
-#     nimbus-sdk-<VERSION>-macos-arm64.tar.zst          the bundle (N1: a tarball first)
+#     nimbus-sdk-<VERSION>-macos-arm64.tar.xz           the bundle (N1: a tarball first)
 #     nimbus-sdk-<VERSION>-macos-arm64.NIMBUS-SDK.json  its manifest, also inside the bundle
-#     nimbus-sdk-<VERSION>-macos-arm64.tar.zst.sha256
+#     nimbus-sdk-<VERSION>-macos-arm64.tar.xz.sha256
 # VERSION is SemVer with the ABI as build metadata (N4), e.g. 0.1.0+abi4.
 #
 # --check-repro builds twice from empty target/sysroot/image directories at fixed source
@@ -30,7 +31,9 @@ REPRO=0
 fail() { printf 'nimbus-sdk: %s\n' "$1" >&2; exit 1; }
 
 [ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ] || fail "the SDK host is macOS on Apple Silicon (N9)"
-command -v zstd >/dev/null 2>&1 || fail "zstd is required"
+# SDK2: xz, because macOS /usr/bin/tar (libarchive with liblzma, no libzstd) unpacks it with
+# no extra tool; a .tar.zst needs a zstd binary the stranger does not have.
+command -v xz >/dev/null 2>&1 || fail "xz is required (brew install xz)"
 abi="$(sed -n 's/^pub const ABI_VERSION: u32 = \([0-9][0-9]*\);$/\1/p' "$ROOT/lib/kumo-abi/src/lib.rs")"
 [ -n "$abi" ] || fail "cannot read ABI_VERSION from lib/kumo-abi/src/lib.rs"
 VERSION="$SDK_VERSION+abi$abi"
@@ -154,7 +157,7 @@ PY
     printf '%s\n' "$stage"
 }
 
-# Pack a staging tree into a reproducible tar.zst.
+# Pack a staging tree into a reproducible tar.xz (single-threaded xz output is deterministic).
 pack() {
     local stage="$1" archive="$2"
     python3 -I - "$stage" "$archive.tar" "$SOURCE_DATE_EPOCH" <<'PY'
@@ -179,14 +182,14 @@ with tarfile.open(tar_path, "w", format=tarfile.PAX_FORMAT) as tar:
             tar.addfile(info)
 PY
     rm -f "$archive"
-    zstd -19 -T1 -q --no-progress "$archive.tar" -o "$archive" || fail "zstd failed"
+    xz --format=xz --check=crc64 -9 --threads=1 -q -c "$archive.tar" > "$archive" || fail "xz failed"
     rm -f "$archive.tar"
 }
 
 NIMBUS_CLEAN_REPRO="$REPRO"
 export NIMBUS_CLEAN_REPRO
 STAGE="$(assemble "$OUT/stage/$NAME" a)"
-ARCHIVE="$OUT/$NAME.tar.zst"
+ARCHIVE="$OUT/$NAME.tar.xz"
 
 if [ "$REPRO" -eq 1 ]; then
     ALT="$(assemble "$OUT/stage-repro/$NAME" b)"
@@ -212,6 +215,6 @@ fi
 # Publish the local artifact only after a requested clean comparison succeeds.
 pack "$STAGE" "$ARCHIVE"
 cp "$STAGE/NIMBUS-SDK.json" "$OUT/$NAME.NIMBUS-SDK.json"
-( cd "$OUT" && shasum -a 256 "$NAME.tar.zst" > "$NAME.tar.zst.sha256" )
+( cd "$OUT" && shasum -a 256 "$NAME.tar.xz" > "$NAME.tar.xz.sha256" )
 printf 'nimbus-sdk: %s\n' "$ARCHIVE"
-cat "$OUT/$NAME.tar.zst.sha256"
+cat "$OUT/$NAME.tar.xz.sha256"
