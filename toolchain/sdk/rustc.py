@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J968_r34_005
+#J971_r37_009
 """Cargo rustc wrapper: the target sysroot never reaches host/proc-macro compilations."""
 import os
 from pathlib import Path
@@ -23,5 +24,8 @@ if target and (target == "aarch64-unknown-kumo" or Path(target).name == "aarch64
     # This nightly records different target identities for a lookup name and JSON path.
     # Normalize to the path used to build std while keeping Cargo's public named target.
     # Cargo's target-information probes also need rustc's unstable-options gate.
-    args += ["-Zunstable-options", "--sysroot", str(sdk / "sysroot")]
+    args += ["-Zunstable-options", "--sysroot", str(sdk / "sysroot"),
+             "--cfg", "rustix_use_libc", "--cfg", "mio_unsupported_force_waker_pipe",
+             "--cfg", 'getrandom_backend="linux_getrandom"',
+             "-Clto=off", "-Clinker-plugin-lto=no"]
 os.execvp(compiler, [compiler, *args])

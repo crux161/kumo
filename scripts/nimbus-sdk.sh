@@ -1,10 +1,9 @@
 #!/bin/sh
-#J968_r34_001
-#J968_r34_004
 #J968_r34_005
 #J968_r34_007
 #J969_r35_001
 #J970_r36_001
+#J971_r37_009
 # PLAN/027 SDK1: build the NIMBUS SDK bundle for macOS on Apple Silicon (N9). The SH1 assembly
 # (scripts/kumo-sdk.sh) fills a staging tree named for the release; this driver stamps it with
 # NIMBUS-SDK.json (every file's sha256, the input pins, the toolchain) and packs a reproducible
@@ -117,6 +116,7 @@ inputs = {p: sha(root / p) for p in sorted(set(pins) | sdk_inputs | {
     "scripts/relibc-check.sh", "scripts/rust-std-check.sh", "scripts/kumo-rust-build.sh",
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
     "toolchain/rust/admit-libc.py", "toolchain/rust/std-rt/glue.rs", "toolchain/rust/std-rt/sdk.rs",
+    "toolchain/rust/shim/shim.c",
     "lib/kumo-abi/src/lib.rs", "rk3588-orangepi-5-plus.dtb", "firmware/mali_csffw.bin",
     "firmware/LICENCE.mali_csffw"})}
 
@@ -146,7 +146,10 @@ manifest = {
         "host_rustc": first_line(["rustc", "--version"]),
         "host_cargo": first_line(["cargo", "--version"]),
         "llvm_runtimes": json.loads((root / "toolchain/cxx/SOURCE.lock").read_text())["ref"],
-        "libc_crate": "0.2.185",
+        "libc_crate": "0.2.191",
+        "std_libc_crate": "0.2.185",
+        "admissions": [{k: p[k] for k in ("name", "version", "source", "rev") if k in p}
+                       for p in json.loads((stage / "ADMISSIONS.json").read_text())["crates"]],
         "clang": first_line(["clang", "--version"]),
         "ld.lld": first_line(["ld.lld", "--version"]),
         "qemu-system-aarch64": first_line(["qemu-system-aarch64", "--version"]),

@@ -1,12 +1,8 @@
 #!/bin/sh
-#j858
-#J968_r34_001
-#J968_r34_003
-#J968_r34_004
-#J968_r34_005
 #J968_r34_006
 #J968_r34_007
 #J970_r36_001
+#J971_r37_009
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -96,6 +92,17 @@ cp -R "$CXX_OUT/install/include/c++/." "$OUT/relibc/include/c++/"
 cp "$CXX_OUT/install/lib/libc++.a" "$CXX_OUT/install/lib/libc++abi.a" "$CXX_OUT/install/lib/libunwind.a" \
     "$OUT/relibc/lib/"
 cp "$ROOT/toolchain/cxx/eh-sections.ld" "$OUT/relibc/eh-sections.ld"
+# The real native unwinder and a script matching Rust's load segments. — KESTREL
+cp "$CXX_OUT/install/lib/libunwind.a" "$OUT/sysroot/share/kumo/libunwind.a"
+cp "$ROOT/toolchain/sdk/rust-eh-sections.ld" "$OUT/sysroot/share/kumo/"
+# Rebuild the SDK shim without abort-only _Unwind_* stand-ins, which would
+# otherwise satisfy references before the real archive is searched. — KESTREL
+/opt/homebrew/opt/llvm@22/bin/clang --target=aarch64-unknown-none -O2 -ffreestanding \
+    -fno-builtin -DKUMO_NATIVE_UNWIND -c "$ROOT/toolchain/rust/shim/shim.c" \
+    -o "$OUT/sysroot/share/kumo/shim.o"
+/opt/homebrew/opt/llvm@22/bin/llvm-ar rcs "$OUT/sysroot/share/kumo/libkumo_shim.a" \
+    "$OUT/sysroot/share/kumo/shim.o"
+rm "$OUT/sysroot/share/kumo/shim.o"
 python3 - "$OUT/sysroot/share/kumo/link.ld" <<'PYRUSTSTACK'
 from pathlib import Path
 import sys
@@ -183,21 +190,31 @@ EOF
 
 # N6: online is the default; --offline uses this pinned registry closure.
 SDK_VENDOR="$ROOT/target/sdk-vendor"
+SDK_LOCK_SHA="$(python3 - "$ROOT" <<'PYLOCK'
+import hashlib
+from pathlib import Path
+import sys
+base = Path(sys.argv[1]) / 'toolchain/sdk/registry'
+print(hashlib.sha256((base / 'Cargo.lock').read_bytes() +
+                     (base / 'getrandom042/Cargo.lock').read_bytes()).hexdigest())
+PYLOCK
+)"
 if [ ! -f "$SDK_VENDOR/.nimbus-lock-sha256" ] || \
-   [ "$(cat "$SDK_VENDOR/.nimbus-lock-sha256")" != "$(shasum -a 256 "$ROOT/toolchain/sdk/registry/Cargo.lock" | cut -d' ' -f1)" ]; then
+   [ "$(cat "$SDK_VENDOR/.nimbus-lock-sha256")" != "$SDK_LOCK_SHA" ]; then
     (cd "${TMPDIR:-/tmp}" && cargo +"$TOOLCHAIN" vendor --locked --versioned-dirs \
+      --sync "$ROOT/toolchain/sdk/registry/getrandom042/Cargo.toml" \
       --manifest-path "$ROOT/toolchain/sdk/registry/Cargo.toml" "$SDK_VENDOR") >&2 \
       || fail "SDK registry vendoring failed"
-    shasum -a 256 "$ROOT/toolchain/sdk/registry/Cargo.lock" | cut -d' ' -f1 > "$SDK_VENDOR/.nimbus-lock-sha256"
+    printf '%s\n' "$SDK_LOCK_SHA" > "$SDK_VENDOR/.nimbus-lock-sha256"
 fi
 python3 "$ROOT/toolchain/sdk/verify-registry.py" "$ROOT/toolchain/sdk/registry/Cargo.lock" "$SDK_VENDOR"
+python3 "$ROOT/toolchain/sdk/verify-registry.py" "$ROOT/toolchain/sdk/registry/getrandom042/Cargo.lock" "$SDK_VENDOR"
 for crate in "$SDK_VENDOR"/*; do
     [ -d "$crate" ] || continue
     cp -R "$crate" "$OUT/vendor/"
 done
-# The admitted libc is a path patch, not a mutation of the read-only registry copy.
-cp -R "$SDK_VENDOR/libc-0.2.185" "$OUT/crates/libc"
-python3 "$ROOT/toolchain/rust/admit-libc.py" "$OUT/crates/libc"
+# Fixed path patches, separate from the checksum-verified raw registry closure.
+python3 "$ROOT/toolchain/sdk/admit-crates.py" "$ROOT" "$OUT"
 cp -R "$ROOT/toolchain/sdk/examples/hello-deps" "$OUT/examples/"
 
 # ---- wrappers (self-relative; never bake absolute SDK paths) ----

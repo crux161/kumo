@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Boot the SDK launcher, reap the selected program, and report its actual wait status."""
 #J970_r36_001
+#J971_r37_009
+"""Boot the SDK launcher, reap the selected program, and report its actual wait status."""
 import argparse, os, pathlib, shutil, subprocess, sys, tempfile, time
 
 SDK = pathlib.Path(__file__).resolve().parent.parent
@@ -45,7 +46,8 @@ def main():
                    "-display", "none", "-monitor", "none", "-serial", f"file:{serial}",
                    "-drive", f"if=pflash,format=raw,file={code},readonly=on",
                    "-drive", f"if=pflash,format=raw,file={work / 'vars.fd'}",
-                   "-drive", f"file=fat:rw:{work / 'esp'},format=raw,if=virtio", "-net", "none"]
+                   "-drive", f"file=fat:rw:{work / 'esp'},format=raw,if=virtio",
+                   "-device", "virtio-rng-pci", "-net", "none"]
         with (work / "qemu.log").open("w") as error:
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=error)
             deadline = time.monotonic() + options.timeout

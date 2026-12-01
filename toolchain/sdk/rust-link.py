@@ -2,6 +2,7 @@
 #J968_r34_005
 #J968_r34_006
 #J968_r34_007
+#J971_r37_009
 """The Rust std link contract, independent of the consumer's RUSTFLAGS."""
 import os
 from pathlib import Path
@@ -23,9 +24,10 @@ except (OSError, subprocess.CalledProcessError):
     sys.exit("nimbus-rust-link: lld@22 is required; brew install lld@22")
 if "LLD 22." not in version:
     sys.exit("nimbus-rust-link: refusing linker: LLD 22 is required")
-contract = ["-T", str(share / "link.ld"), str(share / "start.o"),
+contract = ["-T", str(share / "rust-eh-sections.ld"), "--eh-frame-hdr",
+            "-T", str(share / "link.ld"), str(share / "start.o"),
             str(share / "libkumo_std_rt.a"), str(share / "libkumo_shim.a"),
-            str(share / "libc.a"), "-L", str(share), "-z", "muldefs"]
+            str(share / "libc.a"), str(share / "libunwind.a"), "-L", str(share), "-z", "muldefs"]
 def expand(args, depth=0):
     if depth > 20:
         sys.exit("nimbus-rust-link: response files nested too deeply")

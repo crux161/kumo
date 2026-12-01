@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 #J968_r34_007
 #J970_r36_001
+#J971_r37_009
 """Collect upstream notices plus a deterministic component/license inventory."""
 import hashlib
 import json
@@ -91,7 +92,8 @@ for group, base in [("sdk", sdk / "vendor"), ("relibc-deps", root / "toolchain/r
             if group == "rust-std-deps" and package["name"].replace("-", "_") not in std_crates:
                 continue  # platform-specific sources not present in the shipped std artifacts
             add(group + "/" + source.name, source)
-add("admitted-libc", sdk / "crates/libc")
+for pin in json.loads((sdk / "ADMISSIONS.json").read_text())["crates"]:
+    add("admitted/" + Path(pin["path"]).name, sdk / pin["path"])
 for crate in ("kumo-abi", "kumo-ipc", "kumo-rt"):
     add(crate, sdk / "crates" / crate, expression="MIT OR Apache-2.0")
 # Additional native libraries/ports in the boot payloads: carry the available upstream

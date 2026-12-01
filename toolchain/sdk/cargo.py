@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J968_r34_005
+#J971_r37_009
 """Cargo integration for both `cargo ... --target ...` and `nimbus-cargo ...`."""
 import json
 import os
@@ -23,9 +24,16 @@ env["RUSTUP_TOOLCHAIN"] = "nightly-2026-06-22"
 env["RUST_TARGET_PATH"] = str(sdk / "targets")
 env["RUSTC_WRAPPER"] = str(sdk / "libexec/nimbus-rustc")
 env["KUMO_GLUE"] = str(sdk / "sysroot/share/kumo/glue.rs")  # one-version source compatibility
+# std ships native objects without LLVM bitcode (PLAN/028 D7b). The rustc wrapper
+# also enforces this for custom profiles and explicit cargo rustc options. — KESTREL
+env["CARGO_PROFILE_RELEASE_LTO"] = "off"
 config = ["--config", f"target.{target}.linker=" + json.dumps(str(sdk / "libexec/nimbus-rust-link")),
-          "--config", f"target.{target}.runner=" + json.dumps([str(sdk / "bin/nimbus-run")]),
-          "--config", "patch.crates-io.libc.path=" + json.dumps(str(sdk / "crates/libc"))]
+          "--config", f"target.{target}.runner=" + json.dumps([str(sdk / "bin/nimbus-run")])]
+for index, pin in enumerate(json.loads((sdk / "ADMISSIONS.json").read_text())["crates"]):
+    source = "crates-io" if pin["source"] == "registry" else json.dumps(pin["url"])
+    key = f"patch.{source}.nimbus{index}"
+    config += ["--config", key + ".package=" + json.dumps(pin["name"]),
+               "--config", key + ".path=" + json.dumps(str(sdk / pin["path"]))]
 if "--offline" in cargo_args or "--frozen" in cargo_args:
     config += ["--config", 'source.crates-io.replace-with="nimbus-sdk-vendor"',
                "--config", "source.nimbus-sdk-vendor.directory=" + json.dumps(str(sdk / "vendor"))]

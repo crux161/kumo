@@ -1,0 +1,11 @@
+#J971_r37_009
+[package]
+name = "nimbus-sdk-registry-getrandom042"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[workspace]
+[lib]
+path = "../empty.rs"
+[dependencies]
+getrandom = "=0.4.2"

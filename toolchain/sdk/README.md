@@ -1,4 +1,6 @@
 # NIMBUS SDK: C, C++ and Rust
+<!-- J968_r34_005 -->
+<!-- J971_r37_009 -->
 
 The SDK targets `aarch64-unknown-kumo` on an Apple Silicon Mac. Install Python 3,
 Homebrew `llvm@22` and `lld@22` (`brew install llvm@22 lld@22`), and QEMU to run programs.
@@ -92,9 +94,24 @@ rejects an ELF containing kumo-rt's `KumoHeap` allocator (`kumo_rt::ALLOC`); lea
 `global-allocator` feature disabled. This check first links with symbol pruning disabled,
 then lets lld apply the original strip/discard/retain options after verification.
 
-Crates.io is available by default. The SDK patches `libc` with its mechanically
-admitted 0.2.185 crate (`libc = "=0.2.185"` selects this pin). A dependency requiring
-a newer libc needs a separately admitted version; the SDK does not rewrite it.
+Crates.io is available by default. `ADMISSIONS.json` lists the fixed source pins,
+checksums and cfg edits shipped as Cargo path patches: libc 0.2.191, nix 0.31.4/0.32.0
+and git 90c3b73 (0.31.3), rustix 1.1.6, mio 1.2.5, tokio 1.54.1, socket2 0.6.5,
+getrandom 0.4.2/0.4.3, errno 0.3.15, uzers 0.12.2 and rlimit 0.11.0.
+The admissions include Cargo target tables and build-script platform decisions.
+Other versions need a future SDK release; registry caches and consumer sources are
+never rewritten. The prebuilt std retains its internal libc 0.2.185 pin.
+Existing lockfiles can keep an older compatible registry version, leaving a newer
+path patch unused; use `cargo update -p libc --precise 0.2.191` when necessary.
+Cargo may fetch the original pinned nix Git source before applying its local patch
+when resolving a cold graph. The shipped offline closure covers registry dependencies.
+
+For KUMO target compilations the SDK supplies `rustix_use_libc`,
+`mio_unsupported_force_waker_pipe` and `getrandom_backend="linux_getrandom"`.
+It forces LTO off, including custom profiles: this std ships native objects without
+LLVM bitcode (PLAN/028 D7b). Host build scripts and proc macros retain their own flags.
+The Rust link contract includes the native unwinder and EH sections in the text load
+segment. The QEMU runner supplies a virtio RNG for the kernel's CSPRNG.
 `--offline` selects the shipped vendor closure, including the pinned serde/serde_json
 derive example. It works with an empty Cargo home. To use additional crates offline,
 vendor your project's closure and supply Cargo's source configuration. The old

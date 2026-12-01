@@ -1,3 +1,5 @@
+#J968_r34_005
+#J971_r37_009
 [package]
 name = "nimbus-sdk-registry"
 version = "0.1.0"
@@ -12,5 +14,15 @@ path = "empty.rs"
 [dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
-libc = "=0.2.185"
+libc = "=0.2.191"
 linked_list_allocator = "=0.10.6"
+nix = { package = "nix", version = "=0.31.4" }
+nix0320 = { package = "nix", version = "=0.32.0" }
+rustix = { package = "rustix", version = "=1.1.6" }
+mio = { package = "mio", version = "=1.2.5" }
+tokio = { package = "tokio", version = "=1.54.1", features = ["full"] }
+socket2 = { package = "socket2", version = "=0.6.5" }
+getrandom043 = { package = "getrandom", version = "=0.4.3" }
+errno = { package = "errno", version = "=0.3.15" }
+uzers = { package = "uzers", version = "=0.12.2" }
+rlimit = { package = "rlimit", version = "=0.11.0" }

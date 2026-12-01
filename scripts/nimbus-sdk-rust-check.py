@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J968_r34_005
+#J971_r37_009
 """T4-T7: plain Cargo, host proc macros, admitted libc, online/offline and QEMU."""
 import argparse
 import json
@@ -64,7 +65,7 @@ def main():
         metadata = json.loads(cargo(mode + "-metadata", ["metadata", "--format-version=1", "--locked", *flags],
                                     project, extra))
         libc = [p for p in metadata["packages"] if p["name"] == "libc"]
-        assert len(libc) == 1 and libc[0]["version"] == "0.2.185"
+        assert len(libc) == 1 and libc[0]["version"] == "0.2.191"
         assert Path(libc[0]["manifest_path"]).resolve() == (sdk / "crates/libc/Cargo.toml").resolve()
         macro = list((target_dir / "debug/deps").glob("libserde_derive-*.dylib"))
         assert len(macro) == 1 and macro[0].read_bytes()[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
