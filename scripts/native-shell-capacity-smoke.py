@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J971_r37_006
+#J971_r37_008
 """NS1-b3: wait-any, packed startup capacity and a measured twelve-child workload."""
 import argparse
 import json
@@ -35,6 +36,9 @@ int main(int argc,char**argv){
  pid_t children[12];for(int i=0;i<12;i++)children[i]=spawn("gate","/cap/all");put("/cap/all");
  for(int i=0;i<12;i++){pid_t pid=waitpid(-1,&status,0);assert(pid>0 && WEXITSTATUS(status)==40);int found=0;for(int j=0;j<12;j++)if(children[j]==pid){children[j]=0;found=1;}assert(found);}
  assert(waitpid(-1,&status,0)==-1 && errno==ECHILD);
+ assert(setenv("PATH","/",1)==0);char*searchargs[]={"SMOKE.ELF","gate","/cap/all",NULL};char*searchenv[]={"KUMO_GRANT=fs",NULL};
+ assert(posix_spawnp(&large,"SMOKE.ELF",NULL,NULL,searchargs,searchenv)==0);assert(waitpid(large,&status,0)==large && WEXITSTATUS(status)==40);
+ puts("ns1-b3: posix_spawnp searches the parent PATH and launches the child -> OK");
  puts("ns1-b3: 12 simultaneous children reaped exactly once -> OK");puts("NS1-B3 CAPACITY OK");return 0;
 }
 '''

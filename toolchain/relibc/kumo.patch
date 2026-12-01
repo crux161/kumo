@@ -1,6 +1,7 @@
 #J971_r37_003
 #J971_r37_005
 #J971_r37_007
+#J971_r37_008
 diff --git a/Cargo.toml b/Cargo.toml
 index f352ebf..3d00d71 100644
 --- a/Cargo.toml
@@ -1848,3 +1849,45 @@ diff --git a/src/header/fcntl/linux.rs b/src/header/fcntl/linux.rs
 
  // Flags for capability based "at" functions {
  /// Use the current working directory to determine the target of relative file
+diff --git a/src/header/unistd/path.rs b/src/header/unistd/path.rs
+--- a/src/header/unistd/path.rs
++++ b/src/header/unistd/path.rs
+@@ -1,6 +1,15 @@
+ use core::slice::Split;
+
++#[cfg(not(target_os = "kumo"))]
+ use arrayvec::ArrayVec;
++#[cfg(target_os = "kumo")]
++use alloc::vec::Vec;
++
++// PATH search must leave room for spawn on the legacy 16KiB stack. — KESTREL
++#[cfg(target_os = "kumo")]
++type PathBuffer = Vec<u8>;
++#[cfg(not(target_os = "kumo"))]
++type PathBuffer = ArrayVec<u8, PATH_MAX>;
+
+ use crate::{c_str::CStr, header::limits::PATH_MAX};
+
+@@ -23,7 +32,7 @@
+ }
+
+ impl<'a> Iterator for PathSearchIter<'a> {
+-    type Item = ArrayVec<u8, PATH_MAX>;
++    type Item = PathBuffer;
+
+     fn next(&mut self) -> Option<Self::Item> {
+         for path in &mut self.path_splits {
+@@ -31,10 +40,10 @@
+             if len > PATH_MAX {
+                 continue;
+             }
+-            let mut program: ArrayVec<u8, PATH_MAX> = ArrayVec::new();
+-            program.try_extend_from_slice(path).unwrap();
++            let mut program = PathBuffer::new();
++            program.extend(path.iter().copied());
+             program.push(b'/');
+-            program.try_extend_from_slice(self.file_bytes).unwrap();
++            program.extend(self.file_bytes.iter().copied());
+             program.push(b'\0');
+             return Some(program);
+         }
