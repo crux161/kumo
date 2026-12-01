@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 #J968_r34_005
 #J968_r34_006
+#J968_r34_007
 """The Rust std link contract, independent of the consumer's RUSTFLAGS."""
 import os
 from pathlib import Path
@@ -40,10 +41,21 @@ def expand(args, depth=0):
 args = expand(sys.argv[1:])
 if args[:2] == ["-flavor", "gnu"]:
     args = args[2:]  # ld.lld already selects ELF; this option is for multicall rust-lld
-# The guard must see symbols even when cargo/rustflags request a stripped executable.
-strip_all = any(a in ("-s", "--strip-all") for a in args)
-strip_debug = any(a in ("-S", "--strip-debug") for a in args)
-args = [a for a in args if a not in ("-s", "--strip-all", "-S", "--strip-debug")]
+# The guard must see local allocator symbols too. Verify a link without symbol
+# pruning, then repeat the link with the original options. Let lld apply them so
+# discard/retain semantics (including debug sections) remain exactly its own.
+original_args = args
+args = []
+skip_next = False
+for arg in original_args:
+    if skip_next:
+        skip_next = False
+        continue
+    if arg == "--retain-symbols-file":
+        skip_next = True
+    elif arg not in ("-s", "--strip-all", "-S", "--strip-debug", "-x", "--discard-all",
+                     "-X", "--discard-locals") and not arg.startswith("--retain-symbols-file="):
+        args.append(arg)
 match = re.search(r"--jobserver-(?:fds|auth)=(\d+),(\d+)", os.environ.get("CARGO_MAKEFLAGS", ""))
 fds = tuple(map(int, match.groups())) if match else ()
 try:
@@ -63,7 +75,10 @@ if output:
     checked = subprocess.call([sys.executable, str(sdk / "libexec/nimbus-check-heap"), output])
     if checked:
         sys.exit(checked)
-    if strip_all or strip_debug:
-        subprocess.run(["/opt/homebrew/opt/llvm@22/bin/llvm-strip",
-                        "--strip-all" if strip_all else "--strip-debug", output], check=True)
+    if original_args != args:
+        result = subprocess.run([linker, *original_args, *contract], pass_fds=fds,
+                                env=os.environ if fds else clean_env)
+        if result.returncode:
+            Path(output).unlink(missing_ok=True)
+            sys.exit(result.returncode)
     sys.exit(subprocess.call([str(sdk / "libexec/kumo-set-stack"), output]))

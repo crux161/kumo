@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J968_r34_006
+#J968_r34_007
 """T14: reject KumoHeap in std, including stripped links; boot the good System case."""
 import argparse
 import json
@@ -28,11 +29,16 @@ for bad in (False, True):
         ',default-features=false' + features + '}\n')
     (project / "src/main.rs").write_text('fn main() { kumo_rt::init(); let v=vec![1u64,2,3]; '
         'assert_eq!(v.iter().sum::<u64>(),6); println!("heap-check: System -> OK"); }\n')
-    for stripped in (False, True):
-        label = ("bad" if bad else "good") + ("-stripped" if stripped else "-normal")
+    (project / "keep-symbols.txt").write_text("main\n")
+    modes = [("normal", ""), ("stripped", "-Cstrip=symbols"),
+             ("discard", "-Clink-arg=-x"),
+             ("retain", "-Clink-arg=--retain-symbols-file=keep-symbols.txt"),
+             ("retain-separate", "-Clink-arg=--retain-symbols-file -Clink-arg=keep-symbols.txt")]
+    for mode, flags in modes:
+        label = ("bad" if bad else "good") + "-" + mode
         env = os.environ.copy()
         env.pop("CARGO_ENCODED_RUSTFLAGS", None)
-        env["RUSTFLAGS"] = "-Cstrip=symbols" if stripped else ""
+        env["RUSTFLAGS"] = flags
         env["CARGO_TARGET_DIR"] = str(work / label)
         result = subprocess.run([str(sdk / "bin/nimbus-cargo"), "build", "--release", "--offline"],
                                 cwd=project, env=env, capture_output=True, text=True)
@@ -48,4 +54,4 @@ for bad in (False, True):
             (out / (label + "-qemu.log")).write_text(result.stdout + result.stderr)
             assert result.returncode == 0 and "heap-check: System -> OK" in result.stdout and "TOWER" not in result.stdout
         print(label + ": PASS", flush=True)
-print("NIMBUS-SDK HEAP OK: bad allocator refused with/without stripping; good System ELFs run", flush=True)
+print("NIMBUS-SDK HEAP OK: bad allocator refused before strip/discard/retain; good System ELFs run", flush=True)

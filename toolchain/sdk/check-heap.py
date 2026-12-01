@@ -10,6 +10,7 @@ nm = "/opt/homebrew/opt/llvm@22/bin/llvm-nm"
 result = subprocess.run([nm, "--defined-only", "--demangle", str(elf)],
                         capture_output=True, text=True)
 if result.returncode or not result.stdout.strip():
+    elf.unlink(missing_ok=True)
     sys.exit(f"nimbus: cannot verify std allocator symbols in {elf}: {result.stderr.strip()}")
 # Measured on the deliberate bad link, not inferred from __rust_alloc (every std
 # program has that shim): _RNvCskSM6zEKKwLE_7kumo_rt5ALLOC -> kumo_rt::ALLOC.
