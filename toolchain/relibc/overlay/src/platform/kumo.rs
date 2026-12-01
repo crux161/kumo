@@ -1,8 +1,8 @@
-//J956_r22_001
 //J957_r23_001
 //J966_r33_001
 //J971_r37_001
 //J971_r37_002
+//J971_r37_003
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -3270,7 +3270,9 @@ impl Sys {
             }
             Some(FdSlot::Input(_)) | Some(FdSlot::Output(_)) => {}
         }
-        if out.is_null() {
+        // Unknown requests may carry scalar arguments. Only the controls we implement
+        // require a non-null output pointer; the rest must answer ENOTTY. — KESTREL
+        if out.is_null() && matches!(request, TCGETS | TCSETS | TCSETSF | TCSETSW | TIOCGWINSZ) {
             return Err(Errno(EFAULT));
         }
 

@@ -1,3 +1,4 @@
+#J971_r37_003
 diff --git a/Cargo.toml b/Cargo.toml
 index f352ebf..3d00d71 100644
 --- a/Cargo.toml
@@ -1764,3 +1765,13 @@ diff --git a/src/header/pthread/tls.rs b/src/header/pthread/tls.rs
 +    // std sets one value on every thread for its exit guard. — TEAL
 +    drop(core::mem::take(&mut *VALUES.borrow_mut()));
  }
+diff --git a/src/header/mod.rs b/src/header/mod.rs
+--- a/src/header/mod.rs
++++ b/src/header/mod.rs
+@@ -209,3 +209,6 @@
+ pub mod wctype;
+ // TODO: wordexp.h
+ // TODO: xti.h (deprecated)
++
++#[cfg(target_os = "kumo")]
++mod kumo_compat;
