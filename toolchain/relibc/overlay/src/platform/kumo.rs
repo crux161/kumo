@@ -1,8 +1,8 @@
-//J971_r37_005
 //J971_r37_006
 //J971_r37_007
 //J971_r37_008
 //J971_r37_010
+//J971_r37_011
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -518,6 +518,9 @@ static mut EPOLL_TABLE: [Option<EpollSet>; EPOLL_SETS] = [None; EPOLL_SETS];
 /// per open file description: a dup does not share it (recorded deviation).
 static mut FD_NONBLOCK: [bool; FD_SLOTS] = [false; FD_SLOTS];
 static mut FD_CLOEXEC: [bool; FD_SLOTS] = [false; FD_SLOTS];
+// Pipe identity is separate from channel direction: tty grants also use Input/Output.
+// Preserve it through dup and the startup fd record's bit 2. — KESTREL
+static mut FD_PIPE: [bool; FD_SLOTS] = [false; FD_SLOTS];
 
 /// Descriptors this backend can hold. POSIX programs expect 0/1/2 to be stdio, so the table
 /// is indexed directly by the descriptor number.
@@ -1481,7 +1484,7 @@ fn spawn_elf(
         }
         let mut aliases: alloc::vec::Vec<(u32, u8)> = alloc::vec::Vec::new();
         for &(fd, slot, nonblock, cloexec) in inherited {
-            let flags = u8::from(nonblock) | u8::from(cloexec) << 1;
+            let flags = u8::from(nonblock) | u8::from(cloexec) << 1 | u8::from(fd_pipe(c_int::from(fd))) << 2;
             let (kind, source) = match slot {
                 FdSlot::Input(h) => (1, h), FdSlot::Output(h) => (2, h),
                 FdSlot::LocalSocket(h) => (3, h), FdSlot::Null => (4, 0),
@@ -2314,6 +2317,17 @@ fn set_fd_cloexec(fd: c_int, value: bool) {
     }
 }
 
+fn fd_pipe(fd: c_int) -> bool {
+    usize::try_from(fd).ok().filter(|&i| i < FD_SLOTS)
+        .is_some_and(|i| unsafe { *(&raw const FD_PIPE).cast::<bool>().add(i) })
+}
+
+fn set_fd_pipe(fd: c_int, value: bool) {
+    if let Some(i) = usize::try_from(fd).ok().filter(|&i| i < FD_SLOTS) {
+        unsafe { *(&raw mut FD_PIPE).cast::<bool>().add(i) = value };
+    }
+}
+
 fn local_nonblock(handle: u32, value: bool) {
     for fd in 0..FD_SLOTS as c_int {
         if matches!(fd_slot(fd), Some(FdSlot::LocalSocket(h)) if *h == handle) {
@@ -3114,7 +3128,7 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
     let mut redirect_vmos = [0_u32; REDIRECT_MAX];
     let mut redirect_count = 0usize;
     let mut bytes = [0u8; 8];
-    let mut extra: [Option<(u8, u32, bool, bool)>; FD_SLOTS] = [None; FD_SLOTS];
+    let mut extra: [Option<(u8, u32, u8)>; FD_SLOTS] = [None; FD_SLOTS];
     let mut aliases: [Option<(u8, u8)>; FD_SLOTS] = [None; FD_SLOTS];
     loop {
         let (count, raw_handle) = channel_read_with_handle(bootstrap, &mut bytes);
@@ -3125,7 +3139,7 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
         if count >= 4 && matches!(bytes[0], STARTUP_TAG_FD | STARTUP_TAG_FD_ALIAS) && usize::from(bytes[1]) < FD_SLOTS {
             let fd = usize::from(bytes[1]);
             if bytes[0] == STARTUP_TAG_FD {
-                extra[fd] = Some((bytes[2], handle, bytes[3] & 1 != 0, bytes[3] & 2 != 0));
+                extra[fd] = Some((bytes[2], handle, bytes[3]));
             } else {
                 aliases[fd] = Some((bytes[2], bytes[3]));
                 close_handle(handle);
@@ -3188,7 +3202,7 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
         }
     }
     for (fd, item) in extra.iter().enumerate() {
-        let Some((kind, handle, nonblock, cloexec)) = *item else { continue; };
+        let Some((kind, handle, flags)) = *item else { continue; };
         let _ = Sys::close(fd as c_int);
         let slot = match kind {
             1 => FdSlot::Input(handle), 2 => FdSlot::Output(handle),
@@ -3196,7 +3210,8 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
             _ => { close_handle(handle); continue; },
         };
         *fd_slot(fd as c_int).unwrap() = slot;
-        set_fd_nonblock(fd as c_int, nonblock); set_fd_cloexec(fd as c_int, cloexec);
+        set_fd_nonblock(fd as c_int, flags & 1 != 0); set_fd_cloexec(fd as c_int, flags & 2 != 0);
+        set_fd_pipe(fd as c_int, flags & 4 != 0 && matches!(kind, 1 | 2));
     }
     for (fd, alias) in aliases.iter().enumerate() {
         if let Some((from, flags)) = *alias {
@@ -3505,6 +3520,7 @@ impl Sys {
             Some(FdSlot::LocalSocket(_)) => return Err(Errno(ENOTTY)),
             Some(FdSlot::Input(_)) | Some(FdSlot::Output(_)) => {}
         }
+        if fd_pipe(fd) { return Err(Errno(ENOTTY)); }
         // Unknown requests may carry scalar arguments. Only the controls we implement
         // require a non-null output pointer; the rest must answer ENOTTY. — KESTREL
         if out.is_null() && matches!(request, TCGETS | TCSETS | TCSETSF | TCSETSW | TIOCGWINSZ) {
@@ -3700,6 +3716,7 @@ impl Pal for Sys {
         let slot = fd_slot(fildes).ok_or(Errno(EBADF))?;
         set_fd_nonblock(fildes, false);
         set_fd_cloexec(fildes, false);
+        set_fd_pipe(fildes, false);
         match core::mem::replace(slot, FdSlot::Closed) {
             FdSlot::Closed => Err(Errno(EBADF)),
             FdSlot::Epoll { set } => {
@@ -3779,6 +3796,7 @@ impl Pal for Sys {
         }
         set_fd_nonblock(fildes2, fd_nonblock(fildes));
         set_fd_cloexec(fildes2, false);
+        set_fd_pipe(fildes2, fd_pipe(fildes));
         *fd_slot(fildes2).ok_or(Errno(EBADF))? = source;
         Ok(fildes2)
     }
@@ -3912,9 +3930,10 @@ impl Pal for Sys {
                     return Ok(());
                 }
                 FdSlot::Input(_) | FdSlot::Output(_) => {
-                    // A granted channel reads as a character device, as POSIX tty/pipe
-                    // fstat does.
-                    fill_stat(buf, 0o020000, 0o666, 1, 0, 0); // S_IFCHR
+                    // Tokio validates S_IFIFO before accepting an async pipe. Tty
+                    // grants remain character devices; a pipe retains its own type.
+                    let kind = if fd_pipe(fildes) { 0o010000 } else { 0o020000 };
+                    fill_stat(buf, kind, 0o666, 1, 0, 0);
                     return Ok(());
                 }
                 FdSlot::Socket { .. } | FdSlot::LocalSocket(_) => {
@@ -3991,12 +4010,16 @@ impl Pal for Sys {
                 } else {
                     0
                 }),
-                FdSlot::File { flags, .. } => Ok(if flags & FD_FILE_APPEND != 0 {
+                FdSlot::File { flags, access, .. } => Ok(access | if flags & FD_FILE_APPEND != 0 {
                     O_APPEND
                 } else {
                     0
                 }),
-                FdSlot::Input(_) | FdSlot::Output(_) | FdSlot::LocalSocket(_) => Ok(if fd_nonblock(fildes) {
+                FdSlot::Input(_) | FdSlot::Output(_) | FdSlot::LocalSocket(_) => Ok((match *slot {
+                    FdSlot::Output(_) => crate::header::fcntl::O_WRONLY,
+                    FdSlot::LocalSocket(_) => crate::header::fcntl::O_RDWR,
+                    _ => 0,
+                }) | if fd_nonblock(fildes) {
                     O_NONBLOCK
                 } else {
                     0
@@ -4080,6 +4103,7 @@ impl Pal for Sys {
                 *fd_slot(new).ok_or(Errno(EBADF))? = source;
                 set_fd_nonblock(new, fd_nonblock(fildes));
                 set_fd_cloexec(new, cmd == F_DUPFD_CLOEXEC);
+                set_fd_pipe(new, fd_pipe(fildes));
                 Ok(new)
             }
             _ => Err(Errno(EINVAL)),
@@ -4811,6 +4835,7 @@ impl Pal for Sys {
         for fd in [read_fd, write_fd] {
             set_fd_nonblock(fd, flags & 0x800 != 0);
             set_fd_cloexec(fd, flags & 0x80000 != 0);
+            set_fd_pipe(fd, true);
         }
         unsafe { *fildes.as_mut_ptr() = [read_fd, write_fd] };
         Ok(())
