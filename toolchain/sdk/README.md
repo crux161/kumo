@@ -115,6 +115,8 @@ For producers, `scripts/nimbus-sdk.sh --check-repro` builds twice with empty tar
 sysroot and image trees at fixed source paths, compares complete manifests, and only
 then packs the archive. Original build caches are parked/restored; each clean build's
 outputs and a ledger remain under `build/nimbus-clean-builds/` and the output directory.
+UEFI PDB emission is disabled for the SDK build; its unused CodeView identity otherwise
+varies across cold links even with SOURCE_DATE_EPOCH. The SDK ships no PDB files.
 
 Build-system reference: [CMake toolchains](https://cmake.org/cmake/help/latest/manual/cmake-toolchains.7.html),
 [Meson cross compilation](https://mesonbuild.com/Cross-compilation.html), and

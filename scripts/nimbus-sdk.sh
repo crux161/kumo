@@ -49,6 +49,9 @@ export CXX_aarch64_unknown_kumo=/opt/homebrew/opt/llvm@22/bin/clang++
 export AR_aarch64_unknown_kumo=/opt/homebrew/opt/llvm@22/bin/llvm-ar
 export RANLIB_aarch64_unknown_kumo=/opt/homebrew/opt/llvm@22/bin/llvm-ranlib
 export LD_aarch64_unknown_kumo=/opt/homebrew/opt/lld@22/bin/ld.lld
+# Two cold builds differed only in lld's CodeView/PDB identity. The SDK ships no PDB;
+# suppress that reference at the UEFI link, preserving the root remap for this target.
+export CARGO_TARGET_AARCH64_UNKNOWN_UEFI_RUSTFLAGS="--remap-path-prefix=$ROOT=/nimbus/src -Clink-arg=/DEBUG:NONE"
 [ -x "$CC_aarch64_unknown_kumo" ] && [ -x "$LD_aarch64_unknown_kumo" ] || fail "brew install llvm@22 lld@22"
 
 
@@ -125,6 +128,7 @@ manifest = {
     "licenses": {"index": "LICENSES/index.json", "sha256": sha(stage / "LICENSES/index.json")},
     "os_image": {"commit": git("rev-parse", "HEAD"), "abi": abi},
     "cache_policy": "clean target/sysroot/images" if os.environ.get("NIMBUS_CLEAN_REPRO") == "1" else "warm permitted",
+    "uefi_debug": "PDB emission disabled at link time; no PDB shipped",
     "source": {
         "commit": git("rev-parse", "HEAD"),
         "tracked_clean": git("status", "--porcelain", "--untracked-files=no") == "",
