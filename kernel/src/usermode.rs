@@ -1,8 +1,8 @@
-//j932
-//j933
 //J947_r13_001
 //J966_r33_001
 //J966_r33_006
+//J971_r37_001
+//J971_r37_002
 //! P5-sora: two-party root channel + kernel-held Sora recipe + supervised restart.
 //!
 //! The kernel creates a root channel: one endpoint goes to Sora as a bootstrap handle

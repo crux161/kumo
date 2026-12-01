@@ -1,8 +1,8 @@
-//J954_r20_001
-//J955_r21_001
 //J956_r22_001
 //J957_r23_001
 //J966_r33_001
+//J971_r37_001
+//J971_r37_002
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -1836,7 +1836,17 @@ fn cwd_copy(out: &mut [u8; VFS_MAX_PATH]) -> usize {
         } else {
             unsafe { core::ffi::CStr::from_ptr(pwd.cast()) }.to_bytes()
         };
-        with_cwd(|_, cwd_len| cwd_len.load(Ordering::Relaxed)).eq(&0).then(|| cwd_seed(bytes));
+        let path = if bytes.first() == Some(&b'/') { bytes } else { b"/" };
+        with_cwd(|cwd, cwd_len| {
+            // A concurrent chdir must win over lazy environment initialization. — KESTREL
+            if cwd_len.load(Ordering::Relaxed) == 0 {
+                let len = normalize_path(b"/", path, cwd).unwrap_or_else(|| {
+                    cwd[0] = b'/';
+                    1
+                });
+                cwd_len.store(len, Ordering::Relaxed);
+            }
+        });
     }
     with_cwd(|cwd, cwd_len| {
         let len = cwd_len.load(Ordering::Relaxed);
@@ -1881,10 +1891,12 @@ fn proc_record() -> Option<u32> {
     let mut cwd = [0u8; VFS_MAX_PATH];
     let len = cwd_copy(&mut cwd);
     wire[8..8 + len].copy_from_slice(&cwd[..len]);
-    let vmo = vmo_create_raw((8 + len) as u64)?;
-    if vmo_write(vmo, 0, wire.as_ptr(), 8 + len) != 0 {
-        close_handle(vmo);
-        return None;
+    let vmo = vmo_create_raw(wire.len() as u64)?;
+    for (index, chunk) in wire.chunks(256).enumerate() {
+        if vmo_write(vmo, (index * 256) as u64, chunk.as_ptr(), chunk.len()) != 0 {
+            close_handle(vmo);
+            return None;
+        }
     }
     Some(vmo)
 }
@@ -1895,20 +1907,21 @@ fn take_proc_record(vmo: u32) {
     let mut read = 0usize;
     while read < wire.len() {
         let take = (wire.len() - read).min(256);
-        let n = vmo_read(vmo, read as u64, wire[read..].as_mut_ptr(), take);
-        if n == 0 || n == u64::MAX {
-            break;
+        // VmoRead returns a status, not a byte count, and caps each transfer at 256.
+        // The fixed zero-padded record also carries a 255-byte cwd in two reads. — KESTREL
+        if vmo_read(vmo, read as u64, wire[read..].as_mut_ptr(), take) != 0 {
+            close_handle(vmo);
+            return;
         }
-        read += n as usize;
-        if (n as usize) < take {
-            break;
-        }
+        read += take;
     }
     close_handle(vmo);
     if read >= 8 {
         PARENT_PID.store(u64::from_le_bytes(wire[..8].try_into().unwrap()), Ordering::Relaxed);
         if read > 8 {
-            cwd_seed(&wire[8..read]);
+            let path = &wire[8..read];
+            let len = path.iter().position(|byte| *byte == 0).unwrap_or(path.len());
+            cwd_seed(&path[..len]);
         }
     }
 }
@@ -1938,31 +1951,18 @@ fn require_directory(path: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Resolve an `open` path for the vfs wire, writing a relative one into `buf`.
-///
-/// A process's only directory is the root of the filesystem capability it was granted, so a
-/// relative path names an entry under that root: `new.txt` and `./new.txt` are `/new.txt`.
-/// Refusing relative paths with `EINVAL` made every relative `fopen` fail in a way no POSIX
-/// program reads as "absent": kilo's `kilo new.txt` died on "Opening file: Invalid argument"
-/// instead of starting an empty buffer. — TIMBERDOODLE
-/// J971_r37_001: "under that root" is now "under the working directory". — TEAL
+/// Resolve paths inside the filesystem grant, normalizing absolute paths as well as
+/// relative paths against the cwd. No path can walk above the grant's root. — KESTREL
 fn vfs_path<'a>(path: &'a [u8], buf: &'a mut [u8; VFS_MAX_PATH]) -> Result<&'a [u8]> {
-    use crate::header::errno::{EISDIR, ENAMETOOLONG};
+    use crate::header::errno::{ENOENT, ENAMETOOLONG};
 
-    if path.first() == Some(&b'/') {
-        return if path.len() > VFS_MAX_PATH {
-            Err(Errno(ENAMETOOLONG))
-        } else {
-            Ok(path)
-        };
-    }
     if path.is_empty() {
-        return Err(Errno(EISDIR));
+        return Err(Errno(ENOENT));
     }
     // J971_r37_001: a relative path resolves against the working directory (`.` is the
     // directory itself), so `cd sub && cat file` reads /sub/file. — TEAL
     let mut cwd = [0u8; VFS_MAX_PATH];
-    let cwd_len = cwd_copy(&mut cwd);
+    let cwd_len = if path[0] == b'/' { 0 } else { cwd_copy(&mut cwd) };
     let len = normalize_path(&cwd[..cwd_len], path, buf).ok_or(Errno(ENAMETOOLONG))?;
     Ok(&buf[..len])
 }
@@ -1991,20 +1991,18 @@ fn vfs_errno(status: u8) -> Errno {
     }
 }
 
-/// Resolve an `…at` call's path. `AT_FDCWD` bases on this process's filesystem root —
-/// a process's cwd is the capability's root — and a directory descriptor bases on its
-/// recorded path, which is what remove_dir_all's unlinkat(dirfd, name, ...) walk needs
-/// (SH3-d2d). Absolute names ignore the base, as POSIX says. — TIMBERDOODLE
+/// Resolve an `…at` path against the cwd or a directory descriptor's recorded path.
+/// Absolute names ignore dirfd; both forms normalize dot components. — KESTREL
 fn at_path<'a>(dirfd: c_int, path: &'a [u8], buf: &'a mut [u8; VFS_MAX_PATH]) -> Result<&'a [u8]> {
     use crate::header::{
-        errno::{EINVAL, EISDIR, ENAMETOOLONG},
+        errno::{EINVAL, ENOENT, ENAMETOOLONG},
         fcntl::AT_FDCWD,
     };
 
-    if dirfd == AT_FDCWD {
-        if path.is_empty() {
-            return Err(Errno(ENAMETOOLONG));
-        }
+    if path.is_empty() {
+        return Err(Errno(ENOENT));
+    }
+    if dirfd == AT_FDCWD || path.first() == Some(&b'/') {
         return vfs_path(path, buf);
     }
     let Some(FdSlot::Dir {
@@ -2015,28 +2013,8 @@ fn at_path<'a>(dirfd: c_int, path: &'a [u8], buf: &'a mut [u8; VFS_MAX_PATH]) ->
     else {
         return Err(Errno(EINVAL));
     };
-    if path.is_empty() {
-        return Err(Errno(ENAMETOOLONG));
-    }
-    if path[0] == b'/' {
-        return vfs_path(path, buf);
-    }
-    let mut rest = path;
-    while let Some(tail) = rest.strip_prefix(b"./") {
-        rest = tail;
-    }
-    if rest.is_empty() || rest == b"." {
-        return Err(Errno(EISDIR));
-    }
     let dir = &dir_path[..usize::from(path_len)];
-    let dir = if dir == b"/" { &dir[..0] } else { dir };
-    let len = dir.len() + 1 + rest.len();
-    if len > VFS_MAX_PATH {
-        return Err(Errno(ENAMETOOLONG));
-    }
-    buf[..dir.len()].copy_from_slice(dir);
-    buf[dir.len()] = b'/';
-    buf[dir.len() + 1..len].copy_from_slice(rest);
+    let len = normalize_path(dir, path, buf).ok_or(Errno(ENAMETOOLONG))?;
     Ok(&buf[..len])
 }
 
