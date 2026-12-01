@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J968_r34_007
+#J970_r36_001
 """Collect upstream notices plus a deterministic component/license inventory."""
 import hashlib
 import json
@@ -101,8 +102,115 @@ for group, base in [("native", root / "toolchain"), ("ports", root / "userland/p
             if "vendor" in path.parts or group == "ports":
                 key = group + "/" + path.relative_to(base).as_posix().replace("/", "_")
                 add(key, path)
+# J970_r36_001 (PLAN/027 SDK3): third-party assets carried inside the boot payloads. The SDK
+# redistributes whole boot images (QEMU and the boards), so their embedded fonts, firmware,
+# sample data and device tree need their own notices; the Arm EULA (clause 1.2) requires its
+# licence to accompany the blob. `verified` is False where the upstream text was not re-read.
+def asset(key, sources, *, expression, version=None, provenance, embedded_in, verified=True, note=None):
+    directory = out / "components" / key
+    directory.mkdir(parents=True)
+    copied = []
+    for source in sources:
+        shutil.copyfile(source, directory / source.name)
+        copied.append((directory / source.name).relative_to(sdk).as_posix())
+    attribution = {"name": key.split("/", 1)[1], "version": version, "license": expression,
+                   "authors": [], "repository": None, "provenance": provenance,
+                   "embedded_in": embedded_in, "verified": verified}
+    if note:
+        attribution["note"] = note
+    (directory / "ATTRIBUTION.json").write_text(json.dumps(attribution, indent=2, sort_keys=True) + "\n")
+    components[key] = {**attribution, "notices": copied,
+        "notice_sha256": {p: hashlib.sha256((sdk / p).read_bytes()).hexdigest() for p in copied}}
+
+
+asset("payload/mali-csffw", [root / "firmware/LICENCE.mali_csffw", root / "firmware/README.md"],
+      expression="LicenseRef-Arm-EULA-mali_csffw", version="git_sha 95a25d71030715381f33105394285e1dcc860a65",
+      provenance="linux-firmware arm/mali/arch10.8/mali_csffw.bin (firmware/README.md)",
+      embedded_in=["initrd lib/firmware/mali_csffw.bin"])
+asset("payload/maple-mono", [root / "userland/servers/drv-fb/assets/maple-mono-OFL.txt"],
+      expression="OFL-1.1", provenance="Maple Mono (github.com/subframe7536/maple-font)",
+      embedded_in=["initrd bin/drv-fb (assets/maple-ascii.ttf)"])
+asset("payload/gnu-unifont", [standard / "OFL-1.1.txt"],
+      expression="OFL-1.1 OR GPL-2.0-or-later WITH Font-exception-2.0",
+      provenance="GNU Unifont .hex glyphs via scripts/gen-cjk-font.py -> hal/kumo-fbcon/src/cjk_font.bin; "
+                 "licence per unifoundry.com/LICENSE.txt (read 2026-11-30)",
+      embedded_in=["initrd bin/drv-fb", "kernel ELFs linking hal/kumo-fbcon"])
+asset("payload/tinybmp-sample", [root / "vendor/tinybmp/LICENSE-MIT", root / "vendor/tinybmp/LICENSE-APACHE"],
+      expression="MIT OR Apache-2.0", provenance="tinybmp tests/logo-rgb888-24bpp.bmp, copied unchanged (j648)",
+      embedded_in=["initrd share/images/sample.bmp", "initrd bin/bmp-view"])
+asset("payload/persona-musl", [root / "persona/musl/COPYRIGHT"], expression="MIT", version="1.2.5-r13",
+      provenance="alpine:3.22 arm64 /lib/ld-musl-aarch64.so.1 (persona/MANIFEST)",
+      embedded_in=["initrd bin/fat32.img /lib/ld-musl-aarch64.so.1"])
+asset("payload/persona-libmd", [root / "persona/libmd-COPYING"], expression="LicenseRef-libmd (BSD-3-Clause family, see COPYING)",
+      version="1.1.0-r0", provenance="alpine:3.22 libmd-dev /usr/lib/libmd.a, linked into persona objprobe",
+      embedded_in=["initrd bin/fat32.img objprobe"])
+asset("payload/rk3588-orangepi-5-plus-dtb", [standard / "MIT.txt"], expression="GPL-2.0-or-later OR MIT",
+      provenance="compiled from mainline Linux arch/arm64/boot/dts/rockchip/rk3588-orangepi-5-plus.dts (J434)",
+      embedded_in=["boards/orange-pi-5-plus/EFI/KUMO/dtb/rockchip/rk3588-orangepi-5-plus.dtb"], verified=False,
+      note="the usual mainline Rockchip SPDX; the upstream header was not re-read (resources/linux is absent "
+           "here and kernel.org/GitHub refused automated reads on 2026-11-30)")
+
+# Every boot-payload file and every initrd entry is classified here, so a new entry fails the
+# build until someone decides which notices it needs. "kumo" is KUMO's own source, which with
+# the generic groups above (relibc, rust-std-deps, boot-deps, native) covers the linked code.
+FIRST_PARTY = ["kumo", "relibc", "rust-std-deps", "boot-deps"]
+INITRD = {name: FIRST_PARTY for name in (
+    "bin/sora", "bin/svc-health", "bin/ttyd", "bin/drv-serial", "bin/drv-gpu", "bin/drv-i2c-hid",
+    "bin/drv-xhci", "bin/drv-nvme", "bin/drv-blk", "bin/drv-thermal", "bin/fatfs", "bin/redoxfsd",
+    "bin/drv-virtio-blk", "bin/identityd", "bin/netstack", "bin/netprobe", "bin/actorprobe",
+    "bin/asidpair", "bin/actorcall", "bin/ax4idle", "bin/persona-linux-shim", "bin/hello",
+    "bin/gfx-client", "bin/gfx-keys", "bin/gfx-hold", "bin/gpu-client", "bin/gpu-contain-server",
+    "bin/gpu-contain-client", "bin/ls", "bin/args", "bin/cat", "bin/wc", "bin/lua-repl", "bin/threads",
+    "bin/relibc-smoke", "bin/std-smoke", "bin/sdk-smoke", "bin/payloadd")}
+INITRD.update({
+    "bin/drv-fb": FIRST_PARTY + ["payload/maple-mono", "payload/gnu-unifont", "unresolved/console-psf"],
+    "lib/firmware/mali_csffw.bin": ["payload/mali-csffw"],
+    "bin/fat32.img": FIRST_PARTY + ["payload/persona-musl", "payload/persona-libmd"],
+    "bin/bmp-view": FIRST_PARTY + ["payload/tinybmp-sample"],
+    "share/images/sample.bmp": ["payload/tinybmp-sample"],
+    "bin/kilo": ["ports/kilo_LICENSE"] + FIRST_PARTY,
+    "etc/autoexec": ["kumo"], "etc/hostname": ["kumo"], "etc/passwd": ["kumo"],
+    "etc/group": ["kumo"], "etc/shadow": ["kumo"],
+})
+UNRESOLVED = {"unresolved/console-psf": "userland/servers/drv-fb/font8x16.psf (8x20 PSF2, embedded in drv-fb): "
+              "copied from feat/qrdiag in the J161 era and rebuilt from the same bitmap at j687; the "
+              "upstream font and its licence are not recorded anywhere in the tree"}
+
+
+def initrd_names(path):
+    data = path.read_bytes()
+    count = int.from_bytes(data[12:16], "little")
+    return [data[16 + i * 80:16 + i * 80 + 64].split(b"\0", 1)[0].decode() for i in range(count)]
+
+
+payloads = {}
+for image in sorted([sdk / "boot", *sorted((sdk / "boards").glob("*"))]):
+    rel = image.relative_to(sdk).as_posix()
+    for path in sorted(p for p in image.rglob("*") if p.is_file()):
+        name = path.relative_to(sdk).as_posix()
+        if path.name == "initrd.img":
+            entries = {}
+            for entry in initrd_names(path):
+                if entry not in INITRD:
+                    raise RuntimeError(f"{name}: initrd entry {entry} has no notice classification "
+                                       "(toolchain/sdk/licenses.py INITRD)")
+                entries[entry] = INITRD[entry]
+            payloads[name] = {"initrd": entries}
+        elif path.suffix == ".dtb":
+            payloads[name] = ["payload/rk3588-orangepi-5-plus-dtb"]
+        elif path.name == "nijigumo.conf":
+            payloads[name] = ["kumo"]
+        else:  # BOOTAA64.EFI, kumo-kernel.elf
+            payloads[name] = FIRST_PARTY + (["payload/gnu-unifont"] if path.suffix == ".elf" else [])
+generic = {"kumo", "relibc", "rust-std-deps", "boot-deps"}
+for name, value in payloads.items():
+    keys = [k for v in (value["initrd"].values() if isinstance(value, dict) else [value]) for k in v]
+    for key in keys:
+        if key not in components and key not in generic and key not in UNRESOLVED:
+            raise RuntimeError(f"{name}: classification names unknown component {key}")
 (out / "index.json").write_text(json.dumps({"schema": 1, "inventory": "SDK sources and runtime/build-dependency notice superset",
-    "rust_std_notices": "LICENSES/RUST-COPYRIGHT-library.html", "components": components}, indent=2, sort_keys=True) + "\n")
+    "rust_std_notices": "LICENSES/RUST-COPYRIGHT-library.html", "components": components,
+    "payloads": payloads, "unresolved": UNRESOLVED}, indent=2, sort_keys=True) + "\n")
 (out / "README.md").write_text("# NIMBUS SDK notices\n\nindex.json maps components to their complete copied upstream notices and hashes. "
     "The inventory includes a superset of build and boot dependencies. Rust's library copyright inventory and "
     "its referenced standard license texts are retained. ATTRIBUTION.json preserves Cargo's declaration and authors; "

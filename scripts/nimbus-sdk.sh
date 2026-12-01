@@ -4,6 +4,7 @@
 #J968_r34_005
 #J968_r34_007
 #J969_r35_001
+#J970_r36_001
 # PLAN/027 SDK1: build the NIMBUS SDK bundle for macOS on Apple Silicon (N9). The SH1 assembly
 # (scripts/kumo-sdk.sh) fills a staging tree named for the release; this driver stamps it with
 # NIMBUS-SDK.json (every file's sha256, the input pins, the toolchain) and packs a reproducible
@@ -116,7 +117,8 @@ inputs = {p: sha(root / p) for p in sorted(set(pins) | sdk_inputs | {
     "scripts/relibc-check.sh", "scripts/rust-std-check.sh", "scripts/kumo-rust-build.sh",
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
     "toolchain/rust/admit-libc.py", "toolchain/rust/std-rt/glue.rs", "toolchain/rust/std-rt/sdk.rs",
-    "lib/kumo-abi/src/lib.rs"})}
+    "lib/kumo-abi/src/lib.rs", "rk3588-orangepi-5-plus.dtb", "firmware/mali_csffw.bin",
+    "firmware/LICENCE.mali_csffw"})}
 
 toolchain = json.loads((stage / "versions.json").read_text())["toolchain"]
 manifest = {
@@ -129,7 +131,8 @@ manifest = {
     "host": host,
     "host_requirements": json.loads((stage / "HOST-REQUIREMENTS.json").read_text()),
     "licenses": {"index": "LICENSES/index.json", "sha256": sha(stage / "LICENSES/index.json")},
-    "os_image": {"commit": git("rev-parse", "HEAD"), "abi": abi},
+    "os_image": {"commit": git("rev-parse", "HEAD"), "abi": abi, "runner": "qemu-virt-aarch64",
+                 "boards": sorted(p.name for p in (stage / "boards").iterdir() if p.is_dir())},
     "cache_policy": "clean target/sysroot/images" if os.environ.get("NIMBUS_CLEAN_REPRO") == "1" else "warm permitted",
     "uefi_debug": "PDB emission disabled at link time; no PDB shipped",
     "source": {

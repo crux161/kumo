@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J969_r35_001
+#J970_r36_001
 """PLAN/027 SDK2: install the NIMBUS SDK tarball into an empty HOME and prove it as a stranger.
 
 The proof runs every step under `env -i` with a fresh HOME, PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -299,7 +300,7 @@ class Proof:
         ok = rc == expect_rc and not missing and not tower
         self.programs.append({"program": name, "elf": str(Path(elf).relative_to(self.home)),
                               "elf_sha256": sha256(elf) if Path(elf).is_file() else None,
-                              "expected_status": expect_rc, "status": rc, "markers": markers,
+                              "expected_status": expect_rc, "status": rc, "markers": markers, "fs": fs,
                               "missing_markers": missing, "tower": tower, "gated": gated,
                               "verdict": "PASS" if ok else "FAIL"})
         if not ok and gated:
@@ -460,11 +461,37 @@ class Proof:
         std_notice = index.get("rust_std_notices")
         if not std_notice or not (self.sdk / std_notice).is_file():
             problems.append("Rust std notice missing")
+        # J970_r36_001: every initrd entry of every shipped boot image carries a classification
+        # whose components exist (the boot images are whole systems with third-party assets).
+        payloads = index.get("payloads", {})
+        unresolved = index.get("unresolved", {})
+        generic = {"kumo", "relibc", "rust-std-deps", "boot-deps"}
+        initrds = sorted(self.sdk.glob("boot/EFI/KUMO/initrd.img")) + sorted(self.sdk.glob("boards/*/EFI/KUMO/initrd.img"))
+        classified = 0
+        for initrd in initrds:
+            rel = initrd.relative_to(self.sdk).as_posix()
+            data = initrd.read_bytes()
+            names = [data[16 + i * 80:16 + i * 80 + 64].split(b"\0", 1)[0].decode()
+                     for i in range(int.from_bytes(data[12:16], "little"))]
+            table = payloads.get(rel, {}).get("initrd", {}) if isinstance(payloads.get(rel), dict) else {}
+            for name in names:
+                keys = table.get(name)
+                if keys is None:
+                    problems.append(f"{rel}: initrd entry {name} unclassified")
+                    continue
+                classified += 1
+                for key in keys:
+                    if key not in components and key not in generic and key not in unresolved:
+                        problems.append(f"{rel}: {name} names unknown component {key}")
+        if not initrds:
+            problems.append("no boot initrd found")
         unlisted = [rel for rel in files if rel.startswith("LICENSES/") and not (self.sdk / rel).is_file()]
         problems += [f"manifest lists absent {rel}" for rel in unlisted]
         if problems:
             self.failures.append(f"license audit: {len(problems)} problems")
         return {"components": len(components), "notice_files": notices,
+                "initrds": [p.relative_to(self.sdk).as_posix() for p in initrds],
+                "initrd_entries_classified": classified, "unresolved": unresolved,
                 "vendor_crates": len([p for p in (self.sdk / "vendor").iterdir() if p.is_dir()]),
                 "problems": problems}
 

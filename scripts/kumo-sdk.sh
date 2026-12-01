@@ -6,6 +6,7 @@
 #J968_r34_005
 #J968_r34_006
 #J968_r34_007
+#J970_r36_001
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -22,6 +23,8 @@ TOOLCHAIN="nightly-2026-06-22"
 SYSROOT_SRC="${KUMO_SYSROOT:-$ROOT/build/sysroot/aarch64-unknown-kumo}"
 RELIBC_SYSROOT="$ROOT/target/kumo-sysroot"
 IMAGE="$ROOT/build/images/qemu-virt-aarch64"
+# J970_r36_001 (PLAN/027 SDK3): the board payloads nimbus-deploy stages.
+BOARD_IMAGE="$ROOT/build/images/orange-pi-5-plus"
 VENDOR="$ROOT/vendor/cargo"
 
 fail() { printf 'kumo-sdk: %s\n' "$1" >&2; exit 1; }
@@ -58,6 +61,8 @@ python3 "$ROOT/toolchain/cxx/build-libcxx.py" --sysroot "$RELIBC_SYSROOT" --out 
 # A quiet image hid them once (J858) and cost a whole diagnostic cycle.
 ( cd "$ROOT" && KUMO_CONSOLE_LOGLEVEL=6 cargo xtask image --arch aarch64 --hardware qemu-virt-aarch64 ) \
     || fail "qemu-virt image build failed"
+( cd "$ROOT" && KUMO_CONSOLE_LOGLEVEL=6 cargo xtask image --arch aarch64 --hardware orange-pi-5-plus ) \
+    || fail "orange-pi-5-plus image build failed"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/targets" "$OUT/bin" "$OUT/sysroot" "$OUT/relibc/lib" "$OUT/relibc/include" \
@@ -106,6 +111,18 @@ cp "$ROOT/toolchain/rust/std-rt/glue.rs" "$OUT/sysroot/share/kumo/glue.rs"
 cp "$IMAGE/EFI/BOOT/BOOTAA64.EFI" "$OUT/boot/EFI/BOOT/"
 cp "$IMAGE/EFI/KUMO/kernel/kumo-kernel.elf" "$OUT/boot/EFI/KUMO/kernel/"
 cp "$IMAGE/EFI/KUMO/initrd.img" "$IMAGE/EFI/KUMO/nijigumo.conf" "$OUT/boot/EFI/KUMO/"
+# J970_r36_001 (SDK3): the Orange Pi 5 Plus payloads nimbus-deploy stages, exactly the files
+# nijigumo.conf names. The compressed initrd is not shipped and its keys are dropped: every
+# deployment restages the raw initrd, which Nijigumo would otherwise never read.
+B="$OUT/boards/orange-pi-5-plus/EFI"
+mkdir -p "$B/BOOT" "$B/KUMO/kernel" "$B/KUMO/dtb/rockchip"
+cp "$BOARD_IMAGE/EFI/BOOT/BOOTAA64.EFI" "$B/BOOT/"
+cp "$BOARD_IMAGE/EFI/KUMO/kernel/kumo-kernel.elf" "$B/KUMO/kernel/"
+cp "$BOARD_IMAGE/EFI/KUMO/initrd.img" "$B/KUMO/"
+cp "$BOARD_IMAGE/EFI/KUMO/dtb/rockchip/rk3588-orangepi-5-plus.dtb" "$B/KUMO/dtb/rockchip/"
+grep -Ev '^(initrd_zstd|initrd_zstd_sha256|initrd_size) =' "$BOARD_IMAGE/EFI/KUMO/nijigumo.conf" \
+    > "$B/KUMO/nijigumo.conf"
+grep -q '^board = orange-pi-5-plus$' "$B/KUMO/nijigumo.conf" || fail "orange-pi-5-plus manifest names another board"
 
 # Runtime crates: sources verbatim, self-contained manifests generated (the originals
 # inherit authors/edition/license/version from the kumo workspace).
@@ -240,6 +257,7 @@ cp "$ROOT/toolchain/sdk/rustc.py" "$OUT/libexec/nimbus-rustc"
 cp "$ROOT/toolchain/sdk/rust-link.py" "$OUT/libexec/nimbus-rust-link"
 cp "$ROOT/toolchain/sdk/check-heap.py" "$OUT/libexec/nimbus-check-heap"
 cp "$ROOT/toolchain/sdk/scratch.py" "$OUT/libexec/nimbus_scratch.py"
+cp "$ROOT/toolchain/sdk/stage.py" "$OUT/libexec/nimbus_stage.py"
 cp "$ROOT/toolchain/sdk/env.sh" "$OUT/env.sh"
 chmod +x "$OUT/libexec/nimbus-rustc" "$OUT/libexec/nimbus-rust-link"
 for tool in cargo nimbus-cargo; do
@@ -256,7 +274,8 @@ cp "$ROOT/toolchain/sdk/run.py" "$OUT/bin/kumo-run"
 # record; the host never treats a completed boot or login prompt as program success.
 "$OUT/bin/nimbus-cc" "$ROOT/toolchain/sdk/runner.c" -o "$OUT/libexec/nimbus-runner.elf"
 # The remaining SH1 wrappers keep their behaviour but acquire the N7 command names.
-for tool in run; do
+cp "$ROOT/toolchain/sdk/deploy.py" "$OUT/bin/kumo-deploy"
+for tool in run deploy; do
     mv "$OUT/bin/kumo-$tool" "$OUT/bin/nimbus-$tool"
     chmod +x "$OUT/bin/nimbus-$tool"
     ln -s "nimbus-$tool" "$OUT/bin/kumo-$tool"
@@ -381,6 +400,10 @@ stamp = {
         "boot/EFI/BOOT/BOOTAA64.EFI": sha(out / "boot/EFI/BOOT/BOOTAA64.EFI"),
         "boot/EFI/KUMO/kernel/kumo-kernel.elf": sha(out / "boot/EFI/KUMO/kernel/kumo-kernel.elf"),
         "boot/EFI/KUMO/initrd.img": sha(out / "boot/EFI/KUMO/initrd.img"),
+        "boards/orange-pi-5-plus/EFI/BOOT/BOOTAA64.EFI": sha(out / "boards/orange-pi-5-plus/EFI/BOOT/BOOTAA64.EFI"),
+        "boards/orange-pi-5-plus/EFI/KUMO/kernel/kumo-kernel.elf": sha(out / "boards/orange-pi-5-plus/EFI/KUMO/kernel/kumo-kernel.elf"),
+        "boards/orange-pi-5-plus/EFI/KUMO/initrd.img": sha(out / "boards/orange-pi-5-plus/EFI/KUMO/initrd.img"),
+        "boards/orange-pi-5-plus/EFI/KUMO/dtb/rockchip/rk3588-orangepi-5-plus.dtb": sha(out / "boards/orange-pi-5-plus/EFI/KUMO/dtb/rockchip/rk3588-orangepi-5-plus.dtb"),
         "sysroot/share/kumo/glue.rs": sha(out / "sysroot/share/kumo/glue.rs"),
     },
     "vendor": sorted(p.name for p in (out / "vendor").iterdir()),

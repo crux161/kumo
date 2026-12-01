@@ -120,6 +120,34 @@ are preserved. The current target ABI limits argv to 16 strings / 256 packed byt
 nimbus-run --file ./input.txt:/data/input.txt --timeout 120 ./program -- "an argument" ""
 ```
 
+## Running on an Orange Pi 5 Plus
+
+`nimbus-deploy` stages a program for real hardware the same way `nimbus-run` stages it for
+QEMU: the program, any `--file` inputs and a disposable FAT filesystem go into the board's
+initrd, and the SDK's runner starts it at boot and reports its exit status on the console.
+
+```sh
+nimbus-deploy --board opi5 --netboot ./tftp --fs ./program -- arg1 arg2
+nimbus-deploy --board opi5 --esp ./stick ./program
+nimbus-deploy --status ./tftp console.log      # exits with the program's status
+```
+
+`--netboot DIR` writes a TFTP root: the board payloads plus the loader again as the top-level
+`bootaa64.efi`, the file the board's UEFI PXE client requests. Any DHCP/proxyDHCP and TFTP
+server works if it offers `bootaa64.efi` to ARM64 UEFI clients (DHCP client architecture
+0x000b) and supports the TFTP `blksize` (1468) and `windowsize` (4) options. Without them
+the 18 MB initrd still loads, just more slowly. `--esp DIR` writes the root of a FAT32 stick
+(`EFI/BOOT/BOOTAA64.EFI` and `EFI/KUMO/`) for the board's removable-media boot. Both trees
+carry `NIMBUS-DEPLOY.json`, which records the program, the board payload hashes and the
+one-time token. The board needs EDK2-rk3588 UEFI firmware in SPI flash, as for any KUMO boot.
+
+The serial console is uart2 at 1500000 baud (a 3.3 V adapter). When the program exits the
+runner prints `NIMBUS-STATUS <token> <code>`. Capture the console and pass it to
+`nimbus-deploy --status`, which exits with that code: 124 if the record is missing, 125 if
+it is malformed. A board that reached a login prompt has booted, but that alone does not
+report success. The boot images in `boot/` (QEMU) and `boards/` are whole KUMO systems;
+their third-party contents are listed per file in `LICENSES/index.json` under `payloads`.
+
 `LICENSES/index.json` inventories copied upstream notices and attribution, including
 the Rust library copyright inventory and the shipped vendor closure. Debug sections
 are stripped from ELF/archive files while retaining Rust metadata, link symbols and
