@@ -1,5 +1,6 @@
-#J971_r37_005
 #J971_r37_003
+#J971_r37_005
+#J971_r37_007
 diff --git a/Cargo.toml b/Cargo.toml
 index f352ebf..3d00d71 100644
 --- a/Cargo.toml
@@ -1835,3 +1836,15 @@ diff --git a/src/start.rs b/src/start.rs
          INIT_COMPLETE = true
      }
  }
+diff --git a/src/header/fcntl/linux.rs b/src/header/fcntl/linux.rs
+--- a/src/header/fcntl/linux.rs
++++ b/src/header/fcntl/linux.rs
+@@ -2,7 +2,7 @@
+
+ /// Close the file descriptor upon execution of an `exec` family function and
+ /// in the new process image created by `posix_spawn()` or `posix_spawnp()`.
+-pub const FD_CLOEXEC: c_int = 0x8_0000;
++pub const FD_CLOEXEC: c_int = 1;
+
+ // Flags for capability based "at" functions {
+ /// Use the current working directory to determine the target of relative file

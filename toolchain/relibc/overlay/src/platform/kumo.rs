@@ -1,8 +1,8 @@
-//J971_r37_002
 //J971_r37_003
 //J971_r37_004
 //J971_r37_005
 //J971_r37_006
+//J971_r37_007
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -158,14 +158,18 @@ const STARTUP_TAG_PROC: u8 = b'p';
 const REDIRECT_OPEN: u8 = 1;
 const REDIRECT_DUP: u8 = 2;
 const REDIRECT_CLOSE: u8 = 3;
+const REDIRECT_OFFSET: u8 = 4;
+const REDIRECT_FLAGS: u8 = 5;
+const STARTUP_TAG_FD: u8 = b'd';
+const STARTUP_TAG_FD_ALIAS: u8 = b'l';
 const REDIRECT_HEADER: usize = 8;
-/// One VmoRead moves at most 256 bytes, so a redirected path is at most this long.
-const REDIRECT_PATH_MAX: usize = 256 - REDIRECT_HEADER;
-const REDIRECT_MAX: usize = 8;
+/// Paths use the VFS bound; fixed records cross the VMO boundary in bounded chunks.
+const REDIRECT_PATH_MAX: usize = VFS_MAX_PATH;
+const REDIRECT_MAX: usize = FD_SLOTS * 2;
 /// A redirect the child could not open again before `main` (POSIX's failed-exec status).
 const REDIRECT_FAILURE_STATUS: u64 = 127;
 
-/// A spawn file action on fds 0-2 that the child replays on its own session, in order.
+/// A spawn file action on any admitted descriptor, replayed on the child session in order.
 #[derive(Clone, Copy)]
 struct Redirect {
     kind: u8,
@@ -196,7 +200,7 @@ fn spawn_grant(envs: &[&[u8]]) -> Option<u8> {
 fn apply_startup_redirects(vmos: &[u32]) {
     for &vmo in vmos {
         let mut record = [0u8; REDIRECT_HEADER + REDIRECT_PATH_MAX + 1];
-        let ok = vmo_read(vmo, 0, record.as_mut_ptr(), REDIRECT_HEADER + REDIRECT_PATH_MAX) == 0;
+        let ok = vmo_read_all(vmo, &mut record[..REDIRECT_HEADER + REDIRECT_PATH_MAX]);
         close_handle(vmo);
         let (kind, fd, to) = (record[0], c_int::from(record[1]), c_int::from(record[2]));
         let flags = u32::from_le_bytes(record[4..8].try_into().unwrap()) as c_int;
@@ -210,12 +214,22 @@ fn apply_startup_redirects(vmos: &[u32]) {
                         Ok(opened) => {
                             let seated = Sys::dup2(opened, fd).is_ok();
                             let _ = Sys::close(opened);
+                            set_fd_cloexec(fd, flags & 0x80000 != 0);
                             seated
                         }
                         Err(_) => false,
                     }
                 }
-                REDIRECT_DUP => Sys::dup2(fd, to).is_ok(),
+                REDIRECT_DUP => {
+                    let ok = Sys::dup2(fd, to).is_ok();
+                    if ok { set_fd_cloexec(to, false); }
+                    ok
+                }
+                REDIRECT_FLAGS => { set_fd_cloexec(fd, flags & 1 != 0); true }
+                REDIRECT_OFFSET => {
+                    let offset = i64::from_le_bytes(record[REDIRECT_HEADER..REDIRECT_HEADER + 8].try_into().unwrap());
+                    Sys::lseek(fd, offset, crate::header::stdio::SEEK_SET).is_ok()
+                }
                 REDIRECT_CLOSE => {
                     let _ = Sys::close(fd);
                     true
@@ -237,9 +251,10 @@ fn redirect_vmo(redirect: &Redirect) -> Option<u32> {
     record[4..8].copy_from_slice(&redirect.flags.to_le_bytes());
     record[REDIRECT_HEADER..REDIRECT_HEADER + redirect.path_len].copy_from_slice(&redirect.path[..redirect.path_len]);
     let vmo = vmo_create_raw(record.len() as u64)?;
-    if vmo_write(vmo, 0, record.as_ptr(), record.len()) != 0 {
-        close_handle(vmo);
-        return None;
+    for (i, chunk) in record.chunks(256).enumerate() {
+        if vmo_write(vmo, (i * 256) as u64, chunk.as_ptr(), chunk.len()) != 0 {
+            close_handle(vmo); return None;
+        }
     }
     Some(vmo)
 }
@@ -440,6 +455,9 @@ enum FdSlot {
         flags: u8,
         /// The server's id for the file (J944_r10_001): fstat's st_ino. 0 = unknown.
         ino: u64,
+        path: [u8; VFS_MAX_PATH],
+        path_len: u16,
+        access: c_int,
     },
     /// A directory opened with O_DIRECTORY (SH3-d2c): the resolved path this launch's
     /// server lists, plus the entry-index cursor posix_getdents resumes from. getdents
@@ -1014,7 +1032,7 @@ unsafe extern "C" fn __relibc_kumo_signal_deliver(
     exit_signaled(sig)
 }
 
-fn channel_read_with_handle(channel: u32, tag: &mut u8) -> (u64, u64) {
+fn channel_read_with_handle(channel: u32, bytes: &mut [u8]) -> (u64, u64) {
     let count;
     let handle;
     unsafe {
@@ -1022,8 +1040,8 @@ fn channel_read_with_handle(channel: u32, tag: &mut u8) -> (u64, u64) {
             "svc #0",
             in("x8") SYSCALL_CHANNEL_READ,
             in("x0") u64::from(channel),
-            in("x1") core::ptr::from_mut(tag) as u64,
-            in("x2") 1_u64,
+            in("x1") bytes.as_mut_ptr() as u64,
+            in("x2") bytes.len() as u64,
             // j884: blocking — x3 (CHANNEL_READ_NONBLOCK since j871) must not be left to
             // chance, or the startup intake can stop early and drop granted handles. — TEAL
             in("x3") 0_u64,
@@ -1289,6 +1307,7 @@ fn spawn_elf(
     envs: &[&[u8]],
     stdio: &[Option<(u8, u32)>; 3],
     redirects: &[Redirect],
+    inherited: &[(u8, FdSlot, bool, bool)],
     cwd: &[u8],
     mask: u64,
     ignored: u64,
@@ -1450,10 +1469,32 @@ fn spawn_elf(
             return Err(Errno(EIO));
         }
         for entry in stdio.iter().flatten() {
-            let (tag, handle) = *entry;
+            let (tag, source) = *entry;
+            let handle = handle_duplicate_raw(source).ok_or(Errno(EIO))?;
             if channel_write_tag(sender, tag, handle) != 0 {
                 close_handle(handle);
                 return Err(Errno(EIO));
+            }
+        }
+        let mut aliases: alloc::vec::Vec<(u32, u8)> = alloc::vec::Vec::new();
+        for &(fd, slot, nonblock, cloexec) in inherited {
+            let flags = u8::from(nonblock) | u8::from(cloexec) << 1;
+            let (kind, source) = match slot {
+                FdSlot::Input(h) => (1, h), FdSlot::Output(h) => (2, h),
+                FdSlot::LocalSocket(h) => (3, h), FdSlot::Null => (4, 0),
+                _ => continue,
+            };
+            if let Some(&(_, from)) = aliases.iter().find(|(h, _)| *h == source && source != 0) {
+                if channel_write_bytes(sender, &[STARTUP_TAG_FD_ALIAS, fd, from, flags]) != 0 { return Err(Errno(EIO)); }
+            } else {
+                let bytes = [STARTUP_TAG_FD, fd, kind, flags];
+                if source == 0 {
+                    if channel_write_bytes(sender, &bytes) != 0 { return Err(Errno(EIO)); }
+                } else {
+                    let duplicate = handle_duplicate_raw(source).ok_or(Errno(EIO))?;
+                    if channel_write_bytes_with_handle(sender, &bytes, duplicate) != 0 { close_handle(duplicate); return Err(Errno(EIO)); }
+                    aliases.push((source, fd));
+                }
             }
         }
         // SH6-b: the filesystem grant travels only when this spawn asks for it (the ratified
@@ -1577,9 +1618,6 @@ fn spawn_elf(
         }
         if vmo != 0 {
             close_handle(vmo);
-        }
-        for entry in stdio.iter().flatten() {
-            close_handle(entry.1);
         }
     }
     let _ = Sys::close(fd);
@@ -2430,6 +2468,15 @@ fn wait_process_terminated(process: u32) -> Result<()> {
 
 /// Older launchers allocate one page; a failed read beyond that page ends the copy,
 /// not the valid prefix. New larger startup VMOs are copied in bounded chunks. — KESTREL
+fn vmo_read_all(vmo: u32, out: &mut [u8]) -> bool {
+    let mut offset = 0;
+    for chunk in out.chunks_mut(256) {
+        if vmo_read(vmo, offset as u64, chunk.as_mut_ptr(), chunk.len()) != 0 { return false; }
+        offset += chunk.len();
+    }
+    true
+}
+
 fn startup_read(vmo: u32, out: &mut [u8]) -> usize {
     let mut copied = 0;
     for chunk in out.chunks_mut(256) {
@@ -3063,17 +3110,27 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
     let mut env_vmo = 0_u32;
     let mut redirect_vmos = [0_u32; REDIRECT_MAX];
     let mut redirect_count = 0usize;
-    let mut tag = 0_u8;
+    let mut bytes = [0u8; 8];
+    let mut extra: [Option<(u8, u32, bool, bool)>; FD_SLOTS] = [None; FD_SLOTS];
+    let mut aliases: [Option<(u8, u8)>; FD_SLOTS] = [None; FD_SLOTS];
     loop {
-        let (count, raw_handle) = channel_read_with_handle(bootstrap, &mut tag);
+        let (count, raw_handle) = channel_read_with_handle(bootstrap, &mut bytes);
         if count == 0 || count == u64::MAX {
             break;
         }
         let handle = raw_handle as u32;
-        if handle == 0 {
+        if count >= 4 && matches!(bytes[0], STARTUP_TAG_FD | STARTUP_TAG_FD_ALIAS) && usize::from(bytes[1]) < FD_SLOTS {
+            let fd = usize::from(bytes[1]);
+            if bytes[0] == STARTUP_TAG_FD {
+                extra[fd] = Some((bytes[2], handle, bytes[3] & 1 != 0, bytes[3] & 2 != 0));
+            } else {
+                aliases[fd] = Some((bytes[2], bytes[3]));
+                close_handle(handle);
+            }
             continue;
         }
-        match tag {
+        if handle == 0 { continue; }
+        match bytes[0] {
             STARTUP_TAG_STDIN => install_startup_handle(&STDIN_HANDLE, handle),
             STARTUP_TAG_STDOUT => install_startup_handle(&STDOUT_HANDLE, handle),
             STARTUP_TAG_STDERR => install_startup_handle(&STDERR_HANDLE, handle),
@@ -3127,7 +3184,35 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
             *slot = FdSlot::Output(handle);
         }
     }
+    for (fd, item) in extra.iter().enumerate() {
+        let Some((kind, handle, nonblock, cloexec)) = *item else { continue; };
+        let _ = Sys::close(fd as c_int);
+        let slot = match kind {
+            1 => FdSlot::Input(handle), 2 => FdSlot::Output(handle),
+            3 => FdSlot::LocalSocket(handle), 4 => FdSlot::Null,
+            _ => { close_handle(handle); continue; },
+        };
+        *fd_slot(fd as c_int).unwrap() = slot;
+        set_fd_nonblock(fd as c_int, nonblock); set_fd_cloexec(fd as c_int, cloexec);
+    }
+    for (fd, alias) in aliases.iter().enumerate() {
+        if let Some((from, flags)) = *alias {
+            if Sys::dup2(c_int::from(from), fd as c_int).is_ok() {
+                set_fd_nonblock(fd as c_int, flags & 1 != 0); set_fd_cloexec(fd as c_int, flags & 2 != 0);
+            }
+        }
+    }
     apply_startup_redirects(&redirect_vmos[..redirect_count]);
+    for fd in 0..FD_SLOTS as c_int {
+        if fd_cloexec(fd) { let _ = Sys::close(fd); }
+    }
+    for (fd, target) in [(0, &STDIN_HANDLE), (1, &STDOUT_HANDLE), (2, &STDERR_HANDLE)] {
+        let handle = match fd_slot(fd).copied() {
+            Some(FdSlot::Input(h) | FdSlot::Output(h) | FdSlot::LocalSocket(h)) => h,
+            _ => 0,
+        };
+        target.store(handle, Ordering::Relaxed);
+    }
     (argv_vmo, env_vmo)
 }
 
@@ -3665,6 +3750,7 @@ impl Pal for Sys {
                 // The replaced channel end is released with its last alias (SH4).
                 *fd_slot(fildes2).ok_or(Errno(EBADF))? = FdSlot::Closed;
                 if channel_alias_count(handle, fildes2) == 0 && handle_matches_no_source(handle, source) {
+                    pipe_stash_drop(handle);
                     close_handle(handle);
                 }
             }
@@ -4573,6 +4659,7 @@ impl Pal for Sys {
             if let Some(slot) = fd_slot(fildes) {
                 *slot = FdSlot::Null;
             }
+            set_fd_cloexec(fildes, oflag & 0x80000 != 0);
             return Ok(fildes);
         }
         let mut resolved = [0u8; VFS_MAX_PATH];
@@ -4615,6 +4702,7 @@ impl Pal for Sys {
                     ino: reply_id(&stat_reply, n, VFS_STAT_REPLY_LEN_V1),
                 };
             }
+            set_fd_cloexec(fildes, oflag & 0x80000 != 0);
             return Ok(fildes);
         }
         let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
@@ -4636,6 +4724,7 @@ impl Pal for Sys {
         let handle = u32::from_le_bytes(reply[1..5].try_into().unwrap());
         let size = u64::from_le_bytes(reply[5..13].try_into().unwrap());
         let ino = reply_id(&reply, n, VFS_OPEN_REPLY_LEN_V1);
+        let mut stored_path = [0u8; VFS_MAX_PATH]; stored_path[..path.len()].copy_from_slice(path);
         if let Some(slot) = fd_slot(fildes) {
             *slot = FdSlot::File {
                 handle,
@@ -4647,8 +4736,12 @@ impl Pal for Sys {
                 } else {
                     0
                 },
+                path: stored_path,
+                path_len: path.len() as u16,
+                access: oflag & O_ACCMODE,
             };
         }
+        set_fd_cloexec(fildes, oflag & 0x80000 != 0);
         if oflag & O_TRUNC != 0 {
             if let Err(error) = Self::ftruncate(fildes, 0) {
                 if let Some(slot) = fd_slot(fildes) {
@@ -4665,7 +4758,6 @@ impl Pal for Sys {
     fn pipe2(mut fildes: Out<[c_int; 2]>, flags: c_int) -> Result<()> {
         use crate::header::errno::EMFILE;
 
-        let _ = flags;
         let Some((first, second)) = channel_pair() else {
             return Err(Errno(EMFILE));
         };
@@ -4691,6 +4783,10 @@ impl Pal for Sys {
         };
         if let Some(slot) = fd_slot(write_fd) {
             *slot = FdSlot::Output(second);
+        }
+        for fd in [read_fd, write_fd] {
+            set_fd_nonblock(fd, flags & 0x800 != 0);
+            set_fd_cloexec(fd, flags & 0x80000 != 0);
         }
         unsafe { *fildes.as_mut_ptr() = [read_fd, write_fd] };
         Ok(())
@@ -4932,9 +5028,10 @@ impl Pal for Sys {
 
     /// posix_spawn over the kernel spawn pipeline (SH4). The child is loaded from THIS
     /// process's filesystem grant and receives exactly the tagged grants built here —
-    /// stdio (inherited ends duplicated, or the file-action overrides), argv and env as
-    /// VMOs — nothing ambient. File actions support Dup2 and Close on fds 0-2, the shape
-    /// std's piped stdio uses; anything else is EOPNOTSUPP. — TIMBERDOODLE
+    /// stdio, explicitly inherited descriptors, and argv/env VMOs. File actions are
+    /// validated in the parent and replayed in order on the child's own VFS session;
+    /// chdir affects the child only. Reopened files copy the initial position, while
+    /// duplicates within the child share one position. — KESTREL
     unsafe fn spawn(
         program: CStr,
         fac: Option<&crate::header::spawn::posix_spawn_file_actions_t>,
@@ -4943,7 +5040,7 @@ impl Pal for Sys {
         envp: Option<NulTerminated<*mut c_char>>,
     ) -> Result<pid_t> {
         use crate::header::{
-            errno::{E2BIG, EACCES, EINVAL, EMFILE, ENAMETOOLONG, EOPNOTSUPP},
+            errno::{E2BIG, EACCES, EINVAL, ENAMETOOLONG, EOPNOTSUPP},
             fcntl::{AT_FDCWD, O_ACCMODE, O_CREAT, O_EXCL, O_RDONLY, O_TRUNC},
             spawn::Action,
         };
@@ -4992,165 +5089,101 @@ impl Pal for Sys {
             if total.is_none_or(|n| n > ARGV_BYTES) { return Err(Errno(E2BIG)); }
         }
 
-        // J956_r22_001 (P2c): file redirects need a filesystem grant for the child.
         let grant = spawn_grant(&envs[..envn]);
-        let mut redirects = [Redirect {
-            kind: 0,
-            fd: 0,
-            to: 0,
-            flags: 0,
-            path: [0; REDIRECT_PATH_MAX],
-            path_len: 0,
-        }; REDIRECT_MAX];
-        let mut redirect_count = 0usize;
-        // Which of the child's fds 0-2 a redirect (not a channel) now backs.
-        let mut redirected = [false; 3];
-        let mut stdio: [Option<(u8, u32)>; 3] = [None; 3];
-        for fd in 0..3usize {
-            let handle = match fd_slot(fd as c_int).map(|slot| *slot) {
-                Some(FdSlot::Input(handle)) | Some(FdSlot::Output(handle)) if handle != 0 => handle,
-                _ => continue,
-            };
-            let Some(duplicate) = handle_duplicate_raw(handle) else {
-                continue;
-            };
-            stdio[fd] = Some((tags[fd], duplicate));
-        }
+        let original: alloc::vec::Vec<FdSlot> = (0..FD_SLOTS as c_int).map(|fd| fd_slot(fd).copied().unwrap_or(FdSlot::Closed)).collect();
+        let mut planned = original.clone();
+        let mut touched = [false; FD_SLOTS]; let mut needed = [false; FD_SLOTS];
+        let mut actions: alloc::vec::Vec<Redirect> = alloc::vec::Vec::new();
+        let make = |kind, fd, to, flags| Redirect { kind, fd, to, flags, path: [0; REDIRECT_PATH_MAX], path_len: 0 };
         if let Some(fac) = fac {
             for action in fac {
+                if actions.len() >= FD_SLOTS { return Err(Errno(E2BIG)); }
                 match action {
                     Action::Chdir(path) => {
+                        if path.as_bytes().is_empty() { return Err(Errno(crate::header::errno::ENOENT)); }
                         let mut resolved = [0u8; VFS_MAX_PATH];
                         let len = normalize_path(&cwd[..cwd_len], path.as_bytes(), &mut resolved).ok_or(Errno(ENAMETOOLONG))?;
-                        if path.as_bytes().is_empty() { return Err(Errno(crate::header::errno::ENOENT)); }
-                        require_directory(&resolved[..len])?;
-                        cwd[..len].copy_from_slice(&resolved[..len]); cwd_len = len;
+                        require_directory(&resolved[..len])?; cwd[..len].copy_from_slice(&resolved[..len]); cwd_len = len;
                     }
                     Action::FChdir(fd) => {
-                        let Some(FdSlot::Dir { path, path_len, .. }) = fd_slot(fd).copied() else {
-                            return Err(Errno(crate::header::errno::ENOTDIR));
-                        };
+                        let Some(FdSlot::Dir { path, path_len, .. }) = usize::try_from(fd).ok().and_then(|i| planned.get(i)).copied() else { return Err(Errno(crate::header::errno::ENOTDIR)); };
                         cwd_len = usize::from(path_len); cwd[..cwd_len].copy_from_slice(&path[..cwd_len]);
                     }
-                    // J956_r22_001: `dup2(1, 2)` after stdout went to a file is `2>&1`: the
-                    // child aliases its own open file, so the two share one offset.
-                    Action::Dup2(from, to)
-                        if (0..3).contains(&to) && (0..3).contains(&from) && redirected[from as usize] =>
-                    {
-                        if from == to {
-                            continue;
-                        }
-                        if redirect_count == REDIRECT_MAX {
-                            return Err(Errno(E2BIG));
-                        }
-                        if let Some((_, previous)) = stdio[to as usize].take() {
-                            close_handle(previous);
-                        }
-                        redirects[redirect_count].kind = REDIRECT_DUP;
-                        redirects[redirect_count].fd = from as u8;
-                        redirects[redirect_count].to = to as u8;
-                        redirect_count += 1;
-                        redirected[to as usize] = true;
+                    Action::Dup2(from, to) => {
+                        if !(0..FD_SLOTS as c_int).contains(&from) || !(0..FD_SLOTS as c_int).contains(&to) || matches!(planned[from as usize], FdSlot::Closed) { return Err(Errno(crate::header::errno::EBADF)); }
+                        if !touched[from as usize] { needed[from as usize] = true; }
+                        planned[to as usize] = planned[from as usize]; touched[to as usize] = true;
+                        actions.push(make(REDIRECT_DUP, from as u8, to as u8, 0));
                     }
-                    // A channel cannot replace an earlier redirect: the child seats channels
-                    // before it replays redirects.
-                    Action::Dup2(_, to) if (0..3).contains(&to) && redirected[to as usize] => {
-                        return Err(Errno(EOPNOTSUPP));
+                    Action::Close(fd) => {
+                        if !(0..FD_SLOTS as c_int).contains(&fd) { return Err(Errno(crate::header::errno::EBADF)); }
+                        planned[fd as usize] = FdSlot::Closed; touched[fd as usize] = true;
+                        actions.push(make(REDIRECT_CLOSE, fd as u8, 0, 0));
                     }
-                    Action::Dup2(from, to) if (0..3).contains(&to) => {
-                        let handle = match fd_slot(from).map(|slot| *slot) {
-                            Some(FdSlot::Input(handle)) | Some(FdSlot::Output(handle))
-                                if handle != 0 =>
-                            {
-                                handle
-                            }
-                            // j897: std's Stdio::null(). The child gets no channel for
-                            // that stream, and its own start-up seats /dev/null there.
-                            Some(FdSlot::Null) => {
-                                if let Some((_, previous)) = stdio[to as usize].take() {
-                                    close_handle(previous);
-                                }
-                                continue;
-                            }
-                            _ => return Err(Errno(EOPNOTSUPP)),
-                        };
-                        let Some(duplicate) = handle_duplicate_raw(handle) else {
-                            return Err(Errno(EMFILE));
-                        };
-                        if let Some((_, previous)) = stdio[to as usize].take() {
-                            close_handle(previous);
+                    Action::Open { fd, path, flag, mode } => {
+                        if !(0..FD_SLOTS as c_int).contains(&fd) { return Err(Errno(crate::header::errno::EBADF)); }
+                        if path.as_bytes().is_empty() { return Err(Errno(crate::header::errno::ENOENT)); }
+                        let mut resolved = [0u8; VFS_MAX_PATH];
+                        let len = normalize_path(&cwd[..cwd_len], path.as_bytes(), &mut resolved).ok_or(Errno(ENAMETOOLONG))?;
+                        if &resolved[..len] != DEV_NULL {
+                            if grant.is_none() { return Err(Errno(EOPNOTSUPP)); }
+                            if grant == Some(VFS_SESSION_READ_ONLY) && flag & O_ACCMODE != O_RDONLY { return Err(Errno(EACCES)); }
                         }
-                        stdio[to as usize] = Some((tags[to as usize], duplicate));
-                    }
-                    Action::Close(fd) if (0..3).contains(&fd) => {
-                        if let Some((_, previous)) = stdio[fd as usize].take() {
-                            close_handle(previous);
-                        }
-                        if redirected[fd as usize] {
-                            if redirect_count == REDIRECT_MAX {
-                                return Err(Errno(E2BIG));
-                            }
-                            redirects[redirect_count].kind = REDIRECT_CLOSE;
-                            redirects[redirect_count].fd = fd as u8;
-                            redirect_count += 1;
-                            redirected[fd as usize] = false;
-                        }
-                    }
-                    // J953_r19_001: LLVM's ExecuteAndWait redirects an empty path to
-                    // "/dev/null" with addopen. Like Stdio::null() above, the child gets no
-                    // channel there and seats /dev/null itself. Opening any other path for a
-                    // child needs a filesystem grant the child does not have, so it stays
-                    // EOPNOTSUPP.
-                    Action::Open { fd, path, .. }
-                        if (0..3).contains(&fd) && path.as_bytes() == DEV_NULL && !redirected[fd as usize] =>
-                    {
-                        if let Some((_, previous)) = stdio[fd as usize].take() {
-                            close_handle(previous);
-                        }
-                    }
-                    // J956_r22_001 (PROPOSAL/027 P2c, G5 (a)): a granted child's redirect to a
-                    // file. The parent opens it here with the full flags, so creation and
-                    // truncation happen once and ENOENT/EACCES come back from posix_spawn;
-                    // the child reopens it by path (without O_CREAT/O_TRUNC/O_EXCL) before
-                    // `main`. A read-only grant refuses a writable redirect here, since the
-                    // child's session could not open it. — TEAL
-                    Action::Open { fd, path, flag, mode } if (0..3).contains(&fd) && grant.is_some() => {
-                        let mut absolute = [0u8; VFS_MAX_PATH];
-                        let len = normalize_path(&cwd[..cwd_len], path.as_bytes(), &mut absolute).ok_or(Errno(ENAMETOOLONG))?;
-                        let path = alloc::ffi::CString::new(&absolute[..len]).map_err(|_| Errno(EINVAL))?;
-                        let bytes = path.as_bytes();
-                        if bytes.len() > REDIRECT_PATH_MAX {
-                            return Err(Errno(ENAMETOOLONG));
-                        }
-                        if redirect_count == REDIRECT_MAX {
-                            return Err(Errno(E2BIG));
-                        }
-                        if grant == Some(VFS_SESSION_READ_ONLY) && flag & O_ACCMODE != O_RDONLY {
-                            return Err(Errno(EACCES));
-                        }
+                        let path = alloc::ffi::CString::new(&resolved[..len]).map_err(|_| Errno(EINVAL))?;
                         let probe = Sys::openat(AT_FDCWD, CStr::borrow(&path), flag, mode)?;
-                        let _ = Sys::close(probe);
-                        if let Some((_, previous)) = stdio[fd as usize].take() {
-                            close_handle(previous);
-                        }
-                        let entry = &mut redirects[redirect_count];
-                        entry.kind = REDIRECT_OPEN;
-                        entry.fd = fd as u8;
-                        entry.flags = (flag & !(O_CREAT | O_TRUNC | O_EXCL)) as u32;
-                        entry.path[..bytes.len()].copy_from_slice(bytes);
-                        entry.path_len = bytes.len();
-                        redirect_count += 1;
-                        redirected[fd as usize] = true;
+                        planned[fd as usize] = fd_slot(probe).copied().unwrap(); let _ = Sys::close(probe);
+                        let mut record = make(REDIRECT_OPEN, fd as u8, 0, (flag & !(O_CREAT | O_TRUNC | O_EXCL)) as u32);
+                        record.path[..len].copy_from_slice(&resolved[..len]); record.path_len = len;
+                        actions.push(record); touched[fd as usize] = true;
                     }
-                    _ => return Err(Errno(EOPNOTSUPP)),
                 }
             }
         }
-
+        let mut inherited = alloc::vec::Vec::new();
+        let mut initial = alloc::vec::Vec::new();
+        let mut files: alloc::vec::Vec<(u32, u8)> = alloc::vec::Vec::new();
+        for (fd, &slot) in original.iter().enumerate() {
+            let cloexec = fd_cloexec(fd as c_int);
+            if cloexec && !needed[fd] { continue; }
+            match slot {
+                FdSlot::Closed => {},
+                FdSlot::Input(_) | FdSlot::Output(_) | FdSlot::LocalSocket(_) | FdSlot::Null => inherited.push((fd as u8, slot, fd_nonblock(fd as c_int), cloexec)),
+                FdSlot::File { handle, path, path_len, access, offset, flags, .. } => {
+                    if touched[fd] && !needed[fd] { continue; }
+                    if grant.is_none() { return Err(Errno(EOPNOTSUPP)); }
+                    if grant == Some(VFS_SESSION_READ_ONLY) && access != O_RDONLY { return Err(Errno(EACCES)); }
+                    if let Some(&(_, from)) = files.iter().find(|(h, _)| *h == handle) {
+                        initial.push(make(REDIRECT_DUP, from, fd as u8, 0));
+                    } else {
+                        let mut record = make(REDIRECT_OPEN, fd as u8, 0, (access | if flags & FD_FILE_APPEND != 0 { crate::header::fcntl::O_APPEND } else { 0 }) as u32);
+                        let len=usize::from(path_len); record.path[..len].copy_from_slice(&path[..len]); record.path_len=len; initial.push(record);
+                        let mut record=make(REDIRECT_OFFSET,fd as u8,0,0); record.path[..8].copy_from_slice(&(offset as i64).to_le_bytes()); record.path_len=8;initial.push(record);
+                        files.push((handle,fd as u8));
+                    }
+                    initial.push(make(REDIRECT_FLAGS, fd as u8, 0, u32::from(cloexec)));
+                }
+                FdSlot::Dir { path, path_len, .. } => {
+                    if touched[fd] && !needed[fd] { continue; }
+                    if grant.is_none() { return Err(Errno(EOPNOTSUPP)); }
+                    let mut record = make(REDIRECT_OPEN, fd as u8, 0, crate::header::fcntl::O_DIRECTORY as u32);
+                    let len = usize::from(path_len); record.path[..len].copy_from_slice(&path[..len]); record.path_len = len; initial.push(record);
+                    initial.push(make(REDIRECT_FLAGS, fd as u8, 0, u32::from(cloexec)));
+                }
+                _ => return Err(Errno(EOPNOTSUPP)),
+            }
+        }
+        initial.extend(actions);
+        if initial.len() > REDIRECT_MAX { return Err(Errno(E2BIG)); }
+        let mut stdio = [None; 3];
+        for fd in 0..3usize {
+            if let FdSlot::Input(handle) | FdSlot::Output(handle) = original[fd] {
+                stdio[fd] = Some(([STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_STDERR][fd], handle));
+            }
+        }
         let mut absolute = [0u8; VFS_MAX_PATH];
         let len = normalize_path(&cwd[..cwd_len], program.to_bytes(), &mut absolute).ok_or(Errno(ENAMETOOLONG))?;
         let executable = alloc::ffi::CString::new(&absolute[..len]).map_err(|_| Errno(EINVAL))?;
-        spawn_elf(CStr::borrow(&executable), &args[..argn], &envs[..envn], &stdio, &redirects[..redirect_count], &cwd[..cwd_len], mask, ignored)
+        spawn_elf(CStr::borrow(&executable), &args[..argn], &envs[..envn], &stdio, &initial, &inherited, &cwd[..cwd_len], mask, ignored)
     }
 
     fn symlinkat(path1: CStr, fd: c_int, path2: CStr) -> Result<()> {
@@ -5328,6 +5361,9 @@ impl Pal for Sys {
                 mut size,
                 flags,
                 ino,
+                path,
+                path_len,
+                access,
             }) => {
                 let mut total = 0usize;
                 while total < buf.len() {
@@ -5386,6 +5422,9 @@ impl Pal for Sys {
                         size,
                         flags,
                         ino,
+                        path,
+                        path_len,
+                        access,
                     };
                 }
                 file_share(fildes);
@@ -5498,6 +5537,7 @@ impl PalEpoll for Sys {
         if let Some(slot) = fd_slot(fd) {
             *slot = FdSlot::Epoll { set };
         }
+        set_fd_cloexec(fd, flags & 0x80000 != 0);
         Ok(fd)
     }
 
@@ -5844,8 +5884,9 @@ impl PalSignal for Sys {
         Ok(())
     }
 
-    /// SH6-a: the per-thread mask is recorded and reported; with no asynchronous delivery
-    /// yet it gates nothing, and synchronous faults ignore it as Linux does. — TEAL
+    /// Per-thread mask query/update. In the cooperative SH6 delivery model, the initial
+    /// native thread's mask gates process-directed signals; pending ordinary signals
+    /// coalesce until unblocked. Synchronous faults still ignore this mask. — KESTREL
     fn sigprocmask(how: c_int, set: Option<&sigset_t>, oset: Option<&mut sigset_t>) -> Result<()> {
         use crate::header::errno::EINVAL;
 
