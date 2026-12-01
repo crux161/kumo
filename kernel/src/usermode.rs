@@ -1,8 +1,8 @@
-//J947_r13_001
 //J966_r33_001
 //J966_r33_006
 //J971_r37_001
 //J971_r37_002
+//J971_r37_010
 //! P5-sora: two-party root channel + kernel-held Sora recipe + supervised restart.
 //!
 //! The kernel creates a root channel: one endpoint goes to Sora as a bootstrap handle
@@ -2127,7 +2127,23 @@ fn dispatch_object_syscall(
     r: &mut [u64],
 ) -> bool {
     if num == Syscall::ClockGet as u64 {
-        r[0] = kumo_hal::active::monotonic_nanos();
+        let result = match r[0] {
+            kumo_abi::sys::clock::MONOTONIC => Ok(kumo_hal::active::monotonic_nanos()),
+            kumo_abi::sys::clock::REALTIME => {
+                crate::clock::realtime_nanos().ok_or(Errno::NotSupported)
+            }
+            _ => Err(Errno::InvalidArgs),
+        };
+        match result {
+            Ok(nanos) => {
+                r[0] = nanos;
+                r[1] = 0;
+            }
+            Err(error) => {
+                r[0] = 0;
+                r[1] = error as u32 as u64;
+            }
+        }
     } else if num == Syscall::HandleClose as u64 {
         let handle = Handle(r[0] as u32);
         match engine.dispatch(target, KernelCall::HandleClose { handle }) {
@@ -4791,14 +4807,24 @@ mod tests {
         let (mut engine, mut process) = engine_and_process();
 
         let mut r = [0u64; 31];
-        r[0] = 0xdead_beef;
+        r[0] = kumo_abi::sys::clock::MONOTONIC;
+        r[1] = 0xdead_beef;
         assert!(dispatch_object_syscall(
             &mut engine,
             &mut process,
             Syscall::ClockGet as u64,
             &mut r,
         ));
-        assert_ne!(r[0], 0xdead_beef, "ClockGet should write a timestamp");
+        assert_eq!(r[1], 0, "ClockGet monotonic status");
+        r[0] = 99;
+        assert!(dispatch_object_syscall(
+            &mut engine,
+            &mut process,
+            Syscall::ClockGet as u64,
+            &mut r
+        ));
+        assert_eq!(r[0], 0);
+        assert_eq!(r[1] as u32 as i32, Errno::InvalidArgs as i32);
 
         let mut r = [0u64; 31];
         assert!(dispatch_object_syscall(

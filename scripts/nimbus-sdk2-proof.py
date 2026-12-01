@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 #J969_r35_001
 #J970_r36_001
+#J971_r37_010
 """PLAN/027 SDK2: install the NIMBUS SDK tarball into an empty HOME and prove it as a stranger.
 
 The proof runs every step under `env -i` with a fresh HOME, PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -32,7 +33,7 @@ FORBIDDEN = [b"/Users/crux", b"/Volumes/V93", b"/.claude/worktrees/"]
 CLEAN_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 TOOLCHAIN = "nightly-2026-06-22"
 HOST_TOOLS = ("qemu-system-aarch64", "cmake", "ninja")
-EXPECTED_SDK = "nimbus-sdk-0.1.0+abi4-macos-arm64"
+EXPECTED_SDK = "nimbus-sdk-0.1.0+abi5-macos-arm64"
 
 C_HELLO = r'''#include <stdio.h>
 #include <string.h>
@@ -164,6 +165,17 @@ LIBC_MAIN = '''fn main() {
     std::process::exit(16);
 }
 '''
+
+
+def time_sources():
+    """J971_r37_010 (PLAN/028 NS1-d): the wall-clock probes, one copy shared with
+    scripts/native-shell-time-smoke.py (C realtime/gettimeofday; std SystemTime/Instant/pid/cwd)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "native_shell_time_smoke", Path(__file__).resolve().parent / "native-shell-time-smoke.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.C_SOURCE, module.RUST_SOURCE
 
 
 def sha256(path):
@@ -343,6 +355,11 @@ class Proof:
         put(self.work / "deps-sdk2/src/main.rs", DEPS_MAIN)
         put(self.work / "libc-sdk2/Cargo.toml", LIBC_TOML)
         put(self.work / "libc-sdk2/src/main.rs", LIBC_MAIN)
+        c_time, rust_time = time_sources()
+        put(self.work / "time-c/probe.c", c_time)
+        put(self.work / "time-sdk2/Cargo.toml",
+            '[package]\nname = "time-sdk2"\nversion = "0.1.0"\nedition = "2024"\n\n[workspace]\n')
+        put(self.work / "time-sdk2/src/main.rs", rust_time)
 
     def builds_and_runs(self):
         env = f'. "$HOME/NIMBUS/{EXPECTED_SDK}/env.sh"'
@@ -389,6 +406,14 @@ class Proof:
         else:
             self.programs.append({"program": "rust-libc", "gated": False, "verdict": "BUILD-FAIL",
                                   "status": rc})
+        # 5. NS1-d (J971_r37_010): the wall clock from the RTC, through C and through std.
+        if self.build("build-c-time", f'{env} && nimbus-cc -O2 probe.c -o c-time', w / "time-c",
+                      w / "time-c/c-time"):
+            self.program("c-time", w / "time-c/c-time", 0, ["NS1 C REALTIME OK unix="])
+        time_rust = w / "time-sdk2/target/aarch64-unknown-kumo/debug/time-sdk2"
+        if self.build("build-rust-time", f'{env} && cargo build --target aarch64-unknown-kumo',
+                      w / "time-sdk2", time_rust):
+            self.program("rust-time", time_rust, 0, ["NS1 STD TIME OK unix=", "pid=", "cwd=/"])
         lock = w / "libc-sdk2/Cargo.lock"
         self.libc_resolved = None
         if lock.is_file():
@@ -455,9 +480,18 @@ class Proof:
             if f"sdk/{crate}" not in components and not any(k.endswith("/" + crate) for k in components):
                 problems.append(f"vendor/{crate}: no license component")
         for required in ("relibc", "openlibm", "dlmalloc-rs", "llvm-libcxx", "llvm-libcxxabi",
-                         "llvm-libunwind", "admitted-libc", "kumo-rt", "kumo-abi", "kumo-ipc"):
+                         "llvm-libunwind", "kumo-rt", "kumo-abi", "kumo-ipc"):
             if required not in components:
                 problems.append(f"required component {required} missing")
+        # J971_r37_010: J971_r37_009 renamed the one `admitted-libc` component to one
+        # `admitted/<dir>` per fixed admission; require exactly that, for every admitted crate.
+        admitted = json.loads((self.sdk / "ADMISSIONS.json").read_text())["crates"]
+        if not admitted:
+            problems.append("ADMISSIONS.json lists no admitted crates")
+        for pin in admitted:
+            key = "admitted/" + Path(pin["path"]).name
+            if key not in components:
+                problems.append(f"required component {key} missing")
         std_notice = index.get("rust_std_notices")
         if not std_notice or not (self.sdk / std_notice).is_file():
             problems.append("Rust std notice missing")

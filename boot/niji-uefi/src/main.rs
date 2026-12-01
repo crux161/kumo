@@ -1,11 +1,11 @@
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(not(test), no_main)]
 #![deny(unsafe_op_in_unsafe_fn)]
-//j906
 //j932
 //j933
 //j934
 //J947_r13_001
+//J971_r37_010
 
 //! Nijigumo's UEFI front-end (`BOOTAA64.EFI`).
 //!
@@ -248,6 +248,13 @@ pub struct EfiSystemTable {
     boot_services: *mut EfiBootServices,
     number_of_table_entries: usize,
     configuration_table: *mut c_void,
+}
+
+/// Only the first runtime service is needed; firmware owns the rest of the table.
+#[repr(C)]
+struct EfiRuntimeServices {
+    header: EfiTableHeader,
+    get_time: Option<extern "efiapi" fn(*mut niji_uefi::time::EfiTime, *mut c_void) -> EfiStatus>,
 }
 
 /// One entry of the UEFI configuration table (`EfiSystemTable.configuration_table` is an
@@ -905,6 +912,9 @@ unsafe fn boot_and_jump(
     // boots are not blocked.
     unsafe { prompt_pause(system_table, boot_services, con_out) };
 
+    // Read after the optional user pause, before taking the final memory map.
+    unsafe { stamp_realtime(system_table, con_out, boot_ptr) };
+
     kprint!(
         con_out,
         "\r\nLoading MUREX => {:#x}...\r\n",
@@ -1424,6 +1434,60 @@ unsafe fn file_size_bytes(file: *mut EfiFileProtocol) -> Option<u64> {
     let mut file_size = [0u8; 8];
     file_size.copy_from_slice(&info[8..16]);
     Some(u64::from_le_bytes(file_size))
+}
+
+/// Sample firmware wall time while GetTime is still callable. No synthetic epoch
+/// replaces an absent or malformed RTC. — KESTREL
+unsafe fn stamp_realtime(
+    system_table: *mut EfiSystemTable,
+    con_out: *mut EfiSimpleTextOutputProtocol,
+    boot_ptr: *mut BootInfo,
+) {
+    let runtime = unsafe {
+        (*system_table)
+            .runtime_services
+            .cast::<EfiRuntimeServices>()
+    };
+    let get_time = if runtime.is_null() {
+        None
+    } else {
+        unsafe { (*runtime).get_time }
+    };
+    let Some(get_time) = get_time else {
+        kprint!(con_out, "rtc time     : absent (no GetTime)\r\n");
+        return;
+    };
+    let mut time = niji_uefi::time::EfiTime::default();
+    let status = get_time(&mut time, ptr::null_mut());
+    if status != EFI_SUCCESS {
+        kprint!(con_out, "rtc time     : absent (GetTime {:#x})\r\n", status);
+        return;
+    }
+    let Some(nanos) = time.unix_nanos() else {
+        kprint!(
+            con_out,
+            "rtc time     : absent (invalid or out-of-range calendar)\r\n"
+        );
+        return;
+    };
+    let assumed = time.timezone == niji_uefi::time::UNSPECIFIED_TIMEZONE;
+    unsafe {
+        (*boot_ptr).realtime_nanos = nanos;
+        (*boot_ptr).flags |= BootInfo::FLAG_REALTIME_PRESENT;
+        if assumed {
+            (*boot_ptr).flags |= BootInfo::FLAG_RTC_UTC_ASSUMED;
+        }
+    }
+    kprint!(
+        con_out,
+        "rtc time     : unix {} ns from GetTime{}\r\n",
+        nanos,
+        if assumed {
+            " (timezone unspecified; UTC RTC convention)"
+        } else {
+            ""
+        }
+    );
 }
 
 /// Read the staged boot manifest and stamp its fixed-size policy into `BootInfo`: the board id

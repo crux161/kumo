@@ -1,11 +1,11 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j905
 //j910
 //j932
 //j933
 //j934
+//J971_r37_010
 
 use kumo_abi::{
     BootInfo, Framebuffer, FramebufferFormat, MemRegionKind, Range, RawSlice, ABI_VERSION,
@@ -19,6 +19,7 @@ pub mod nvme_prepare;
 /// j933 (SH8-g): the RedoxFS root partition on the disposable SSD.
 #[cfg(feature = "nvme-prepare-root")]
 pub mod nvme_prepare_root;
+pub mod time;
 
 pub const BOOTLOADER_NAME: &str = "Nijigumo";
 

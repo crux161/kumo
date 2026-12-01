@@ -1,6 +1,7 @@
 # NIMBUS SDK: C, C++ and Rust
 <!-- J968_r34_005 -->
 <!-- J971_r37_009 -->
+<!-- J971_r37_010 -->
 
 The SDK targets `aarch64-unknown-kumo` on an Apple Silicon Mac. Install Python 3,
 Homebrew `llvm@22` and `lld@22` (`brew install llvm@22 lld@22`), and QEMU to run programs.
@@ -12,10 +13,10 @@ other LLVM major versions. CMake, Meson >= 1.3, Ninja, and pkg-config are option
 ```sh
 brew install llvm@22 lld@22 qemu            # cmake ninja meson pkg-config: optional
 rustup toolchain install nightly-2026-06-22 --profile minimal   # for Rust only
-shasum -a 256 -c nimbus-sdk-0.1.0+abi4-macos-arm64.tar.xz.sha256
+shasum -a 256 -c nimbus-sdk-0.1.0+abi5-macos-arm64.tar.xz.sha256
 mkdir -p ~/NIMBUS
-tar -xf nimbus-sdk-0.1.0+abi4-macos-arm64.tar.xz -C ~/NIMBUS
-SDK=~/NIMBUS/nimbus-sdk-0.1.0+abi4-macos-arm64
+tar -xf nimbus-sdk-0.1.0+abi5-macos-arm64.tar.xz -C ~/NIMBUS
+SDK=~/NIMBUS/nimbus-sdk-0.1.0+abi5-macos-arm64
 ```
 
 macOS's own `tar` unpacks the `.tar.xz` with no extra tool, and macOS's `/usr/bin/python3`
@@ -27,7 +28,7 @@ The compiler drivers accept normal clang arguments, including separate compilati
 dependency files, response files, objects, archives, `-I`, `-D`, and `-o`:
 
 ```sh
-SDK=/path/to/nimbus-sdk-0.1.0+abi4-macos-arm64
+SDK=/path/to/nimbus-sdk-0.1.0+abi5-macos-arm64
 "$SDK/bin/nimbus-cc" -c hello.c -o hello.o
 "$SDK/bin/nimbus-cc" hello.o -o hello
 "$SDK/bin/nimbus-c++" hello.cpp -o hello-cxx
@@ -112,6 +113,12 @@ It forces LTO off, including custom profiles: this std ships native objects with
 LLVM bitcode (PLAN/028 D7b). Host build scripts and proc macros retain their own flags.
 The Rust link contract includes the native unwinder and EH sections in the text load
 segment. The QEMU runner supplies a virtio RNG for the kernel's CSPRNG.
+
+ABI 5 adds a UEFI RTC anchor to the boot handoff. `CLOCK_REALTIME` and std
+`SystemTime` use that anchor plus monotonic elapsed time. An unavailable or invalid
+RTC returns an error. An unspecified firmware timezone follows NIMBUS's UTC-RTC
+convention; a specified offset is converted using UEFI's timezone sign. x86's
+monotonic source remains the existing deferred backend, so its anchor does not advance.
 `--offline` selects the shipped vendor closure, including the pinned serde/serde_json
 derive example. It works with an empty Cargo home. To use additional crates offline,
 vendor your project's closure and supply Cargo's source configuration. The old

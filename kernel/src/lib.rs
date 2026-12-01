@@ -1,17 +1,18 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j887
 //j933
 //J947_r13_001
 //J966_r33_001
 //J966_r33_006
+//J971_r37_010
 
 extern crate alloc;
 
 pub mod actorstat;
 pub mod bootstrap;
 pub mod cap;
+mod clock;
 pub mod conin;
 #[cfg(feature = "arch_aarch64")]
 mod device_memory;
@@ -351,6 +352,7 @@ pub fn stage_a(boot: &BootInfo) -> ! {
         Ok(report) => report,
         Err(err) => tower_halt_ascii("nijigumo->MUREX handoff invalid", Some(err)),
     };
+    clock::initialize(boot);
 
     // Preserve the final UEFI memory-map snapshot across the paging attribute switch. Nijigumo's
     // `MemRegion` array lives in a small LoaderData allocation; its enclosing 2 MiB block can
@@ -2037,6 +2039,9 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
         boot.flags |= loader.flags
             & (BootInfo::FLAG_FRAMEBUFFER_PRESENT | BootInfo::FLAG_FRAMEBUFFER_RESERVED_RAM);
         boot.platform = loader.platform;
+        boot.realtime_nanos = loader.realtime_nanos;
+        boot.flags |=
+            loader.flags & (BootInfo::FLAG_REALTIME_PRESENT | BootInfo::FLAG_RTC_UTC_ASSUMED);
     }
     let bootstrap_boot = match unsafe { x86_boot_info(&bootstrap_regions, initrd) } {
         Ok(boot) => boot,
@@ -2071,6 +2076,7 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
             kumo_hal::active::halt();
         }
     };
+    clock::initialize(&boot);
     klog!(
         "{} BOOTINFO Check     ABIv{}  {} regions  {} MiB usable / {} MiB mapped  kernel {:#x}+{} KiB  initrd {:#x}+{}b  phys<512G   OK\n",
         source,

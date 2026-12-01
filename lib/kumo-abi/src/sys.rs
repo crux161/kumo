@@ -1,8 +1,13 @@
-//j924
 //J947_r13_001
 //J966_r33_001
 //J971_r37_001
 //J971_r37_002
+//J971_r37_010
+
+pub mod clock {
+    pub const MONOTONIC: u64 = 0;
+    pub const REALTIME: u64 = 1;
+}
 
 #[repr(usize)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,6 +69,9 @@ pub enum Syscall {
     /// deferral or scheduling, or 0 when unknown.
     InterruptWait = 24,
     InterruptComplete = 25,
+    /// x0 selects clock::MONOTONIC (0, existing contract) or clock::REALTIME (1,
+    /// ABI v5). Returns nanoseconds in x0 and status in x1; unavailable RTC is
+    /// NotSupported. No clock-setting authority is supplied. — KESTREL
     ClockGet = 26,
     TimerCreate = 27,
     FutexWait = 28,

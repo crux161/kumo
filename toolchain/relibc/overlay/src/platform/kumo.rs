@@ -1,8 +1,8 @@
-//J971_r37_004
 //J971_r37_005
 //J971_r37_006
 //J971_r37_007
 //J971_r37_008
+//J971_r37_010
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -3594,16 +3594,27 @@ impl Sys {
     }
 }
 
-/// Whether `clk_id` is one of the clocks `ClockGet` answers: time since boot, never adjusted.
-fn monotonic_clock(clk_id: clockid_t) -> Result<()> {
+/// Map POSIX clock ids onto the explicit ABI 5 monotonic/realtime selectors. — KESTREL
+fn clock_kind(clk_id: clockid_t) -> Result<u64> {
     use crate::header::{
         errno::EINVAL,
-        time::{CLOCK_BOOTTIME, CLOCK_MONOTONIC, CLOCK_MONOTONIC_COARSE, CLOCK_MONOTONIC_RAW},
+        time::{CLOCK_BOOTTIME, CLOCK_MONOTONIC, CLOCK_MONOTONIC_COARSE, CLOCK_MONOTONIC_RAW, CLOCK_REALTIME, CLOCK_REALTIME_COARSE},
     };
     match clk_id {
-        CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_MONOTONIC_COARSE | CLOCK_BOOTTIME => Ok(()),
+        CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_MONOTONIC_COARSE | CLOCK_BOOTTIME => Ok(0),
+        CLOCK_REALTIME | CLOCK_REALTIME_COARSE => Ok(1),
         _ => Err(Errno(EINVAL)),
     }
+}
+
+fn clock_nanos(kind: u64) -> Result<u64> {
+    let mut nanos = kind;
+    let status: u64;
+    unsafe {
+        core::arch::asm!("svc #0", in("x8") SYSCALL_CLOCK_GET, inlateout("x0") nanos,
+             lateout("x1") status, clobber_abi("C"), options(nostack));
+    }
+    if status == 0 { Ok(nanos) } else { Err(Errno(crate::header::errno::EIO)) }
 }
 
 const fn unsupported() -> Errno {
@@ -3650,13 +3661,11 @@ impl Pal for Sys {
     }
 
     //j759
-    /// The kernel's `ClockGet` counts nanoseconds since boot, which is exactly what the monotonic
-    /// clocks are. KUMO keeps no wall clock, so `CLOCK_REALTIME` and the CPU-time clocks are
-    /// refused rather than invented. Gallium's BO cache ages its BOs by `CLOCK_MONOTONIC`;
-    /// against the old stub it aged them by uninitialized stack and evicted a live BO (GL1-b).
-    /// — TIMBERDOODLE
+    /// Monotonic clocks keep their existing counter. Realtime uses the firmware RTC
+    /// anchor plus monotonic elapsed time; no RTC returns EIO. CPU-time clocks remain
+    /// unsupported. No clock-setting authority is granted. — KESTREL
     fn clock_getres(clk_id: clockid_t, tp: Option<Out<timespec>>) -> Result<()> {
-        monotonic_clock(clk_id)?;
+        clock_kind(clk_id)?;
         if let Some(mut tp) = tp {
             tp.write(timespec {
                 tv_sec: 0,
@@ -3667,8 +3676,7 @@ impl Pal for Sys {
     }
 
     fn clock_gettime(clk_id: clockid_t, mut tp: Out<timespec>) -> Result<()> {
-        monotonic_clock(clk_id)?;
-        let nanos = syscall4(SYSCALL_CLOCK_GET, 0, 0, 0, 0);
+        let nanos = clock_nanos(clock_kind(clk_id)?)?;
         tp.write(timespec {
             tv_sec: (nanos / 1_000_000_000) as time_t,
             tv_nsec: (nanos % 1_000_000_000) as c_long,
@@ -4366,8 +4374,19 @@ impl Pal for Sys {
         thread_self_koid() as pid_t
     }
 
-    fn gettimeofday(tp: Out<timeval>, tzp: Option<Out<timezone>>) -> Result<()> {
-        Err(unsupported())
+    /// J971_r37_010 (PLAN/028 NS1-d): the same ABI 5 realtime clock as
+    /// `clock_gettime(CLOCK_REALTIME)`, at microsecond resolution. NIMBUS keeps a UTC RTC,
+    /// so the obsolete timezone out-parameter reports UTC with no DST. — TEAL
+    fn gettimeofday(mut tp: Out<timeval>, tzp: Option<Out<timezone>>) -> Result<()> {
+        let nanos = clock_nanos(clock_kind(crate::header::time::CLOCK_REALTIME)?)?;
+        tp.write(timeval {
+            tv_sec: (nanos / 1_000_000_000) as time_t,
+            tv_usec: ((nanos % 1_000_000_000) / 1_000) as suseconds_t,
+        });
+        if let Some(mut tz) = tzp {
+            tz.write(timezone { tz_minuteswest: 0, tz_dsttime: 0 });
+        }
+        Ok(())
     }
 
     fn getuid() -> uid_t {
