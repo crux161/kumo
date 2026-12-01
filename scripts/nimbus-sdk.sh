@@ -2,6 +2,7 @@
 #J968_r34_001
 #J968_r34_004
 #J968_r34_005
+#J968_r34_007
 # PLAN/027 SDK1: build the NIMBUS SDK bundle for macOS on Apple Silicon (N9). The SH1 assembly
 # (scripts/kumo-sdk.sh) fills a staging tree named for the release; this driver stamps it with
 # NIMBUS-SDK.json (every file's sha256, the input pins, the toolchain) and packs a reproducible
@@ -15,8 +16,8 @@
 #     nimbus-sdk-<VERSION>-macos-arm64.tar.zst.sha256
 # VERSION is SemVer with the ABI as build metadata (N4), e.g. 0.1.0+abi4.
 #
-# --check-repro assembles a second time into a fresh staging tree and compares the two
-# manifests file by file; it lists every difference and fails on any.
+# --check-repro builds twice from empty target/sysroot/image directories at fixed source
+# paths, restores the original caches, compares complete manifests and lists differences.
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,14 +38,35 @@ NAME="nimbus-sdk-$VERSION-$HOST"
 # One timestamp for everything the bundle records: the source commit's, unless the caller pins it.
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct HEAD)}"
 export SOURCE_DATE_EPOCH
+# N2: the build and consumer drivers use the same versioned kegs. Avoid an activated
+# SDK's cargo shim and target compiler variables leaking back into SDK production.
+RUSTUP_BIN="$(dirname "$(command -v rustup)")"
+PATH="/opt/homebrew/opt/llvm@22/bin:/opt/homebrew/opt/lld@22/bin:$RUSTUP_BIN:$PATH"
+export PATH
+unset RUSTUP_TOOLCHAIN RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUST_TARGET_PATH KUMO_GLUE RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+export CC_aarch64_unknown_kumo=/opt/homebrew/opt/llvm@22/bin/clang
+export CXX_aarch64_unknown_kumo=/opt/homebrew/opt/llvm@22/bin/clang++
+export AR_aarch64_unknown_kumo=/opt/homebrew/opt/llvm@22/bin/llvm-ar
+export RANLIB_aarch64_unknown_kumo=/opt/homebrew/opt/llvm@22/bin/llvm-ranlib
+export LD_aarch64_unknown_kumo=/opt/homebrew/opt/lld@22/bin/ld.lld
+[ -x "$CC_aarch64_unknown_kumo" ] && [ -x "$LD_aarch64_unknown_kumo" ] || fail "brew install llvm@22 lld@22"
+
 
 # Assemble one staging tree and write its manifest; prints the tree's path.
 assemble() {
     local stage="$1"
     rm -rf "$stage"
     mkdir -p "$(dirname "$stage")"
-    KUMO_SDK_OUT="$stage" sh "$ROOT/scripts/kumo-sdk.sh" >&2 || fail "SH1 assembly failed"
-    python3 -I - "$stage" "$ROOT" "$NAME" "$VERSION" "$abi" "$HOST" "$SOURCE_DATE_EPOCH" >&2 <<'PY'
+    if [ "$REPRO" -eq 1 ]; then
+        python3 "$ROOT/toolchain/sdk/clean-build.py" "$ROOT" "$stage" "$OUT/clean-build-$2.json" >&2 \
+            || fail "clean SDK assembly failed (original caches restored; see clean-build-$2.json)"
+    else
+        KUMO_SDK_OUT="$stage" sh "$ROOT/scripts/kumo-sdk.sh" >&2 || fail "SH1 assembly failed"
+    fi
+    python3 "$ROOT/toolchain/sdk/licenses.py" "$ROOT" "$stage" >&2 || fail "license inventory failed"
+    python3 "$ROOT/toolchain/sdk/postprocess.py" "$stage" >&2 || fail "safe strip failed"
+    python3 "$ROOT/toolchain/sdk/host-requirements.py" "$stage/HOST-REQUIREMENTS.json" >&2 || fail "host requirements failed"
+    python3 -I - "$stage" "$ROOT" "$NAME" "$VERSION" "$abi" "$HOST" "$SOURCE_DATE_EPOCH" >&2 <<'PY' || fail "SDK manifest failed"
 import hashlib, json, os, pathlib, stat, subprocess, sys
 stage, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 name, version, abi, host, epoch = sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6], int(sys.argv[7])
@@ -85,6 +107,8 @@ sdk_inputs = {p.relative_to(root).as_posix() for p in (root / "toolchain/sdk").r
 inputs = {p: sha(root / p) for p in sorted(set(pins) | sdk_inputs | {
     "scripts/nimbus-sdk.sh", "scripts/kumo-sdk.sh", "scripts/rust-sysroot.sh",
     "scripts/relibc-headers.sh", "targets/aarch64-unknown-kumo.json",
+    "scripts/relibc-check.sh", "scripts/rust-std-check.sh", "scripts/kumo-rust-build.sh",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
     "toolchain/rust/admit-libc.py", "toolchain/rust/std-rt/glue.rs", "toolchain/rust/std-rt/sdk.rs",
     "lib/kumo-abi/src/lib.rs"})}
 
@@ -97,6 +121,10 @@ manifest = {
     "abi": abi,
     "target": "aarch64-unknown-kumo",
     "host": host,
+    "host_requirements": json.loads((stage / "HOST-REQUIREMENTS.json").read_text()),
+    "licenses": {"index": "LICENSES/index.json", "sha256": sha(stage / "LICENSES/index.json")},
+    "os_image": {"commit": git("rev-parse", "HEAD"), "abi": abi},
+    "cache_policy": "clean target/sysroot/images" if os.environ.get("NIMBUS_CLEAN_REPRO") == "1" else "warm permitted",
     "source": {
         "commit": git("rev-parse", "HEAD"),
         "tracked_clean": git("status", "--porcelain", "--untracked-files=no") == "",
@@ -105,6 +133,10 @@ manifest = {
     "toolchain": {
         "rust": toolchain,
         "rustc": first_line(["rustc", "+" + toolchain, "--version"]),
+        "host_rustc": first_line(["rustc", "--version"]),
+        "host_cargo": first_line(["cargo", "--version"]),
+        "llvm_runtimes": json.loads((root / "toolchain/cxx/SOURCE.lock").read_text())["ref"],
+        "libc_crate": "0.2.185",
         "clang": first_line(["clang", "--version"]),
         "ld.lld": first_line(["ld.lld", "--version"]),
         "qemu-system-aarch64": first_line(["qemu-system-aarch64", "--version"]),
@@ -147,16 +179,13 @@ PY
     rm -f "$archive.tar"
 }
 
-STAGE="$(assemble "$OUT/stage/$NAME")"
+NIMBUS_CLEAN_REPRO="$REPRO"
+export NIMBUS_CLEAN_REPRO
+STAGE="$(assemble "$OUT/stage/$NAME" a)"
 ARCHIVE="$OUT/$NAME.tar.zst"
-pack "$STAGE" "$ARCHIVE"
-cp "$STAGE/NIMBUS-SDK.json" "$OUT/$NAME.NIMBUS-SDK.json"
-( cd "$OUT" && shasum -a 256 "$NAME.tar.zst" > "$NAME.tar.zst.sha256" )
-printf 'nimbus-sdk: %s\n' "$ARCHIVE"
-cat "$OUT/$NAME.tar.zst.sha256"
 
 if [ "$REPRO" -eq 1 ]; then
-    ALT="$(assemble "$OUT/stage-repro/$NAME")"
+    ALT="$(assemble "$OUT/stage-repro/$NAME" b)"
     python3 -I - "$STAGE/NIMBUS-SDK.json" "$ALT/NIMBUS-SDK.json" <<'PY' || fail "REPRO FAIL"
 import json, sys
 a, b = (json.load(open(p)) for p in sys.argv[1:3])
@@ -164,14 +193,21 @@ diff = []
 for key in sorted(set(a["files"]) | set(b["files"])):
     if a["files"].get(key) != b["files"].get(key):
         diff.append(key)
-for key in ("inputs", "toolchain", "source"):
-    if a[key] != b[key]:
+for key in sorted((set(a) | set(b)) - {"files"}):
+    if a.get(key) != b.get(key):
         diff.append(f"<{key}>")
 if diff:
     print(f"nimbus-sdk: REPRO FAIL, {len(diff)} differences:", file=sys.stderr)
     for d in diff:
         print(f"  {d}", file=sys.stderr)
     sys.exit(1)
-print(f"nimbus-sdk: REPRO OK, {len(a['files'])} files identical across two assemblies")
+print(f"nimbus-sdk: REPRO OK, {len(a['files'])} files identical across two CLEAN target/sysroot/image builds")
 PY
 fi
+
+# Publish the local artifact only after a requested clean comparison succeeds.
+pack "$STAGE" "$ARCHIVE"
+cp "$STAGE/NIMBUS-SDK.json" "$OUT/$NAME.NIMBUS-SDK.json"
+( cd "$OUT" && shasum -a 256 "$NAME.tar.zst" > "$NAME.tar.zst.sha256" )
+printf 'nimbus-sdk: %s\n' "$ARCHIVE"
+cat "$OUT/$NAME.tar.zst.sha256"

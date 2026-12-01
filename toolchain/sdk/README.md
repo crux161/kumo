@@ -44,8 +44,8 @@ meson compile -C build
 
 Both files locate the SDK relative to themselves. Cross-compiled configure probes are
 not executed on the Mac. Run the resulting executable explicitly with `nimbus-run`.
-The runner currently reports boot completion; verify the program's own success marker
-in its output (per-program exit status is pending PLAN/027 T10).
+The runner returns the program's actual wait status. A timeout returns 124; a launcher
+failure without a valid status record returns 125. Boot completion is not a success result.
 
 `nimbus-pkg-config` searches the SDK's `lib/pkgconfig` instead of the host's built-in
 package directories. It provides `nimbus-libc` and `nimbus-libcxx`; `PKG_CONFIG_PATH`
@@ -94,9 +94,27 @@ nimbus-run --fs target/aarch64-unknown-kumo/debug/hello-deps
 
 With `--fs`, the program also appears at `/SMOKE.ELF` inside that disposable filesystem
 so it can spawn itself. The program and all filesystem changes are discarded after
-the run. Runner arguments are forwarded as words; empty arguments and whitespace
-inside arguments are currently unsupported. The runner's exit status still reports
-boot completion, so check the program's own success marker until T10 is completed.
+the run. `--file HOST:GUEST` stages files (including long names and nested directories)
+and grants this disposable filesystem. The default program has no filesystem grant.
+Use `--` to separate program arguments from runner options; spaces and empty arguments
+are preserved. The current target ABI limits argv to 16 strings / 256 packed bytes.
+
+```sh
+nimbus-run --file ./input.txt:/data/input.txt --timeout 120 ./program -- "an argument" ""
+```
+
+`LICENSES/index.json` inventories copied upstream notices and attribution, including
+the Rust library copyright inventory and the shipped vendor closure. Debug sections
+are stripped from ELF/archive files while retaining Rust metadata, link symbols and
+unwind data; `share/doc/nimbus-sdk/STRIP.json` records the measured savings.
+`HOST-REQUIREMENTS.json` records the macOS deployment floors of the pinned tools used
+to build this artifact. This build declares macOS 27.0 because those installed LLVM 22
+kegs advertise that floor, and was tested on macOS 27.0; older systems are not claimed.
+
+For producers, `scripts/nimbus-sdk.sh --check-repro` builds twice with empty target,
+sysroot and image trees at fixed source paths, compares complete manifests, and only
+then packs the archive. Original build caches are parked/restored; each clean build's
+outputs and a ledger remain under `build/nimbus-clean-builds/` and the output directory.
 
 Build-system reference: [CMake toolchains](https://cmake.org/cmake/help/latest/manual/cmake-toolchains.7.html),
 [Meson cross compilation](https://mesonbuild.com/Cross-compilation.html), and

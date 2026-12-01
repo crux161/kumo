@@ -5,6 +5,7 @@
 #J968_r34_004
 #J968_r34_005
 #J968_r34_006
+#J968_r34_007
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -251,6 +252,9 @@ EOF
 done
 ln -s nimbus-cargo "$OUT/bin/kumo-cargo"
 cp "$ROOT/toolchain/sdk/run.py" "$OUT/bin/kumo-run"
+# T10: a tiny target-side supervisor reports waitpid's actual status through a nonce
+# record; the host never treats a completed boot or login prompt as program success.
+"$OUT/bin/nimbus-cc" "$ROOT/toolchain/sdk/runner.c" -o "$OUT/libexec/nimbus-runner.elf"
 # The remaining SH1 wrappers keep their behaviour but acquire the N7 command names.
 for tool in run; do
     mv "$OUT/bin/kumo-$tool" "$OUT/bin/nimbus-$tool"
