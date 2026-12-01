@@ -1,6 +1,7 @@
 //j857
 //j873
 //J968_r34_005
+//J971_r37_006
 // Shared KUMO std startup. Repository smokes and legacy SDK sources include it;
 // the SDK also compiles it once through sdk.rs into libkumo_std_rt.a. Placing that
 // archive after start.o resolves plain-main consumers and leaves legacy definitions
@@ -103,8 +104,10 @@ pub struct KumoArgs {
     argv: *const *const u8,
 }
 
-static mut ARGV_IMAGE: [u8; 256] = [0; 256];
-static mut ARGV_PTRS: [*const u8; 17] = [core::ptr::null(); 17];
+const ARGV_BYTES: usize = 16 * 1024;
+const ARGV_MAX: usize = 256;
+static mut ARGV_IMAGE: [u8; ARGV_BYTES] = [0; ARGV_BYTES];
+static mut ARGV_PTRS: [*const u8; ARGV_MAX + 1] = [core::ptr::null(); ARGV_MAX + 1];
 
 fn klog(line: &str) {
     let _ = kumo_rt::log_write(kumo_abi::sys::log_level::NOTICE, line.as_bytes());
@@ -121,17 +124,24 @@ pub extern "C" fn kumo_std_start(bootstrap: u64) -> KumoArgs {
     let img = unsafe { (&raw mut ARGV_IMAGE).cast::<u8>() };
     let ptrs = unsafe { (&raw mut ARGV_PTRS).cast::<*const u8>() };
     let mut argc = 0usize;
-    if argv_vmo != 0 && kumo_rt::vmo_read(kumo_abi::Handle(argv_vmo), 0, img, 256) == 0 {
+    let mut copied = 0;
+    if argv_vmo != 0 {
+        while copied < ARGV_BYTES {
+            if kumo_rt::vmo_read(kumo_abi::Handle(argv_vmo), copied as u64, unsafe { img.add(copied) }, 256) != 0 { break; }
+            copied += 256;
+        }
+    }
+    if copied >= 4 {
         let packed = unsafe { core::ptr::read_unaligned(img.cast::<[u8; 4]>()) };
         let total = u32::from_le_bytes(packed) as usize;
         let mut pos = 4usize;
-        while argc < 16 && pos < 256 && argc < total {
+        while argc < ARGV_MAX && pos < copied && argc < total {
             unsafe { ptrs.add(argc).write(img.add(pos)) };
             argc += 1;
-            while pos < 256 && unsafe { *img.add(pos) } != 0 {
+            while pos < copied && unsafe { *img.add(pos) } != 0 {
                 pos += 1;
             }
-            if pos == 256 {
+            if pos == copied {
                 argc -= 1;
                 break;
             }

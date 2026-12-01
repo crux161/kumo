@@ -1,8 +1,8 @@
-//J971_r37_001
 //J971_r37_002
 //J971_r37_003
 //J971_r37_004
 //J971_r37_005
+//J971_r37_006
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -103,7 +103,7 @@ const CHILD_VMAR_SIZE: u64 = 0x2000_0000;
 const CHILD_STACK_TOP: u64 = 0x1001_0000;
 const DEFAULT_CHILD_STACK: u64 = 0x4000;
 const MAX_CHILD_STACK: u64 = 8 * 1024 * 1024;
-const MAX_CHILDREN: usize = 8;
+const MAX_CHILDREN: usize = 16;
 const PT_LOAD: u32 = 1;
 const PT_GNU_STACK: u32 = 0x6474_E551;
 /// `ChannelRead` x3: answer `ShouldWait` on an empty inbox instead of parking (SH4; mirrors
@@ -378,15 +378,14 @@ const VMAR_READ: u64 = 1 << 0;
 const VMAR_WRITE: u64 = 1 << 1;
 const PAGE_SIZE: usize = 4096;
 
-/// Bytes of packed argv KUMO can deliver. `VmoRead` copies at most 256 bytes per call and
-/// the launcher packs into a 256-byte buffer, so one read is always the whole vector.
-const ARGV_BYTES: usize = 256;
-/// The env block rides one page-bounded VMO; 256 bytes matches VMO_TRANSFER_MAX, so
-/// a single VmoRead moves the whole grant (the ABI caps one call at that many bytes).
-const ENV_BYTES: usize = 256;
+/// Packed startup capacity. Transfer calls remain bounded to 256 bytes; older
+/// page-sized launcher records remain valid. — KESTREL
+const ARGV_BYTES: usize = 16 * 1024;
+/// The environment uses the same bounded copy protocol as argv.
+const ENV_BYTES: usize = 16 * 1024;
 /// Arguments the startup image has room for, matching the launcher's own argv ceiling.
-const ARGV_MAX: usize = 16;
-const ENV_MAX: usize = 16;
+const ARGV_MAX: usize = 256;
+const ENV_MAX: usize = 256;
 /// `argc`, `argv` and its terminator, an empty `envp`, then five auxiliary-vector pairs.
 const STARTUP_WORDS: usize = 1 + (ARGV_MAX + 1) + 1 + (ENV_MAX + 1) + 10;
 /// Exit status for a startup precondition that failed before stdio existed. Distinct so a
@@ -1233,7 +1232,7 @@ fn vmar_map_child(
 
 /// Build one startup VMO in the argv/env wire format: `[count u32][item\0 ...]`.
 fn startup_image(items: &[&[u8]]) -> Option<u32> {
-    let mut wire = [0u8; 1024];
+    let mut wire = [0u8; ARGV_BYTES];
     wire[0..4].copy_from_slice(&(items.len() as u32).to_le_bytes());
     let mut at = 4usize;
     for item in items {
@@ -1246,9 +1245,11 @@ fn startup_image(items: &[&[u8]]) -> Option<u32> {
         at = end;
     }
     let vmo = vmo_create_raw(at as u64)?;
-    if vmo_write(vmo, 0, wire.as_ptr(), at) != 0 {
-        close_handle(vmo);
-        return None;
+    for (index, chunk) in wire[..at].chunks(256).enumerate() {
+        if vmo_write(vmo, (index * 256) as u64, chunk.as_ptr(), chunk.len()) != 0 {
+            close_handle(vmo);
+            return None;
+        }
     }
     Some(vmo)
 }
@@ -2427,6 +2428,35 @@ fn wait_process_terminated(process: u32) -> Result<()> {
     }
 }
 
+/// Older launchers allocate one page; a failed read beyond that page ends the copy,
+/// not the valid prefix. New larger startup VMOs are copied in bounded chunks. — KESTREL
+fn startup_read(vmo: u32, out: &mut [u8]) -> usize {
+    let mut copied = 0;
+    for chunk in out.chunks_mut(256) {
+        if vmo_read(vmo, copied as u64, chunk.as_mut_ptr(), chunk.len()) != 0 { break; }
+        copied += chunk.len();
+    }
+    copied
+}
+
+fn wait_any_terminated() -> Result<()> {
+    use crate::header::errno::{ECHILD, EIO};
+    let port = port_create_raw().ok_or(Errno(EIO))?;
+    let mut bound = [0u32; MAX_CHILDREN]; let mut n = 0;
+    let mut failed = false;
+    for i in 0..MAX_CHILDREN {
+        let slot = unsafe { *(&raw const CHILD_TABLE).cast::<Option<ChildSlot>>().add(i) };
+        if let Some(child) = slot.filter(|c| matches!(c.state, ChildState::Live)) {
+            if port_bind_raw(port, child.process) != 0 { failed = true; break; }
+            bound[n] = child.process; n += 1;
+        }
+    }
+    let woke = !failed && n > 0 && port_wait_raw(port) != 0;
+    for &handle in &bound[..n] { let _ = port_unbind_raw(port, handle); }
+    close_handle(port);
+    if woke { Ok(()) } else { Err(Errno(if n == 0 { ECHILD } else { EIO })) }
+}
+
 fn fd_alloc() -> Option<c_int> {
     for index in 3..FD_SLOTS {
         if let Some(FdSlot::Closed) = fd_slot(index as c_int) {
@@ -3113,7 +3143,7 @@ unsafe fn install_environ(env_vmo: u32) {
     let mut pointers: Vec<*mut c_char> = Vec::new();
     if env_vmo != 0 {
         let mut buffer = [0u8; ENV_BYTES];
-        if vmo_read(env_vmo, 0, buffer.as_mut_ptr(), ENV_BYTES) == 0 {
+        if startup_read(env_vmo, &mut buffer) >= 4 {
             let count = u32::from_le_bytes([buffer[0], buffer[1], buffer[2], buffer[3]]) as usize;
             let mut pos = 4usize;
             let mut taken = 0usize;
@@ -3159,7 +3189,7 @@ unsafe fn build_startup_image(argv_vmo: u32, env_vmo: u32) -> &'static Stack {
     let env_bytes = (&raw mut ENV_IMAGE).cast::<u8>();
 
     let mut argc = 0_usize;
-    if argv_vmo != 0 && vmo_read(argv_vmo, 0, argv_bytes, ARGV_BYTES) == 0 {
+    if argv_vmo != 0 && startup_read(argv_vmo, unsafe { core::slice::from_raw_parts_mut(argv_bytes, ARGV_BYTES) }) >= 4 {
         let header = unsafe { core::ptr::read_unaligned(argv_bytes.cast::<[u8; 4]>()) };
         let packed = u32::from_le_bytes(header) as usize;
         let mut pos = header.len();
@@ -3181,7 +3211,7 @@ unsafe fn build_startup_image(argv_vmo: u32, env_vmo: u32) -> &'static Stack {
     // SH2: the env block, same walk as argv; an ungranted program gets an empty envp,
     // which is exactly "no environment", not an ambient one.
     let mut envc = 0_usize;
-    if env_vmo != 0 && vmo_read(env_vmo, 0, env_bytes, ENV_BYTES) == 0 {
+    if env_vmo != 0 && startup_read(env_vmo, unsafe { core::slice::from_raw_parts_mut(env_bytes, ENV_BYTES) }) >= 4 {
         let header = unsafe { core::ptr::read_unaligned(env_bytes.cast::<[u8; 4]>()) };
         let packed = u32::from_le_bytes(header) as usize;
         let mut pos = header.len();
@@ -4933,7 +4963,7 @@ impl Pal for Sys {
             // D5c: SETPGROUP is accepted until process groups arrive in NS5. — KESTREL
         }
         let tags = [STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_STDERR];
-        let mut args: [&[u8]; 16] = [b""; 16];
+        let mut args: [&[u8]; ARGV_MAX] = [b""; ARGV_MAX];
         let mut argn = 0usize;
         for arg in argv {
             if argn == args.len() {
@@ -4945,7 +4975,7 @@ impl Pal for Sys {
         if argn == 0 {
             return Err(Errno(EINVAL));
         }
-        let mut envs: [&[u8]; 16] = [b""; 16];
+        let mut envs: [&[u8]; ENV_MAX] = [b""; ENV_MAX];
         let mut envn = 0usize;
         if let Some(envp) = envp {
             for env in envp {
@@ -4955,6 +4985,11 @@ impl Pal for Sys {
                 envs[envn] = unsafe { CStr::from_ptr(*env) }.to_bytes();
                 envn += 1;
             }
+        }
+
+        for items in [&args[..argn], &envs[..envn]] {
+            let total = items.iter().try_fold(4usize, |n, item| n.checked_add(item.len() + 1));
+            if total.is_none_or(|n| n > ARGV_BYTES) { return Err(Errno(E2BIG)); }
         }
 
         // J956_r22_001 (P2c): file redirects need a filesystem grant for the child.
@@ -5195,7 +5230,8 @@ impl Pal for Sys {
     /// `(code & 0xFF) << 8` (a killed child carries the kernel's 137), and a reported
     /// child's pid is released. WNOHANG checks without blocking; otherwise the caller parks
     /// on a port bound to the child process until it terminates. Only a specific pid is
-    /// supported — `-1`/group waits answer ECHILD (recorded deviation). — TEAL
+    /// supported historically; NS1-b also waits for any child with `-1`. Group waits
+    /// remain deferred with process groups. — KESTREL
     fn waitpid(pid: pid_t, stat_loc: Option<Out<c_int>>, options: c_int) -> Result<pid_t> {
         use crate::header::errno::ECHILD;
 
@@ -5213,7 +5249,21 @@ impl Pal for Sys {
                     }
                 }
             }
-            let Some(entry) = child_entry(pid) else {
+            let selected = if pid == -1 {
+                let mut ready = None;
+                let mut live = false;
+                for i in 0..MAX_CHILDREN {
+                    let slot = unsafe { *(&raw const CHILD_TABLE).cast::<Option<ChildSlot>>().add(i) };
+                    if let Some(child) = slot {
+                        match child.state { ChildState::Exited(_) => { ready = Some(child.koid as pid_t); break; }, ChildState::Live => live = true }
+                    }
+                }
+                if let Some(pid) = ready { pid }
+                else if !live { return Err(Errno(ECHILD)); }
+                else if options & WNOHANG != 0 { return Ok(0); }
+                else { wait_any_terminated()?; continue; }
+            } else { pid };
+            let Some(entry) = child_entry(selected) else {
                 return Err(Errno(ECHILD));
             };
             let Some(slot) = entry.as_ref() else {
@@ -5235,7 +5285,7 @@ impl Pal for Sys {
                         close_handle(slot.signal);
                     }
                     *entry = None;
-                    return Ok(pid);
+                    return Ok(selected);
                 }
                 ChildState::Live if options & WNOHANG != 0 => return Ok(0),
                 ChildState::Live => wait_process_terminated(slot.process)?,
