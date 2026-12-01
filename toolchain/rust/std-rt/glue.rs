@@ -1,10 +1,10 @@
 //j857
 //j873
-// SH0 (PLAN/022): the KUMO std runtime glue, moved verbatim from the J856 smoke so
-// every std image shares one entry contract. It is `include!`d into the binary crate
-// (not linked as an archive) because `start.o` enters the link through a link-arg that
-// follows the rlibs: a definition in an archive would not be pulled for its undefined
-// symbols. SH1's SDK may promote this to a native archive placed after `start.o`.
+//J968_r34_005
+// Shared KUMO std startup. Repository smokes and legacy SDK sources include it;
+// the SDK also compiles it once through sdk.rs into libkumo_std_rt.a. Placing that
+// archive after start.o resolves plain-main consumers and leaves legacy definitions
+// intact without extracting a second copy. No consumer needs kumo-rt for this startup.
 // The TLS/TCB/stdin layout here is the one J856 proved; do not vary it silently.
 // — TIMBERDOODLE
 

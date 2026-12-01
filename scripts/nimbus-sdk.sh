@@ -1,6 +1,7 @@
 #!/bin/sh
 #J968_r34_001
 #J968_r34_004
+#J968_r34_005
 # PLAN/027 SDK1: build the NIMBUS SDK bundle for macOS on Apple Silicon (N9). The SH1 assembly
 # (scripts/kumo-sdk.sh) fills a staging tree named for the release; this driver stamps it with
 # NIMBUS-SDK.json (every file's sha256, the input pins, the toolchain) and packs a reproducible
@@ -84,6 +85,7 @@ sdk_inputs = {p.relative_to(root).as_posix() for p in (root / "toolchain/sdk").r
 inputs = {p: sha(root / p) for p in sorted(set(pins) | sdk_inputs | {
     "scripts/nimbus-sdk.sh", "scripts/kumo-sdk.sh", "scripts/rust-sysroot.sh",
     "scripts/relibc-headers.sh", "targets/aarch64-unknown-kumo.json",
+    "toolchain/rust/admit-libc.py", "toolchain/rust/std-rt/glue.rs", "toolchain/rust/std-rt/sdk.rs",
     "lib/kumo-abi/src/lib.rs"})}
 
 toolchain = json.loads((stage / "versions.json").read_text())["toolchain"]

@@ -3,6 +3,7 @@
 #J968_r34_001
 #J968_r34_003
 #J968_r34_004
+#J968_r34_005
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -24,8 +25,24 @@ VENDOR="$ROOT/vendor/cargo"
 fail() { printf 'kumo-sdk: %s\n' "$1" >&2; exit 1; }
 
 # Inputs, growing them through the existing drivers when absent.
-[ -f "$SYSROOT_SRC/manifest.json" ] || sh "$ROOT/scripts/rust-sysroot.sh" \
-    || fail "rust-sysroot failed"
+# Reuse only a sysroot whose recorded inputs still match this checkout.
+if ! python3 - "$SYSROOT_SRC/manifest.json" "$ROOT" "$RELIBC_SYSROOT" <<'PYSYSROOTINPUTS'
+import hashlib, json
+from pathlib import Path
+import sys
+manifest, root, libc = map(Path, sys.argv[1:])
+try:
+    inputs = json.loads(manifest.read_text())["inputs"]
+    for name, expected in inputs.items():
+        path = libc / "lib/libc.a" if name == "libc.a" else root / name
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
+    assert "toolchain/rust/std-rt/sdk.rs" in inputs
+except (OSError, ValueError, KeyError, AssertionError):
+    sys.exit(1)
+PYSYSROOTINPUTS
+then
+    sh "$ROOT/scripts/rust-sysroot.sh" || fail "rust-sysroot failed"
+fi
 [ -f "$RELIBC_SYSROOT/lib/libc.a" ] || sh "$ROOT/scripts/relibc-headers.sh" \
     || fail "relibc-headers failed"
 # J968_r34_003 (PLAN/027 SDK1, N8): the full SH9 libc++ (EH + RTTI, locale, filesystem, wide)
@@ -72,6 +89,15 @@ cp -R "$CXX_OUT/install/include/c++/." "$OUT/relibc/include/c++/"
 cp "$CXX_OUT/install/lib/libc++.a" "$CXX_OUT/install/lib/libc++abi.a" "$CXX_OUT/install/lib/libunwind.a" \
     "$OUT/relibc/lib/"
 cp "$ROOT/toolchain/cxx/eh-sections.ld" "$OUT/relibc/eh-sections.ld"
+python3 - "$OUT/sysroot/share/kumo/link.ld" <<'PYRUSTSTACK'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+marker = "    tls    PT_TLS  FLAGS(4);"
+assert text.count(marker) == 1
+path.write_text(text.replace(marker, marker + "\n    stack  PT_GNU_STACK FLAGS(6);"))
+PYRUSTSTACK
 # Consumers' entry glue (include-source; see toolchain/rust/std-rt/glue.rs).
 cp "$ROOT/toolchain/rust/std-rt/glue.rs" "$OUT/sysroot/share/kumo/glue.rs"
 # The boot payloads the runner repacks.
@@ -128,15 +154,32 @@ kumo-abi = { path = "../kumo-abi" }
 kumo-ipc = { path = "../kumo-ipc" }
 linked_list_allocator = "0.10.6"
 
+[features]
+default = []
+global-allocator = []
+
 [lib]
 path = "src/lib.rs"
 EOF
 
-# The registry closure, vendored so the SDK builds offline.
-for spec in linked_list_allocator-0.10.6 lock_api-0.4.14 scopeguard-1.2.0 spinning_top-0.2.5; do
-    [ -d "$VENDOR/$spec" ] || fail "missing $VENDOR/$spec"
-    cp -R "$VENDOR/$spec" "$OUT/vendor/$spec"
+# N6: online is the default; --offline uses this pinned registry closure.
+SDK_VENDOR="$ROOT/target/sdk-vendor"
+if [ ! -f "$SDK_VENDOR/.nimbus-lock-sha256" ] || \
+   [ "$(cat "$SDK_VENDOR/.nimbus-lock-sha256")" != "$(shasum -a 256 "$ROOT/toolchain/sdk/registry/Cargo.lock" | cut -d' ' -f1)" ]; then
+    (cd "${TMPDIR:-/tmp}" && cargo +"$TOOLCHAIN" vendor --locked --versioned-dirs \
+      --manifest-path "$ROOT/toolchain/sdk/registry/Cargo.toml" "$SDK_VENDOR") >&2 \
+      || fail "SDK registry vendoring failed"
+    shasum -a 256 "$ROOT/toolchain/sdk/registry/Cargo.lock" | cut -d' ' -f1 > "$SDK_VENDOR/.nimbus-lock-sha256"
+fi
+python3 "$ROOT/toolchain/sdk/verify-registry.py" "$ROOT/toolchain/sdk/registry/Cargo.lock" "$SDK_VENDOR"
+for crate in "$SDK_VENDOR"/*; do
+    [ -d "$crate" ] || continue
+    cp -R "$crate" "$OUT/vendor/"
 done
+# The admitted libc is a path patch, not a mutation of the read-only registry copy.
+cp -R "$SDK_VENDOR/libc-0.2.185" "$OUT/crates/libc"
+python3 "$ROOT/toolchain/rust/admit-libc.py" "$OUT/crates/libc"
+cp -R "$ROOT/toolchain/sdk/examples/hello-deps" "$OUT/examples/"
 
 # ---- wrappers (self-relative; never bake absolute SDK paths) ----
 # J968_r34_004 (T9, N2, N7): normal compiler arguments, pinned host tools, final names.
@@ -189,133 +232,25 @@ struct.pack_into("<Q", data, hits[0] + 40, size)
 open(path, "wb").write(bytes(data))
 PYSTACK
 chmod +x "$OUT/libexec/kumo-set-stack"
-cat > "$OUT/bin/kumo-cargo" <<'EOF'
+# J968_r34_005 (T4-T7): plain cargo after env.sh, named target and target-only sysroot.
+cp "$ROOT/toolchain/sdk/cargo.py" "$OUT/libexec/nimbus-cargo"
+cp "$ROOT/toolchain/sdk/rustc.py" "$OUT/libexec/nimbus-rustc"
+cp "$ROOT/toolchain/sdk/rust-link.py" "$OUT/libexec/nimbus-rust-link"
+cp "$ROOT/toolchain/sdk/scratch.py" "$OUT/libexec/nimbus_scratch.py"
+cp "$ROOT/toolchain/sdk/env.sh" "$OUT/env.sh"
+chmod +x "$OUT/libexec/nimbus-rustc" "$OUT/libexec/nimbus-rust-link"
+for tool in cargo nimbus-cargo; do
+    cat > "$OUT/bin/$tool" <<EOF
 #!/bin/sh
-# kumo-cargo: cargo for the SDK. Carries the --sysroot, the link contract, the glue
-# path, the vendored registry and the QEMU runner, all relative to this SDK.
-set -eu
-SDK="$(cd "$(dirname "$0")/.." && pwd)"
-TOOLCHAIN="${KUMO_RUSTUP_TOOLCHAIN:-nightly-2026-06-22}"
-export RUSTFLAGS="--sysroot=$SDK/sysroot \
--C link-arg=-T$SDK/sysroot/share/kumo/link.ld \
--C link-arg=$SDK/sysroot/share/kumo/start.o \
--C link-arg=$SDK/sysroot/share/kumo/libkumo_shim.a \
--C link-arg=$SDK/sysroot/share/kumo/libc.a \
--C link-arg=-L$SDK/sysroot/share/kumo \
--C link-arg=-z -C link-arg=muldefs"
-export KUMO_GLUE="$SDK/sysroot/share/kumo/glue.rs"
-exec cargo +"$TOOLCHAIN" \
-    --config "target.aarch64-unknown-kumo.runner=[\"$SDK/bin/kumo-run\"]" \
-    --config "source.crates-io.replace-with=\"kumo-sdk-vendor\"" \
-    --config "source.kumo-sdk-vendor.directory=\"$SDK/vendor\"" \
-    "$@" --target "$SDK/targets/aarch64-unknown-kumo.json" -Zjson-target-spec
+SDK="\$(cd "\$(dirname "\$0")/.." && pwd)"
+exec python3 "\$SDK/libexec/nimbus-cargo" "$tool" "\$@"
 EOF
-cat > "$OUT/bin/kumo-run" <<'PYRUN'
-#!/usr/bin/env python3
-"""kumo-run: boot one program ELF on QEMU from this SDK alone.
-
-Repacks the SDK's base initrd with `bin/<name>` and a one-line autoexec, stages the ESP
-with the SDK's Nijigumo loader and kernel, and streams the serial transcript. Exit 0
-when the boot completes with no TOWER, 1 otherwise.
-"""
-import os, pathlib, shutil, struct, subprocess, sys, tempfile, time
-
-SDK = pathlib.Path(__file__).resolve().parent.parent
-
-def unpack(data):
-    assert data[:8] == b"KUMORD01", "bad initrd"
-    count = struct.unpack_from("<I", data, 12)[0]
-    files = {}
-    for i in range(count):
-        at = 16 + i * 80
-        name = data[at:at + 64].split(b"\0", 1)[0].decode()
-        off, size = struct.unpack_from("<QQ", data, at + 64)
-        files[name] = data[off:off + size]
-    return files
-
-def repack(initrd, files):
-    names = list(files.keys())
-    header = bytearray(16 + len(names) * 80)
-    header[:8] = b"KUMORD01"
-    struct.pack_into("<I", header, 8, 1)
-    struct.pack_into("<I", header, 12, len(names))
-    out = bytearray(header)
-    original = initrd.read_bytes()
-    for i, name in enumerate(names):
-        encoded = name.encode()
-        assert len(encoded) < 64
-        out[16 + i * 80:16 + i * 80 + len(encoded)] = encoded
-        data = files[name]
-        struct.pack_into("<QQ", out, 16 + i * 80 + 64, len(out), len(data))
-        out.extend(data)
-    # Names came from the original table; a new entry appends its name here.
-    for i, name in enumerate(names):
-        encoded = name.encode()
-        out[16 + i * 80:16 + i * 80 + len(encoded)] = encoded
-    initrd.write_bytes(out)
-
-def main():
-    if len(sys.argv) < 2:
-        print("usage: kumo-run <program-elf> [args...]", file=sys.stderr)
-        return 2
-    elf = pathlib.Path(sys.argv[1]).resolve()
-    if not elf.is_file():
-        print(f"kumo-run: no such program: {elf}", file=sys.stderr)
-        return 2
-    name = elf.name
-    qemu = shutil.which("qemu-system-aarch64")
-    if not qemu:
-        print("kumo-run: qemu-system-aarch64 is required", file=sys.stderr)
-        return 2
-    firmware = pathlib.Path(os.environ.get("KUMO_QEMU_FIRMWARE",
-        str(pathlib.Path(qemu).resolve().parent.parent / "share/qemu")))
-    code = firmware / "edk2-aarch64-code.fd"
-    vars_template = firmware / "edk2-arm-vars.fd"
-    if not code.is_file() or not vars_template.is_file():
-        print(f"kumo-run: EDK2 firmware missing under {firmware}", file=sys.stderr)
-        return 2
-    work = pathlib.Path(tempfile.mkdtemp(prefix="kumo-run-"))
-    shutil.copytree(SDK / "boot", work / "esp")
-    initrd = work / "esp/EFI/KUMO/initrd.img"
-    files = unpack(initrd.read_bytes())
-    files["etc/autoexec"] = f"run {name}\n".encode()
-    files[f"bin/{name}"] = elf.read_bytes()
-    repack(initrd, files)
-    shutil.copyfile(vars_template, work / "vars.fd")
-    serial = work / "serial.log"
-    command = [qemu, "-machine", "virt,gic-version=3", "-cpu", "cortex-a72",
-               "-m", "2048", "-display", "none", "-monitor", "none",
-               "-serial", f"file:{serial}",
-               "-drive", f"if=pflash,format=raw,file={code},readonly=on",
-               "-drive", f"if=pflash,format=raw,file={work / 'vars.fd'}",
-               "-drive", f"file=fat:rw:{work / 'esp'},format=raw,if=virtio",
-               "-net", "none"]
-    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    started = time.monotonic()
-    ok = False
-    while time.monotonic() - started < 90:
-        time.sleep(0.25)
-        text = serial.read_text(errors="replace") if serial.exists() else ""
-        if "TOWER" in text:
-            break
-        if "autoexec: done" in text or "INDRA login:" in text:
-            ok = True
-            break
-    process.terminate()
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.kill(); process.wait()
-    text = serial.read_text(errors="replace") if serial.exists() else ""
-    print(text)
-    shutil.rmtree(work, ignore_errors=True)
-    return 0 if ok and "TOWER" not in text else 1
-
-if __name__ == "__main__":
-    sys.exit(main())
-PYRUN
+    chmod +x "$OUT/bin/$tool"
+done
+ln -s nimbus-cargo "$OUT/bin/kumo-cargo"
+cp "$ROOT/toolchain/sdk/run.py" "$OUT/bin/kumo-run"
 # The remaining SH1 wrappers keep their behaviour but acquire the N7 command names.
-for tool in cargo run; do
+for tool in run; do
     mv "$OUT/bin/kumo-$tool" "$OUT/bin/nimbus-$tool"
     chmod +x "$OUT/bin/nimbus-$tool"
     ln -s "nimbus-$tool" "$OUT/bin/kumo-$tool"
@@ -337,17 +272,13 @@ path = "src/main.rs"
 
 [dependencies]
 kumo-abi = { path = "../../crates/kumo-abi" }
-kumo-rt = { path = "../../crates/kumo-rt" }
+kumo-rt = { path = "../../crates/kumo-rt", default-features = false }
 
 [profile.release]
 opt-level = 2
 EOF
 cat > "$OUT/examples/hello-rust/src/main.rs" <<'EOF'
-#![feature(restricted_std)]
-// The SDK's entry glue: TLS/TCB, startup intake, exit. Its path arrives via KUMO_GLUE,
-// which the kumo-cargo wrapper exports.
-include!(env!("KUMO_GLUE"));
-
+// Plain Rust entry; startup is in the SDK link contract.
 fn main() {
     println!("hello-rust: hello from the kumo-sdk -> OK");
     let _ = kumo_rt::log_write(
@@ -408,6 +339,11 @@ commands. Worked examples:
   with both CMake and Meson project files and target pkg-config dependencies.
 
 EOF
+
+for example in hello-rust hello-deps; do
+    "$OUT/bin/nimbus-cargo" generate-lockfile --offline \
+        --manifest-path "$OUT/examples/$example/Cargo.toml" >&2
+done
 
 # The version stamp: one JSON naming the unit.
 python3 - "$OUT" "$TOOLCHAIN" "$ROOT" <<'PY'

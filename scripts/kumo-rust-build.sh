@@ -2,6 +2,7 @@
 #j857
 #j897
 #J968_r34_002
+#J968_r34_005
 # SH0 (PLAN/022): build the multi-file, multi-crate sdk-smoke against the prebuilt
 # sysroot, with no -Z build-std. The sysroot carries the link contract (start.o,
 # link.ld, the kumo shim, relibc's libc.a), so the consumer's whole Rust toolchain
@@ -32,6 +33,17 @@ export RUSTFLAGS="--sysroot=$SYSROOT \
 --remap-path-prefix=$ROOT=/nimbus/src \
 --remap-path-prefix=$(rustc +"$TOOLCHAIN" --print sysroot)=/nimbus/rust"
 export CARGO_TARGET_DIR="$TARGET_DIR"
+
+# Cargo does not fingerprint --sysroot's contents. T5 changes std in place under the
+# same crate filenames, so invalidating only the final binary leaves sdk-smoke-lib
+# depending on the old std (E0460). Key this dedicated consumer cache to the manifest.
+sysroot_sha="$(shasum -a 256 "$SYSROOT/manifest.json" | cut -d' ' -f1)"
+if [ ! -f "$TARGET_DIR/.kumo-sysroot-sha256" ] || \
+   [ "$(cat "$TARGET_DIR/.kumo-sysroot-sha256")" != "$sysroot_sha" ]; then
+    rm -rf "${TARGET_DIR:?}"
+    mkdir -p "$TARGET_DIR"
+    printf '%s\n' "$sysroot_sha" > "$TARGET_DIR/.kumo-sysroot-sha256"
+fi
 
 out="$TARGET_DIR/aarch64-unknown-kumo/release/sdk-smoke"
 # j897: libc.a reaches the link as a bare argument cargo does not fingerprint, so a newer

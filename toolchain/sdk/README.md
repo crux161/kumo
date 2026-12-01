@@ -1,4 +1,4 @@
-# NIMBUS SDK: C and C++
+# NIMBUS SDK: C, C++ and Rust
 
 The SDK targets `aarch64-unknown-kumo` on an Apple Silicon Mac. Install Python 3,
 Homebrew `llvm@22` and `lld@22` (`brew install llvm@22 lld@22`), and QEMU to run programs.
@@ -53,8 +53,46 @@ may add your own target packages. For example, use `dependency('nimbus-libc')` i
 or `pkg_check_modules(... IMPORTED_TARGET nimbus-libc)` with CMake's FindPkgConfig.
 Their paths remain relative to the `.pc` file and work after moving the SDK.
 
-Rust builds still use `nimbus-cargo` (alias `kumo-cargo`) and the examples' existing
-glue. Plain cargo and plain `fn main` are the next SDK1 slice (PLAN/027 T4–T7).
+For Rust, install `nightly-2026-06-22` with rustup, then source the SDK environment
+from bash or zsh:
+
+```sh
+. "$SDK/env.sh"
+cargo build --target aarch64-unknown-kumo
+# Or let the convenience command select the target:
+nimbus-cargo build --release
+```
+
+Programs use plain `fn main()`. No `include!` or `restricted_std` feature is needed,
+including in third-party dependencies. The SDK's `cargo` entry point supplies the
+pinned nightly and config; its rustc wrapper applies the prebuilt sysroot only to
+KUMO target crates. Host build scripts and proc macros use the host sysroot. User
+`RUSTFLAGS` are preserved. The named target is internally normalized to the JSON
+spec used to build std, as required by this nightly's target identity checks.
+For POSIX sh, set `NIMBUS_SDK_ROOT` before sourcing `env.sh`.
+
+Crates.io is available by default. The SDK patches `libc` with its mechanically
+admitted 0.2.185 crate (`libc = "=0.2.185"` selects this pin). A dependency requiring
+a newer libc needs a separately admitted version; the SDK does not rewrite it.
+`--offline` selects the shipped vendor closure, including the pinned serde/serde_json
+derive example. It works with an empty Cargo home. To use additional crates offline,
+vendor your project's closure and supply Cargo's source configuration. The old
+`KUMO_GLUE` include remains available for one version; the startup archive is extracted
+only when the application's own symbols do not already supply it.
+
+`examples/hello-deps` round-trips JSON with serde derive, writes/reads/removes a file,
+spawns a child with exit code 42, sleeps on a std thread, and calls the admitted libc.
+Build it with the commands above, then grant a disposable scratch filesystem:
+
+```sh
+nimbus-run --fs target/aarch64-unknown-kumo/debug/hello-deps
+```
+
+With `--fs`, the program also appears at `/SMOKE.ELF` inside that disposable filesystem
+so it can spawn itself. The program and all filesystem changes are discarded after
+the run. Runner arguments are forwarded as words; empty arguments and whitespace
+inside arguments are currently unsupported. The runner's exit status still reports
+boot completion, so check the program's own success marker until T10 is completed.
 
 Build-system reference: [CMake toolchains](https://cmake.org/cmake/help/latest/manual/cmake-toolchains.7.html),
 [Meson cross compilation](https://mesonbuild.com/Cross-compilation.html), and

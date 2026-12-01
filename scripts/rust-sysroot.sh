@@ -1,6 +1,7 @@
 #!/bin/sh
 #j857
 #J967_r32_001
+#J968_r34_005
 # SH0 (PLAN/022): build and install the pinned prebuilt sysroot for
 # aarch64-unknown-kumo from the same staged std build the image uses, and stamp it.
 #
@@ -81,6 +82,22 @@ cp "$STAGE/stublibs/libkumo_shim.a" "$OUT/share/kumo/libkumo_shim.a"
 cp "$STAGE/stublibs/libunwind.a" "$OUT/share/kumo/libunwind.a"
 cp "$LIBC_SYSROOT/lib/libc.a" "$OUT/share/kumo/libc.a"
 
+# J968_r34_005 (T5): compile the shared startup once, not inside each application.
+# The archive follows start.o in the SDK linker contract. Old include!(KUMO_GLUE) binaries
+# already define its symbols, so the linker does not extract it for those consumers.
+rt_out="$ROOT/target/sdk-std-rt"
+mkdir -p "$rt_out"
+rustc +"$TOOLCHAIN" --edition=2024 --crate-name kumo_abi --crate-type rlib \
+    --target "$TARGET_JSON" -Zunstable-options --sysroot "$OUT" -Copt-level=2 -Cpanic=abort \
+    --remap-path-prefix="$ROOT=/nimbus/src" "$ROOT/lib/kumo-abi/src/lib.rs" \
+    -o "$rt_out/libkumo_abi.rlib"
+rustc +"$TOOLCHAIN" --edition=2021 --crate-name kumo_std_rt --crate-type rlib --emit=obj \
+    --target "$TARGET_JSON" -Zunstable-options --sysroot "$OUT" -Copt-level=2 -Cpanic=abort \
+    -Ccodegen-units=1 --remap-path-prefix="$ROOT=/nimbus/src" \
+    --extern "kumo_abi=$rt_out/libkumo_abi.rlib" "$ROOT/toolchain/rust/std-rt/sdk.rs" \
+    -o "$rt_out/std-rt.o"
+llvm-ar rcs "$OUT/share/kumo/libkumo_std_rt.a" "$rt_out/std-rt.o"
+
 # The consumer fragment. Cargo has no sysroot key; --sysroot rides RUSTFLAGS, and the
 # link contract is the same one the std smoke proves.
 cat > "$OUT/cargo-config.toml" <<EOF
@@ -126,6 +143,10 @@ for rel in (
     "toolchain/rust/smoke/start.S",
     "toolchain/rust/smoke/link.ld",
     "toolchain/rust/shim/shim.c",
+    "toolchain/rust/admit-libc.py",
+    "toolchain/rust/std-rt/glue.rs",
+    "toolchain/rust/std-rt/sdk.rs",
+    "lib/kumo-abi/src/sys.rs",
 ):
     inputs[rel] = sha(root / rel)
 inputs["libc.a"] = sha(pathlib.Path(libc_sysroot) / "lib/libc.a")

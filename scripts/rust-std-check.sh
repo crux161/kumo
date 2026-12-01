@@ -3,6 +3,7 @@
 #j857
 #J935_r01_001
 #J968_r34_002
+#J968_r34_005
 # Build KUMO's Rust std smoke from the pinned nightly's rust-src: stage the library tree,
 # alias the vendored libc to the linux surface for target_os = "kumo" (the same mechanical
 # admission relibc's kumo.patch makes in its headers), apply toolchain/rust/overlay, and
@@ -46,28 +47,7 @@ printf 'rust-std-check: staged library at %s\n' "$stage"
 # 1. The libc crate rides the linux surface: its values and declarations are what relibc
 #    exports under standard names. kumo joins every linux cfg exactly as relibc's headers
 #    admitted it.
-libc_src="$stage/library/vendor/$LIBCRATE/src"
-[ -d "$libc_src" ] || fail "vendored $LIBCRATE missing"
-python3 - "$libc_src" <<'PY'
-import pathlib, sys
-root = pathlib.Path(sys.argv[1])
-count = 0
-for path in root.rglob('*.rs'):
-    text = path.read_text()
-    updated = text.replace('target_os = "linux"',
-                           'any(target_os = "linux", target_os = "kumo")')
-    if updated != text:
-        path.write_text(updated)
-        count += 1
-print(f'libc: aliased kumo->linux in {count} files')
-PY
-python3 - "$stage/library/vendor/$LIBCRATE/.cargo-checksum.json" <<'PY'
-import json, sys
-path = sys.argv[1]
-data = json.load(open(path))
-data["files"] = {}
-json.dump(data, open(path, "w"))
-PY
+python3 "$TOOL/admit-libc.py" "$stage/library/vendor/$LIBCRATE"
 
 # 1b. The std sources take the same admission: kumo joins every linux cfg, which selects
 #     the long-tested unix+linux arms. The target's env is musl, completing the standard
@@ -86,6 +66,19 @@ for path in root.rglob('*.rs'):
         count += 1
 print(f'std: aliased kumo->linux in {count} files')
 PY
+
+# J968_r34_005 (T5): a KUMO std consumer is an ordinary stable-API crate. Admission
+# belongs to std's build script, never a feature attribute injected into downstream crates.
+python3 - "$stage/library/std/build.rs" <<'PYSTDADMIT'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+anchor = 'if target_os == "linux"'
+assert text.count(anchor) == 1, 'std build.rs platform admission changed'
+path.write_text(text.replace(anchor, anchor + '\n        || target_os == "kumo"'))
+print('std: kumo admitted without restricted_std')
+PYSTDADMIT
 
 # 1c. std's fd sanitizer takes its poll fast path on every unix platform not named in
 #     this list; relibc's poll is built on PalEpoll, which kumo does not implement yet,
@@ -129,6 +122,16 @@ done
 # 5. Build std for the target against the staged tree.
 export __CARGO_TESTS_ONLY_SRC_ROOT="$stage/library"
 export CARGO_TARGET_DIR="${KUMO_RUST_STD_TARGET_DIR:-$default_target}"
+# build-std can reuse the host std build-script output after the staged build.rs changes.
+# That kept emitting restricted_std despite the admission above. Invalidate this dedicated
+# build directory once per admission change; a warm unchanged admission still reuses it.
+admission="$(shasum -a 256 "$stage/library/std/build.rs" | cut -d' ' -f1)"
+if [ ! -f "$CARGO_TARGET_DIR/.kumo-std-admission" ] || \
+   [ "$(cat "$CARGO_TARGET_DIR/.kumo-std-admission")" != "$admission" ]; then
+    rm -rf "${CARGO_TARGET_DIR:?}"
+    mkdir -p "$CARGO_TARGET_DIR"
+    printf '%s\n' "$admission" > "$CARGO_TARGET_DIR/.kumo-std-admission"
+fi
 # The normal panic-abort build keeps its empty unwind archive. SH9-a opts into
 # the pinned native runtime and omits the shim's backtrace stubs. — KESTREL
 stublibs="$stage/stublibs"
