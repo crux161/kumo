@@ -70,6 +70,7 @@ def main():
 
     results = []
     log = metal / "serial.log"
+    scratch = proof.root
     tio_pid = master = None
     try:
         tio_pid, master = board.start_tio(log)
@@ -86,6 +87,11 @@ def main():
             started = time.monotonic()
             try:
                 if first:
+                    # A board already running KUMO prints periodic thermal lines, which make
+                    # the log non-empty before any prompt shows; poke so the prompt redraws
+                    # and wake_board judges the real state.
+                    time.sleep(3.0)
+                    board.send_raw(b"\n")
                     time.sleep(3.0)
                     board.wake_board(log)  # whatever state the board was left in
                     first = False
@@ -129,6 +135,9 @@ def main():
                   f"{'PASS' if ok else 'FAIL'} in {results[-1]['seconds']} s", flush=True)
             if not ok and program.get("gated", True):
                 failures.append(f"metal {name}: status {status}, missing {missing}")
+    except Exception:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise
     finally:
         for stop in (lambda: tio_pid and __import__("os").kill(tio_pid, 15),
                      lambda: master and __import__("os").close(master)):
