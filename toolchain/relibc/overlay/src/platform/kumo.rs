@@ -1,8 +1,8 @@
-//J957_r23_001
 //J966_r33_001
 //J971_r37_001
 //J971_r37_002
 //J971_r37_003
+//J971_r37_004
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -429,6 +429,8 @@ enum FdSlot {
     Input(u32),
     /// A granted channel this descriptor writes to.
     Output(u32),
+    /// An AF_UNIX stream endpoint; the channel carries bytes in both directions.
+    LocalSocket(u32),
     /// A file open on the filesystem server, plus this side's read cursor.
     File {
         handle: u32,
@@ -498,6 +500,7 @@ static mut EPOLL_TABLE: [Option<EpollSet>; EPOLL_SETS] = [None; EPOLL_SETS];
 /// O_NONBLOCK for channel descriptors (SH4), indexed like `FD_TABLE`. Per descriptor, not
 /// per open file description: a dup does not share it (recorded deviation).
 static mut FD_NONBLOCK: [bool; FD_SLOTS] = [false; FD_SLOTS];
+static mut FD_CLOEXEC: [bool; FD_SLOTS] = [false; FD_SLOTS];
 
 /// Descriptors this backend can hold. POSIX programs expect 0/1/2 to be stdio, so the table
 /// is indexed directly by the descriptor number.
@@ -1592,7 +1595,7 @@ fn channel_read_bytes(channel: u32, buf: &mut [u8]) -> u64 {
 // full-size buffer and parks the rest here, keyed by the channel handle (dup aliases
 // share it, as they share a file description). — TEAL
 const CHANNEL_MESSAGE_MAX: usize = 4096;
-const PIPE_STASH_SLOTS: usize = 8;
+const PIPE_STASH_SLOTS: usize = FD_SLOTS;
 
 struct PipeStash {
     handle: u32,
@@ -2215,6 +2218,69 @@ fn set_fd_nonblock(fildes: c_int, nonblock: bool) {
     }
 }
 
+fn fd_cloexec(fd: c_int) -> bool {
+    usize::try_from(fd).ok().filter(|&i| i < FD_SLOTS)
+        .is_some_and(|i| unsafe { *(&raw const FD_CLOEXEC).cast::<bool>().add(i) })
+}
+
+fn set_fd_cloexec(fd: c_int, value: bool) {
+    if let Some(i) = usize::try_from(fd).ok().filter(|&i| i < FD_SLOTS) {
+        unsafe { *(&raw mut FD_CLOEXEC).cast::<bool>().add(i) = value };
+    }
+}
+
+fn local_nonblock(handle: u32, value: bool) {
+    for fd in 0..FD_SLOTS as c_int {
+        if matches!(fd_slot(fd), Some(FdSlot::LocalSocket(h)) if *h == handle) {
+            set_fd_nonblock(fd, value);
+        }
+    }
+}
+
+unsafe fn local_name(address: *mut sockaddr, length: *mut socklen_t) -> Result<()> {
+    use crate::header::{errno::EFAULT, sys_socket::constants::AF_UNIX};
+    if address.is_null() || length.is_null() { return Err(Errno(EFAULT)); }
+    let family = (AF_UNIX as u16).to_ne_bytes();
+    unsafe {
+        core::ptr::copy_nonoverlapping(family.as_ptr(), address.cast::<u8>(), (*length as usize).min(2));
+        *length = 2;
+    }
+    Ok(())
+}
+
+fn local_send(handle: u32, bytes: &[u8], no_signal: bool) -> Result<usize> {
+    use crate::header::errno::{EAGAIN, EIO, EPIPE};
+    let mut written = 0;
+    for chunk in bytes.chunks(CHANNEL_MESSAGE_MAX) {
+        let status = channel_write_bytes(handle, chunk);
+        if status != 0 {
+            if written != 0 { return Ok(written); }
+            return Err(if status as u32 as i32 == STATUS_PEER_CLOSED {
+                if no_signal { Errno(EPIPE) } else { broken_pipe() }
+            } else if status as u32 as i32 == KUMO_SHOULD_WAIT { Errno(EAGAIN) } else { Errno(EIO) });
+        }
+        written += chunk.len();
+    }
+    Ok(written)
+}
+
+/// Readiness probes preserve all consumed bytes in the same stash reads use. This
+/// supplies level-triggered readiness, including timeout-zero and partial reads. — KESTREL
+fn channel_ready(handle: u32) -> bool {
+    with_pipe_stash(|stash| {
+        if stash.iter().any(|s| s.handle == handle && s.start < s.end) { return true; }
+        let Some(slot) = stash.iter_mut().find(|s| s.handle == 0) else { return false; };
+        let n = channel_read_bytes_nonblock(handle, &mut slot.bytes);
+        if n == u64::MAX || n as u32 as i32 == KUMO_SHOULD_WAIT { return false; }
+        if n != 0 {
+            slot.handle = handle;
+            slot.start = 0;
+            slot.end = (n as usize).min(CHANNEL_MESSAGE_MAX);
+        }
+        true
+    })
+}
+
 fn epoll_set(set: u8) -> Option<&'static mut EpollSet> {
     let index = usize::from(set);
     if index >= EPOLL_SETS {
@@ -2329,7 +2395,7 @@ fn fd_alloc() -> Option<c_int> {
 
 /// Claim the lowest free descriptor at or above `min` (POSIX F_DUPFD semantics).
 fn fd_alloc_from(min: c_int) -> Option<c_int> {
-    let start = usize::try_from(min.max(3)).ok()?;
+    let start = usize::try_from(min.max(0)).ok()?;
     for index in start..FD_SLOTS {
         if let Some(FdSlot::Closed) = fd_slot(index as c_int) {
             return Some(index as c_int);
@@ -2638,7 +2704,7 @@ fn channel_alias_count(handle: u32, skip: c_int) -> usize {
             continue;
         }
         match fd_slot(index as c_int) {
-            Some(FdSlot::Input(other)) | Some(FdSlot::Output(other)) if *other == handle => {
+            Some(FdSlot::Input(other)) | Some(FdSlot::Output(other)) | Some(FdSlot::LocalSocket(other)) if *other == handle => {
                 count += 1;
             }
             _ => {}
@@ -2649,7 +2715,7 @@ fn channel_alias_count(handle: u32, skip: c_int) -> usize {
 
 /// True unless `source` itself names `handle` (dup2 onto an alias of the source).
 fn handle_matches_no_source(handle: u32, source: FdSlot) -> bool {
-    !matches!(source, FdSlot::Input(other) | FdSlot::Output(other) if other == handle)
+    !matches!(source, FdSlot::Input(other) | FdSlot::Output(other) | FdSlot::LocalSocket(other) if other == handle)
 }
 
 /// J956_r22_001: descriptors other than `skip` that alias the open file `handle`. A vfs
@@ -3245,6 +3311,10 @@ impl Sys {
             let value = unsafe { core::ptr::read_unaligned(out.cast::<c_int>()) };
             let slot = fd_slot(fd).ok_or(Errno(EBADF))?;
             return match slot {
+                FdSlot::LocalSocket(handle) => {
+                    local_nonblock(*handle, value != 0);
+                    Ok(0)
+                }
                 FdSlot::Socket { flags, .. } => {
                     *flags = if value != 0 { FD_SOCK_NONBLOCK } else { 0 };
                     Ok(0)
@@ -3268,6 +3338,7 @@ impl Sys {
             | Some(FdSlot::Null) => {
                 return Err(Errno(ENOTTY));
             }
+            Some(FdSlot::LocalSocket(_)) => return Err(Errno(ENOTTY)),
             Some(FdSlot::Input(_)) | Some(FdSlot::Output(_)) => {}
         }
         // Unknown requests may carry scalar arguments. Only the controls we implement
@@ -3456,13 +3527,14 @@ impl Pal for Sys {
 
         let slot = fd_slot(fildes).ok_or(Errno(EBADF))?;
         set_fd_nonblock(fildes, false);
+        set_fd_cloexec(fildes, false);
         match core::mem::replace(slot, FdSlot::Closed) {
             FdSlot::Closed => Err(Errno(EBADF)),
             FdSlot::Epoll { set } => {
                 epoll_release(set);
                 Ok(())
             }
-            FdSlot::Input(handle) | FdSlot::Output(handle) => {
+            FdSlot::Input(handle) | FdSlot::Output(handle) | FdSlot::LocalSocket(handle) => {
                 // Release the channel end with its last alias (SH4): a pipe peer must see
                 // PEER_CLOSED when this process is done writing or reading.
                 if channel_alias_count(handle, fildes) == 0 {
@@ -3515,7 +3587,7 @@ impl Pal for Sys {
                     let _ = net_call(KNS1_OP_CLOSE, id, 0, 0, &[]);
                 }
             }
-            FdSlot::Input(handle) | FdSlot::Output(handle) => {
+            FdSlot::Input(handle) | FdSlot::Output(handle) | FdSlot::LocalSocket(handle) => {
                 // The replaced channel end is released with its last alias (SH4).
                 *fd_slot(fildes2).ok_or(Errno(EBADF))? = FdSlot::Closed;
                 if channel_alias_count(handle, fildes2) == 0 && handle_matches_no_source(handle, source) {
@@ -3533,6 +3605,7 @@ impl Pal for Sys {
             _ => {}
         }
         set_fd_nonblock(fildes2, fd_nonblock(fildes));
+        set_fd_cloexec(fildes2, false);
         *fd_slot(fildes2).ok_or(Errno(EBADF))? = source;
         Ok(fildes2)
     }
@@ -3671,7 +3744,7 @@ impl Pal for Sys {
                     fill_stat(buf, 0o020000, 0o666, 1, 0, 0); // S_IFCHR
                     return Ok(());
                 }
-                FdSlot::Socket { .. } => {
+                FdSlot::Socket { .. } | FdSlot::LocalSocket(_) => {
                     fill_stat(buf, 0o140000, 0o666, 1, 0, 0); // S_IFSOCK
                     return Ok(());
                 }
@@ -3750,7 +3823,7 @@ impl Pal for Sys {
                 } else {
                     0
                 }),
-                FdSlot::Input(_) | FdSlot::Output(_) => Ok(if fd_nonblock(fildes) {
+                FdSlot::Input(_) | FdSlot::Output(_) | FdSlot::LocalSocket(_) => Ok(if fd_nonblock(fildes) {
                     O_NONBLOCK
                 } else {
                     0
@@ -3758,6 +3831,10 @@ impl Pal for Sys {
                 _ => Ok(0),
             },
             F_SETFL => match slot {
+                FdSlot::LocalSocket(handle) => {
+                    local_nonblock(*handle, (arg as c_int) & O_NONBLOCK != 0);
+                    Ok(0)
+                }
                 FdSlot::Input(_) | FdSlot::Output(_) => {
                     set_fd_nonblock(fildes, (arg as c_int) & O_NONBLOCK != 0);
                     Ok(0)
@@ -3783,11 +3860,11 @@ impl Pal for Sys {
                 FdSlot::Null => Ok(0), // j897: no flag changes what /dev/null does
                 _ => Err(Errno(EINVAL)),
             },
-            // fdopendir sets FD_CLOEXEC; there is no exec on kumo, so the flag is
-            // inherently set and both calls are no-ops on any open slot (SH3-d2c).
-            F_GETFD | F_SETFD => match *slot {
-                FdSlot::Closed => Err(Errno(EBADF)),
-                _ => Ok(0),
+            // Descriptor flags differ from the shared open-description flags. — KESTREL
+            F_GETFD | F_SETFD => {
+                if matches!(*slot, FdSlot::Closed) { return Err(Errno(EBADF)); }
+                if cmd == F_SETFD { set_fd_cloexec(fildes, arg & 1 != 0); return Ok(0); }
+                Ok(i32::from(fd_cloexec(fildes)))
             },
             // POSIX record locks are whole-file here (SH3-d2b): the wire lock has no
             // range, so l_start/l_len/l_whence are accepted and ignored. The C fcntl
@@ -3828,6 +3905,8 @@ impl Pal for Sys {
                     return Err(Errno(EMFILE));
                 };
                 *fd_slot(new).ok_or(Errno(EBADF))? = source;
+                set_fd_nonblock(new, fd_nonblock(fildes));
+                set_fd_cloexec(new, cmd == F_DUPFD_CLOEXEC);
                 Ok(new)
             }
             _ => Err(Errno(EINVAL)),
@@ -4161,7 +4240,7 @@ impl Pal for Sys {
         };
         let (cursor, size) = match *slot {
             FdSlot::Closed => return Err(Errno(EBADF)),
-            FdSlot::Input(_) | FdSlot::Output(_) | FdSlot::Socket { .. } => {
+            FdSlot::Input(_) | FdSlot::Output(_) | FdSlot::LocalSocket(_) | FdSlot::Socket { .. } => {
                 return Err(Errno(ESPIPE));
             }
             FdSlot::Dir { .. } | FdSlot::Epoll { .. } => return Err(Errno(EINVAL)),
@@ -4619,7 +4698,7 @@ impl Pal for Sys {
             FdSlot::Null => return Ok(0), // j897: always end-of-file
             // A channel read parks until a message arrives, and answers 0 once the writer
             // is gone — which is exactly POSIX end-of-file, so it needs no translation.
-            FdSlot::Input(handle) => {
+            FdSlot::Input(handle) | FdSlot::LocalSocket(handle) => {
                 let n = channel_read_posix(handle, buf, fd_nonblock(fildes));
                 return if n == u64::MAX {
                     Err(Errno(EBADF))
@@ -5098,6 +5177,7 @@ impl Pal for Sys {
             return Ok(0);
         }
         match fd_slot(fildes).map(|slot| *slot) {
+            Some(FdSlot::LocalSocket(handle)) => local_send(handle, buf, false),
             Some(FdSlot::Output(handle)) if handle != 0 => {
                 // A full-screen repaint can exceed ChannelWrite's 4096-byte
                 // bound. A successful message does not acknowledge the whole
@@ -5307,11 +5387,11 @@ impl PalEpoll for Sys {
             _ => return Err(Errno(EINVAL)),
         };
         let handle = match fd_slot(fd).map(|slot| *slot) {
-            Some(FdSlot::Input(handle)) | Some(FdSlot::Output(handle)) => handle,
+            Some(FdSlot::Input(handle)) | Some(FdSlot::Output(handle)) | Some(FdSlot::LocalSocket(handle)) => handle,
             Some(FdSlot::Closed) | None => return Err(Errno(EBADF)),
             _ => return Err(Errno(EPERM)),
         };
-        let readable_end = matches!(fd_slot(fd).map(|slot| *slot), Some(FdSlot::Input(_)));
+        let readable_end = matches!(fd_slot(fd).map(|slot| *slot), Some(FdSlot::Input(_) | FdSlot::LocalSocket(_)));
         let instance = epoll_set(set).ok_or(Errno(EBADF))?;
         let port = instance.port;
         let (events, data) = if event.is_null() {
@@ -5415,9 +5495,10 @@ impl PalEpoll for Sys {
 
         // Writable interest is satisfied without waiting: a channel write never parks.
         for entry in instance.entries.iter().flatten() {
-            if entry.events & EPOLLOUT != 0 && !entry.bound {
-                emit(&mut count, EPOLLOUT, entry.data);
-            }
+            let mut ready = 0;
+            if entry.events & EPOLLOUT != 0 { ready |= EPOLLOUT; }
+            if entry.events & EPOLLIN != 0 && entry.bound && channel_ready(entry.handle) { ready |= EPOLLIN; }
+            if ready != 0 { emit(&mut count, ready, entry.data); }
         }
         if count > 0 {
             return Ok(count);
@@ -5451,8 +5532,10 @@ impl PalEpoll for Sys {
                 .find(|entry| entry.bound && entry.koid == source)
             {
                 // READABLE or PEER_CLOSED alike: the read will not park (data or EOF).
-                emit(&mut count, EPOLLIN, entry.data);
-                break Ok(count);
+                if channel_ready(entry.handle) {
+                    emit(&mut count, EPOLLIN, entry.data);
+                    break Ok(count);
+                }
             }
             // A packet for a channel no longer watched: wait again.
         };
@@ -5798,6 +5881,9 @@ impl PalSocket for Sys {
     ) -> Result<()> {
         use crate::header::errno::ENOTCONN;
 
+        if matches!(fd_slot(socket), Some(FdSlot::LocalSocket(_))) {
+            return unsafe { local_name(address, address_len) };
+        }
         let (id, _kind, _flags, _rcv, _snd) = socket_info(socket)?;
         let (status, _s, _r, payload_len) = net_call(KNS1_OP_GET_NAME, id, 0, 0, &[])?;
         net_status_ok(status)?;
@@ -5834,6 +5920,9 @@ impl PalSocket for Sys {
         address: *mut sockaddr,
         address_len: *mut socklen_t,
     ) -> Result<()> {
+        if matches!(fd_slot(socket), Some(FdSlot::LocalSocket(_))) {
+            return unsafe { local_name(address, address_len) };
+        }
         let (id, _kind, _flags, _rcv, _snd) = socket_info(socket)?;
         let (status, _s, _r, payload_len) = net_call(KNS1_OP_GET_NAME, id, 0, 0, &[])?;
         net_status_ok(status)?;
@@ -5876,6 +5965,20 @@ impl PalSocket for Sys {
             SO_ERROR, SO_RCVTIMEO, SO_SNDTIMEO, SOL_SOCKET,
         };
 
+        if matches!(fd_slot(socket), Some(FdSlot::LocalSocket(_))) {
+            use crate::header::sys_socket::constants::SO_TYPE;
+            if option_value.is_null() || option_len.is_null() { return Err(Errno(EINVAL)); }
+            if level != SOL_SOCKET || !matches!(option_name, SO_ERROR | SO_TYPE) {
+                return Err(Errno(ENOPROTOOPT));
+            }
+            let value: c_int = if option_name == SO_TYPE { 1 } else { 0 };
+            let cap = unsafe { (*option_len as usize).min(core::mem::size_of::<c_int>()) };
+            unsafe {
+                core::ptr::copy_nonoverlapping((&raw const value).cast::<u8>(), option_value.cast::<u8>(), cap);
+                *option_len = core::mem::size_of::<c_int>() as socklen_t;
+            }
+            return Ok(());
+        }
         let (id, _kind, _flags, rcv_timeo, snd_timeo) = socket_info(socket)?;
         if option_value.is_null() || option_len.is_null() {
             return Err(Errno(EINVAL));
@@ -5956,6 +6059,17 @@ impl PalSocket for Sys {
         use crate::header::errno::{EAGAIN, EFAULT, EIO};
         use crate::header::sys_socket::constants::MSG_DONTWAIT;
 
+        if let Some(FdSlot::LocalSocket(handle)) = fd_slot(socket).map(|slot| *slot) {
+            use crate::header::errno::{EOPNOTSUPP, EAGAIN};
+            if flags & !MSG_DONTWAIT != 0 { return Err(Errno(EOPNOTSUPP)); }
+            if len != 0 && buf.is_null() { return Err(Errno(EFAULT)); }
+            if len == 0 { return Ok(0); }
+            if !address.is_null() || !address_len.is_null() { return Err(Errno(EOPNOTSUPP)); }
+            let bytes = unsafe { core::slice::from_raw_parts_mut(buf.cast::<u8>(), len) };
+            let n = channel_read_posix(handle, bytes, fd_nonblock(socket) || flags & MSG_DONTWAIT != 0);
+            return if n as u32 as i32 == KUMO_SHOULD_WAIT { Err(Errno(EAGAIN)) }
+                else if n == u64::MAX { Err(Errno(EIO)) } else { Ok(n as usize) };
+        }
         let info = socket_info(socket)?;
         if len != 0 && buf.is_null() {
             return Err(Errno(EFAULT));
@@ -6032,6 +6146,14 @@ impl PalSocket for Sys {
     ) -> Result<usize> {
         use crate::header::errno::{EDESTADDRREQ, EISCONN, EMSGSIZE, EFAULT};
 
+        if let Some(FdSlot::LocalSocket(handle)) = fd_slot(socket).map(|slot| *slot) {
+            use crate::header::{errno::EOPNOTSUPP, sys_socket::constants::{MSG_DONTWAIT, MSG_NOSIGNAL}};
+            if flags & !(MSG_DONTWAIT | MSG_NOSIGNAL) != 0 { return Err(Errno(EOPNOTSUPP)); }
+            if !dest_addr.is_null() && dest_len != 0 { return Err(Errno(EISCONN)); }
+            if len != 0 && buf.is_null() { return Err(Errno(EFAULT)); }
+            let bytes = if len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(buf.cast::<u8>(), len) } };
+            return local_send(handle, bytes, flags & MSG_NOSIGNAL != 0);
+        }
         let _ = flags;
         let info = socket_info(socket)?;
         if len != 0 && buf.is_null() {
@@ -6180,7 +6302,27 @@ impl PalSocket for Sys {
     }
 
     fn socketpair(domain: c_int, kind: c_int, protocol: c_int, sv: &mut [c_int; 2]) -> Result<()> {
-        let _ = (domain, kind, protocol, sv);
-        Err(unsupported())
+        use crate::header::{errno::{EAFNOSUPPORT, EPROTONOSUPPORT, EMFILE},
+            sys_socket::constants::{AF_UNIX, SOCK_STREAM, SOCK_NONBLOCK, SOCK_CLOEXEC}};
+        if domain != AF_UNIX { return Err(Errno(EAFNOSUPPORT)); }
+        if protocol != 0 || kind & !(SOCK_NONBLOCK | SOCK_CLOEXEC) != SOCK_STREAM {
+            return Err(Errno(EPROTONOSUPPORT));
+        }
+        let (first, second) = channel_pair().ok_or(Errno(EMFILE))?;
+        let Some(a) = fd_alloc_from(0) else {
+            close_handle(first); close_handle(second); return Err(Errno(EMFILE));
+        };
+        *fd_slot(a).unwrap() = FdSlot::LocalSocket(first);
+        let Some(b) = fd_alloc_from(0) else {
+            *fd_slot(a).unwrap() = FdSlot::Closed;
+            close_handle(first); close_handle(second); return Err(Errno(EMFILE));
+        };
+        *fd_slot(b).unwrap() = FdSlot::LocalSocket(second);
+        for fd in [a, b] {
+            set_fd_nonblock(fd, kind & SOCK_NONBLOCK != 0);
+            set_fd_cloexec(fd, kind & SOCK_CLOEXEC != 0);
+        }
+        *sv = [a, b];
+        Ok(())
     }
 }
