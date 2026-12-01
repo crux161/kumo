@@ -1,4 +1,5 @@
 //J971_r37_003
+//J971_r37_005
 //! Linux-facing libc entry points used by the admitted native shell dependencies.
 
 use crate::{
@@ -89,4 +90,12 @@ pub extern "C" fn inotify_add_watch(_fd: c_int, _path: *const c_char, _mask: c_u
 #[unsafe(no_mangle)]
 pub extern "C" fn inotify_rm_watch(_fd: c_int, _watch: c_int) -> c_int {
     unavailable()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn posix_spawn_file_actions_addchdir_np(
+    actions: *mut crate::header::spawn::posix_spawn_file_actions_t,
+    path: *const c_char,
+) -> c_int {
+    unsafe { crate::header::spawn::posix_spawn_file_actions_addchdir(actions, path) }
 }

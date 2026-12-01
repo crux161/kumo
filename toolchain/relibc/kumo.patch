@@ -1,10 +1,11 @@
+#J971_r37_005
 #J971_r37_003
 diff --git a/Cargo.toml b/Cargo.toml
 index f352ebf..3d00d71 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -10,14 +10,9 @@ crate-type = ["staticlib"]
- 
+
  [workspace]
  members = [
 -    "src/crt0",
@@ -16,13 +17,13 @@ index f352ebf..3d00d71 100644
  ]
 -exclude = ["tests", "dlmalloc-rs"]
 +exclude = ["tests", "dlmalloc-rs", "src/crt0", "src/crti", "src/crtn", "redox-rt", "ld_so"]
- 
+
  [workspace.lints.clippy]
  borrow_as_ptr = "deny"
 @@ -124,15 +119,6 @@ features = ["elf", "read_core"]
  [target.'cfg(target_os = "linux")'.dependencies]
  sc = "0.2.7"
- 
+
 -[target.'cfg(target_os = "redox")'.dependencies]
 -redox_syscall.workspace = true
 -redox-rt = { path = "redox-rt" }
@@ -36,7 +37,7 @@ index f352ebf..3d00d71 100644
  # to enable trace level, take out this `no_trace`
  default = ["check_against_libc_crate", "no_trace"]
 @@ -150,3 +136,4 @@ panic = "abort"
- 
+
  [patch.crates-io]
  cc-11 = { git = "https://github.com/tea/cc-rs", branch = "riscv-abi-arch-fix", package = "cc" }
 +rand_jitter = { path = "kumo-deps/rand_jitter" }
@@ -45,7 +46,7 @@ index 1111111..2222222 100644
 --- a/cbindgen.globdefs.toml
 +++ b/cbindgen.globdefs.toml
 @@ -1,6 +1,7 @@
- 
+
  # needs a leading newline
  [defines]
 +"target_os=kumo" = "__kumo__"
@@ -58,12 +59,12 @@ index 7c391b4..60e874e 100644
 +++ b/src/header/_paths/mod.rs
 @@ -1,6 +1,6 @@
  //! Implementation specific, non-standard path aliases
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "linux.rs"]
  mod sys;
- 
+
 diff --git a/src/header/bits_mode-t/mod.rs b/src/header/bits_mode-t/mod.rs
 index f2d48ba..052fc3f 100644
 --- a/src/header/bits_mode-t/mod.rs
@@ -72,11 +73,11 @@ index f2d48ba..052fc3f 100644
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  use crate::platform::types::c_uint;
- 
+
 -#[cfg(not(target_os = "linux"))]
 +#[cfg(not(any(target_os = "linux", target_os = "kumo")))]
  use crate::platform::types::c_int;
- 
+
  /// Used for some file attributes.
  #[allow(non_camel_case_types)]
 -#[cfg(target_os = "linux")]
@@ -93,12 +94,12 @@ index a1459bc..fe4c8e9 100644
 +++ b/src/header/bits_open-flags/mod.rs
 @@ -1,6 +1,6 @@
  pub use self::sys::*;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "linux.rs"]
  pub mod sys;
- 
+
 diff --git a/src/header/bits_suseconds-t/mod.rs b/src/header/bits_suseconds-t/mod.rs
 index 3896498..94a19b7 100644
 --- a/src/header/bits_suseconds-t/mod.rs
@@ -107,11 +108,11 @@ index 3896498..94a19b7 100644
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  use crate::platform::types::c_long;
- 
+
 -#[cfg(not(target_os = "linux"))]
 +#[cfg(not(any(target_os = "linux", target_os = "kumo")))]
  use crate::platform::types::c_int;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[allow(non_camel_case_types)]
@@ -127,39 +128,39 @@ index 4abdb6b..fdb34b9 100644
 --- a/src/header/fcntl/mod.rs
 +++ b/src/header/fcntl/mod.rs
 @@ -18,7 +18,7 @@ pub use crate::header::bits_open_flags::*;
- 
+
  use super::errno::EINVAL;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "linux.rs"]
  pub mod sys;
- 
+
 diff --git a/src/header/grp/mod.rs b/src/header/grp/mod.rs
 index e54116c..9f1cba7 100644
 --- a/src/header/grp/mod.rs
 +++ b/src/header/grp/mod.rs
 @@ -31,7 +31,7 @@ use super::{
  };
- 
+
  /// cbindgen:ignore
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  const SEPARATOR: char = ':';
- 
+
  /// cbindgen:ignore
 diff --git a/src/header/limits/mod.rs b/src/header/limits/mod.rs
 index cfc5a32..934fc46 100644
 --- a/src/header/limits/mod.rs
 +++ b/src/header/limits/mod.rs
 @@ -77,7 +77,7 @@ pub const LLONG_MIN: c_longlong = -LLONG_MAX - 1;
- 
+
  // TODO: 4096 for most architectures as determined by a quick grep of musl's source; need a better
  // way to determine it for other archs or to hard code a value.
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  pub const PAGE_SIZE: usize = 4096;
- 
+
  // These POSIX symbols must have these values regardless of OS
 diff --git a/src/header/netdb/mod.rs b/src/header/netdb/mod.rs
 --- a/src/header/netdb/mod.rs
@@ -189,22 +190,22 @@ diff --git a/src/header/netdb/lookup.rs b/src/header/netdb/lookup.rs
 +            s_addr: u32::from_ne_bytes(octets),
 +        }]);
 +    }
- 
+
      let dns_string = get_dns_server().map_err(|e| e.0)?;
- 
+
 diff --git a/src/header/netdb/mod.rs b/src/header/netdb/mod.rs
 index 3668161..dd96b25 100644
 --- a/src/header/netdb/mod.rs
 +++ b/src/header/netdb/mod.rs
 @@ -33,7 +33,7 @@ use crate::{
- 
+
  use crate::header::netinet_in::sockaddr_in6;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "linux.rs"]
  pub mod sys;
- 
+
 diff --git a/src/header/poll/mod.rs b/src/header/poll/mod.rs
 index 18132c6..f064d67 100644
 --- a/src/header/poll/mod.rs
@@ -225,24 +226,24 @@ index 3546e56..40ceaeb 100644
 @@ -20,18 +20,18 @@ use crate::{
      raw_cell::RawCell,
  };
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  mod linux;
  #[cfg(target_os = "redox")]
  mod redox;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  use self::linux as sys;
  #[cfg(target_os = "redox")]
  use self::redox as sys;
- 
+
  /// cbindgen:ignore
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  const SEPARATOR: u8 = b':';
- 
+
  /// cbindgen:ignore
 diff --git a/src/header/shadow/mod.rs b/src/header/shadow/mod.rs
 index 6d7b21f..a94868d 100644
@@ -250,12 +251,12 @@ index 6d7b21f..a94868d 100644
 +++ b/src/header/shadow/mod.rs
 @@ -24,7 +24,7 @@ use crate::{
  use super::errno::*;
- 
+
  /// cbindgen:ignore
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  const SEPARATOR: char = ':';
- 
+
  /// cbindgen:ignore
 diff --git a/src/header/signal/cbindgen.toml b/src/header/signal/cbindgen.toml
 index 15e483c..d29ee10 100644
@@ -264,7 +265,7 @@ index 15e483c..d29ee10 100644
 @@ -38,14 +38,17 @@ typedef struct ucontext ucontext_t;
  typedef struct mcontext mcontext_t;
  typedef long sig_atomic_t;
- 
+
 +// KUMO: musl's layout (the Rust libc crate's), so C and std/rustc agree: the mask
 +// follows the handler, padded to musl's 128-byte sigset_t; flags sit at offset 136.
  struct sigaction {
@@ -287,12 +288,12 @@ index 660fadc..4316b4b 100644
 @@ -26,7 +26,7 @@ use super::{
      stdio::{fprintf, stderr},
  };
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "linux.rs"]
  pub mod sys;
- 
+
 @@ -81,6 +81,13 @@ pub struct sigaction {
      /// Pointer to a signal-catching function or one of the `SIG_IGN` or
      /// `SIG_DFL`.
@@ -314,7 +315,7 @@ index 660fadc..4316b4b 100644
 +    #[cfg(not(target_os = "kumo"))]
      pub sa_mask: sigset_t,
  }
- 
+
 @@ -108,7 +116,7 @@ pub struct sigaltstack {
  /// See <https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/signal.h.html>.
  #[repr(C)]
@@ -365,7 +366,7 @@ index 834c18c..d48c08f 100644
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  pub const RENAME_WHITEOUT: c_uint = 0x04;
- 
+
  // /dev/tty + nul
 diff --git a/src/header/stdlib/mod.rs b/src/header/stdlib/mod.rs
 index e304210..ae45793 100644
@@ -378,10 +379,10 @@ index e304210..ae45793 100644
 -    #[cfg(target_os = "linux")]
 +    #[cfg(any(target_os = "linux", target_os = "kumo"))]
      let r = unsafe { open(c"/dev/ptmx".as_ptr(), flags) };
- 
+
      if r < 0 && platform::ERRNO.get() == ENOSPC {
 @@ -983,7 +983,7 @@ pub unsafe extern "C" fn ptsname_r(fildes: c_int, name: *mut c_char, namesize: s
- 
+
          if unsafe { ioctl(fildes, TIOCGPTN, ptr::from_mut(&mut pty).cast::<c_void>()) } == 0 {
              // Linux and Redox use different resource names for PTS's.
 -            #[cfg(target_os = "linux")]
@@ -395,12 +396,12 @@ index ea914bc..dcd69a0 100644
 +++ b/src/header/sys_epoll/mod.rs
 @@ -14,7 +14,7 @@ use crate::{
  };
- 
+
  /// Set the close-on-exec (`FD_CLOEXEC`) flag on the new file descriptor.
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  pub const EPOLL_CLOEXEC: c_int = 0x8_0000;
- 
+
  /// Set the close-on-exec (`FD_CLOEXEC`) flag on the new file descriptor.
 diff --git a/src/header/sys_ioctl/mod.rs b/src/header/sys_ioctl/mod.rs
 index 7f53d5f..44df273 100644
@@ -418,37 +419,37 @@ index 7f53d5f..44df273 100644
 @@ -39,10 +39,10 @@ pub unsafe extern "C" fn ioctl(fd: c_int, request: c_ulong, out: *mut c_void) ->
      unsafe { self::redox::ioctl_inner(fd, request, out) }.or_minus_one_errno()
  }
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  pub use self::linux::*;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  pub mod linux;
- 
+
  #[cfg(target_os = "redox")]
 diff --git a/src/header/sys_mman/mod.rs b/src/header/sys_mman/mod.rs
 index 555ea94..5d1defb 100644
 --- a/src/header/sys_mman/mod.rs
 +++ b/src/header/sys_mman/mod.rs
 @@ -14,7 +14,7 @@ use crate::{
- 
+
  pub use self::sys::*;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "linux.rs"]
  pub mod sys;
- 
+
 @@ -154,7 +154,7 @@ pub unsafe extern "C" fn munmap(addr: *mut c_void, len: size_t) -> c_int {
          .or_minus_one_errno()
  }
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  static SHM_PATH: &[u8] = b"/dev/shm/";
- 
+
  #[cfg(target_os = "redox")]
 diff --git a/src/header/sys_select/mod.rs b/src/header/sys_select/mod.rs
 index 37286a6..2b3b060 100644
@@ -469,7 +470,7 @@ index e0b811b..b06a3f2 100644
 +++ b/src/header/sys_syscall/mod.rs
 @@ -3,7 +3,7 @@
  //! Non-POSIX, see <https://www.man7.org/linux/man-pages/man2/syscall.2.html>.
- 
+
  // copied from sc crate
 -#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 +#[cfg(all(any(target_os = "linux", target_os = "kumo"), target_arch = "aarch64"))]
@@ -484,12 +485,12 @@ index daed58f..efdeb07 100644
 @@ -8,7 +8,7 @@
  #[path = "redox.rs"]
  pub mod sys;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "linux.rs"]
  pub mod sys;
- 
+
 diff --git a/src/header/termios/mod.rs b/src/header/termios/mod.rs
 index 9ec23f7..d765937 100644
 --- a/src/header/termios/mod.rs
@@ -497,15 +498,15 @@ index 9ec23f7..d765937 100644
 @@ -17,7 +17,7 @@ pub use self::sys::*;
  pub mod constants;
  pub use constants::*;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "linux.rs"]
  pub mod sys;
- 
+
 @@ -56,7 +56,7 @@ pub const TCSADRAIN: c_int = 1;
  pub const TCSAFLUSH: c_int = 2;
- 
+
  /// See <https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/termios.h.html>.
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
@@ -554,12 +555,12 @@ index b44b411..37daf0a 100644
 +++ b/src/header/time/constants.rs
 @@ -1,6 +1,6 @@
  use crate::platform::types::{c_char, c_int, c_long, clockid_t};
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "linux.rs"]
  pub mod sys;
- 
+
 diff --git a/src/header/unistd/sysconf.rs b/src/header/unistd/sysconf.rs
 index 50a40fe..587f23b 100644
 --- a/src/header/unistd/sysconf.rs
@@ -567,12 +568,12 @@ index 50a40fe..587f23b 100644
 @@ -6,7 +6,7 @@
  #[path = "sysconf/redox.rs"]
  mod sys;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  #[path = "sysconf/linux.rs"]
  mod sys;
- 
+
 diff --git a/src/ld_so/mod.rs b/src/ld_so/mod.rs
 --- a/src/ld_so/mod.rs
 +++ b/src/ld_so/mod.rs
@@ -590,13 +591,13 @@ diff --git a/src/ld_so/mod.rs b/src/ld_so/mod.rs
 +                } else {
 +                    valign
 +                };
- 
+
                  let tcb = Tcb::new(vsize).expect("failed to allocate TCB");
                  tcb.masters_ptr = ptr::addr_of_mut!(STATIC_TCB_MASTER);
 @@ -128,7 +136,7 @@
      }
  }
- 
+
 -#[cfg(any(target_os = "linux", target_os = "redox"))]
 +#[cfg(any(target_os = "linux", target_os = "redox", target_os = "kumo"))]
  pub unsafe fn init(
@@ -609,13 +610,13 @@ index 7bffec7..08a1943 100644
 @@ -40,6 +40,9 @@ impl Master {
  #[cfg(target_os = "linux")]
  pub type OsSpecific = ();
- 
+
 +#[cfg(target_os = "kumo")]
 +pub type OsSpecific = ();
 +
  #[cfg(target_os = "redox")]
  pub type OsSpecific = redox_rt::signal::RtSigarea;
- 
+
 @@ -321,7 +324,7 @@ impl Tcb {
      /// ```
      ///
@@ -628,7 +629,7 @@ index 7bffec7..08a1943 100644
 @@ -354,6 +357,23 @@ impl Tcb {
          }
      }
- 
+
 +    /// KUMO AArch64 TLS activation. Identical in shape to the Linux AArch64 path above:
 +    /// the ABI page's last 16 bytes hold a pointer to the TLS end, and `tpidr_el0` names
 +    /// that ABI slot so variant-I local-exec offsets resolve from it. `tpidr_el0` is
@@ -656,18 +657,18 @@ index 60d6993..217684c 100644
 @@ -28,10 +28,14 @@ pub(crate) mod sys;
  #[path = "redox/mod.rs"]
  pub(crate) mod sys;
- 
+
 +#[cfg(target_os = "kumo")]
 +#[path = "kumo.rs"]
 +pub(crate) mod sys;
 +
  pub use self::rlb::{Line, RawLineBuffer};
  pub mod rlb;
- 
+
 -#[cfg(target_os = "linux")]
 +#[cfg(any(target_os = "linux", target_os = "kumo"))]
  pub mod auxv_defs;
- 
+
  #[cfg(target_os = "redox")]
 diff --git a/src/platform/allocator/sys.rs b/src/platform/allocator/sys.rs
 index 401910d..bd010b4 100644
@@ -676,7 +677,7 @@ index 401910d..bd010b4 100644
 @@ -63,8 +63,14 @@ unsafe impl Allocator for System {
          unsafe { Sys::munmap(ptr.cast(), size).is_ok() }
      }
- 
+
 +    #[cfg(not(target_os = "kumo"))]
      fn can_release_part(&self, _flags: u32) -> bool {
          true
@@ -686,14 +687,14 @@ index 401910d..bd010b4 100644
 +    fn can_release_part(&self, _flags: u32) -> bool {
 +        false
 +    }
- 
+
      fn allocates_zeros(&self) -> bool {
          true
 diff --git a/src/header/stdio/mod.rs b/src/header/stdio/mod.rs
 --- a/src/header/stdio/mod.rs
 +++ b/src/header/stdio/mod.rs
 @@ -51,6 +51,10 @@
- 
+
  mod ext;
  mod helpers;
 +#[cfg(target_os = "kumo")]
@@ -704,7 +705,7 @@ diff --git a/src/header/stdio/mod.rs b/src/header/stdio/mod.rs
  pub mod reader;
  pub mod scanf;
 @@ -99,6 +103,15 @@
- 
+
  pub trait Writer: Write + Pending {
      fn purge(&mut self);
 +    fn is_memstream(&self) -> bool {
@@ -717,17 +718,17 @@ diff --git a/src/header/stdio/mod.rs b/src/header/stdio/mod.rs
 +        None
 +    }
  }
- 
+
  impl<W: crate::io::Write> Writer for BufWriter<W> {
 @@ -378,7 +391,8 @@
- 
+
      let mut r = stream.flush().is_err();
      // TODO: better error handling
 -    let close = Sys::close(*stream.file).map(|()| 0).or_minus_one_errno() == -1;
 +    let close = !stream.writer.is_memstream()
 +        && Sys::close(*stream.file).map(|()| 0).or_minus_one_errno() == -1;
      r = r || close;
- 
+
      if stream.flags & constants::F_PERM == 0 {
 @@ -549,6 +563,10 @@
  #[unsafe(no_mangle)]
@@ -739,11 +740,11 @@ diff --git a/src/header/stdio/mod.rs b/src/header/stdio/mod.rs
 +    }
      *stream.file
  }
- 
+
 @@ -766,7 +784,17 @@
          return -1;
      }
- 
+
 -    let err = Sys::lseek(*stream.file, off, whence).or_minus_one_errno();
 +    let err = if let Some(result) = stream.writer.memory_seek(off, whence) {
 +        match result {
@@ -761,7 +762,7 @@ diff --git a/src/header/stdio/mod.rs b/src/header/stdio/mod.rs
      }
 @@ -804,6 +832,9 @@
  }
- 
+
  pub unsafe extern "C" fn ftell_locked(stream: &mut FILE) -> off_t {
 +    if let Some(position) = stream.writer.memory_position() {
 +        return position;
@@ -780,7 +781,7 @@ diff --git a/src/header/math/cbindgen.toml b/src/header/math/cbindgen.toml
  cpp_compat = true
  # constants from openlibm
  after_includes = """
- 
+
 -#define	HUGE_VALF	(float)HUGE_VAL
 -#define	HUGE_VALL	(long double)HUGE_VAL
 -#define	INFINITY	HUGE_VALF
@@ -790,11 +791,11 @@ diff --git a/src/header/math/cbindgen.toml b/src/header/math/cbindgen.toml
 +#define HUGE_VALL __builtin_huge_vall()
 +#define INFINITY __builtin_inff()
 +#define NAN __builtin_nanf("")
- 
+
  #define	FP_ILOGB0	(-INT_MAX)
  #define	FP_ILOGBNAN	INT_MAX
 @@ -57,3 +59,8 @@
- 
+
  [enum]
  prefix_with_name = true
 +
@@ -806,7 +807,7 @@ diff --git a/src/header/elf/mod.rs b/src/header/elf/mod.rs
 --- a/src/header/elf/mod.rs
 +++ b/src/header/elf/mod.rs
 @@ -12,8 +12,10 @@
- 
+
  pub type Elf32_Word = uint32_t;
  pub type Elf32_Sword = int32_t;
 -pub type Elf64_Word = uint64_t;
@@ -815,7 +816,7 @@ diff --git a/src/header/elf/mod.rs b/src/header/elf/mod.rs
 +// shift every program/note-header field used by static build IDs. — SAKER, J740
 +pub type Elf64_Word = uint32_t;
 +pub type Elf64_Sword = int32_t;
- 
+
  pub type Elf32_Xword = uint64_t;
  pub type Elf32_Sxword = int64_t;
 
@@ -826,7 +827,7 @@ index 5d0052e..6d48ad8 100644
 @@ -1,5 +1,5 @@
 -use crate::platform::types::c_ulong;
 +use crate::platform::types::c_uint;
- 
+
  /// Used for link counts.
  #[allow(non_camel_case_types)]
 -pub type nlink_t = c_ulong;
@@ -881,11 +882,11 @@ index b02b36f..a57075e 100644
 +    pub __pad1: c_int,
      /// Number of blocks allocated for this object.
      pub st_blocks: blkcnt_t,
- 
+
 @@ -112,10 +117,8 @@ pub struct stat {
      /// Last file status change timestamp.
      pub st_ctim: timespec,
- 
+
 -    // Compared to glibc, our struct is for some reason 24 bytes too small.
 -    // Accessing atime works, so clearly the struct isn't incorrect...
 -    // This works.
@@ -893,7 +894,7 @@ index b02b36f..a57075e 100644
 +    /// Reserved for the C library, as musl's layout provides.
 +    pub __unused: [c_uint; 2],
  }
- 
+
  /// See <https://pubs.opengroup.org/onlinepubs/9799919799/functions/chmod.html>.
 diff --git a/src/platform/types.rs b/src/platform/types.rs
 index 649b3aa..90a9373 100644
@@ -925,7 +926,7 @@ index 81f2389..092e2d7 100644
 +        const OWNED_STACK = 2;
      }
  }
- 
+
 @@ -90,6 +93,9 @@ pub struct OsTid {
      pub thread_fd: usize,
      #[cfg(target_os = "linux")]
@@ -934,16 +935,16 @@ index 81f2389..092e2d7 100644
 +    #[cfg(target_os = "kumo")]
 +    pub thread_id: usize,
  }
- 
+
  unsafe impl Send for Pthread {}
 @@ -157,6 +163,9 @@ pub(crate) unsafe fn create(
- 
+
          other => unreachable!("unknown detachstate {}", other),
      }
 +    if attrs.stack == 0 {
 +        flags |= PthreadFlags::OWNED_STACK;
 +    }
- 
+
      let stack_raii = MmapGuard {
          page_start: stack_base,
 @@ -306,6 +315,7 @@ pub unsafe fn exit_current_thread(retval: Retval) -> ! {
@@ -951,7 +952,7 @@ index 81f2389..092e2d7 100644
      let stack_base = this.stack_base;
      let stack_size = this.stack_size;
 +    let flags = this.flags.load(Ordering::Acquire);
- 
+
      // dealloc_thread() or waitval.post() might unmaps the tcb so extract the thread_fd now
      #[cfg(target_os = "redox")]
 @@ -328,6 +338,13 @@ pub unsafe fn exit_current_thread(retval: Retval) -> ! {
@@ -967,7 +968,7 @@ index 81f2389..092e2d7 100644
 +    };
      unsafe { Sys::exit_thread(stack_base.cast(), stack_size) }
  }
- 
+
 @@ -336,6 +353,19 @@ unsafe fn dealloc_thread(thread: &Pthread) {
      unsafe {
          OS_TID_TO_PTHREAD.lock().remove(&thread.os_tid.get().read());
@@ -1775,3 +1776,62 @@ diff --git a/src/header/mod.rs b/src/header/mod.rs
 +
 +#[cfg(target_os = "kumo")]
 +mod kumo_compat;
+diff --git a/src/header/spawn/spawn_attr.rs b/src/header/spawn/spawn_attr.rs
+--- a/src/header/spawn/spawn_attr.rs
++++ b/src/header/spawn/spawn_attr.rs
+@@ -19,21 +19,21 @@
+     {
+         const POSIX_SPAWN_RESETIDS = 1;
+         const POSIX_SPAWN_SETPGROUP = 2;
+-        const POSIX_SPAWN_SETSIGDEF = 3;
+-        const POSIX_SPAWN_SETSIGMASK = 4;
+-        const POSIX_SPAWN_SETSCHEDPARAM = 5;
+-        const POSIX_SPAWN_SETSCHEDULER = 6;
+-        const POSIX_SPAWN_SETSID = 7;
++        const POSIX_SPAWN_SETSIGDEF = 4;
++        const POSIX_SPAWN_SETSIGMASK = 8;
++        const POSIX_SPAWN_SETSCHEDPARAM = 16;
++        const POSIX_SPAWN_SETSCHEDULER = 32;
++        const POSIX_SPAWN_SETSID = 128;
+     }
+ }
+
+ pub const POSIX_SPAWN_RESETIDS: c_short = 1;
+ pub const POSIX_SPAWN_SETPGROUP: c_short = 2;
+-pub const POSIX_SPAWN_SETSIGDEF: c_short = 3;
+-pub const POSIX_SPAWN_SETSIGMASK: c_short = 4;
+-pub const POSIX_SPAWN_SETSCHEDPARAM: c_short = 5;
+-pub const POSIX_SPAWN_SETSCHEDULER: c_short = 6;
+-pub const POSIX_SPAWN_SETSID: c_short = 7;
++pub const POSIX_SPAWN_SETSIGDEF: c_short = 4;
++pub const POSIX_SPAWN_SETSIGMASK: c_short = 8;
++pub const POSIX_SPAWN_SETSCHEDPARAM: c_short = 16;
++pub const POSIX_SPAWN_SETSCHEDULER: c_short = 32;
++pub const POSIX_SPAWN_SETSID: c_short = 128;
+
+ /// A spawn attributes object.
+ #[repr(C)]
+diff --git a/src/header/spawn/mod.rs b/src/header/spawn/mod.rs
+--- a/src/header/spawn/mod.rs
++++ b/src/header/spawn/mod.rs
+@@ -5,7 +5,7 @@
+ mod file_actions;
+ mod spawn_attr;
+
+-pub use file_actions::{Action, posix_spawn_file_actions_t};
++pub use file_actions::{Action, posix_spawn_file_actions_t, posix_spawn_file_actions_addchdir};
+ pub use spawn_attr::{Flags, posix_spawnattr_t};
+
+ use crate::{
+diff --git a/src/start.rs b/src/start.rs
+--- a/src/start.rs
++++ b/src/start.rs
+@@ -107,6 +107,8 @@
+
+     unsafe {
+         crate::pthread::init();
++        #[cfg(target_os = "kumo")]
++        crate::platform::sys::init_spawn_signals();
+         INIT_COMPLETE = true
+     }
+ }

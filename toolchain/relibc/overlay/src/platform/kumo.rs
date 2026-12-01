@@ -1,8 +1,8 @@
-//J966_r33_001
 //J971_r37_001
 //J971_r37_002
 //J971_r37_003
 //J971_r37_004
+//J971_r37_005
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -661,7 +661,11 @@ static ALT_STACK_BASE: core::cell::Cell<usize> = core::cell::Cell::new(0);
 static ALT_STACK_SIZE: core::cell::Cell<usize> = core::cell::Cell::new(0);
 /// This thread's blocked-signal mask (`sigprocmask`), bit `sig - 1`.
 #[thread_local]
-static SIGNAL_MASK: core::cell::Cell<u64> = core::cell::Cell::new(0);
+static SIGNAL_MASK: core::cell::Cell<Option<u64>> = core::cell::Cell::new(None);
+static INITIAL_SIGNAL_MASK: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_SIGNAL_MASK: AtomicU64 = AtomicU64::new(0);
+static MAIN_SIGNAL_THREAD: AtomicU64 = AtomicU64::new(0);
+static PENDING_SIGNALS: AtomicU64 = AtomicU64::new(0);
 
 core::arch::global_asm!(
     ".text",
@@ -812,7 +816,28 @@ fn async_masks() -> (u64, u64) {
             _ => caught |= 1 << (sig - 1),
         }
     }
+    // The compatibility signal thread queues a signal masked by the initial thread;
+    // report it as handled so the spawner does not apply its default kill. — KESTREL
+    caught |= ACTIVE_SIGNAL_MASK.load(Ordering::Acquire) & !ignored;
+    caught &= !(1 << (SIGKILL_NO - 1) | 1 << (SIGSTOP_NO - 1) | 1 << (SIGSEGV_NO - 1) | 1 << (SIGBUS_NO - 1) | 1 << (SIGILL_NO - 1));
     (caught, ignored)
+}
+
+pub fn init_spawn_signals() {
+    MAIN_SIGNAL_THREAD.store(thread_self_koid(), Ordering::Release);
+    refresh_async_registration();
+}
+
+fn drain_pending_signals() {
+    loop {
+        let old = PENDING_SIGNALS.load(Ordering::Acquire);
+        let ready = old & !ACTIVE_SIGNAL_MASK.load(Ordering::Acquire);
+        if ready == 0 { return; }
+        if PENDING_SIGNALS.compare_exchange(old, old & !ready, Ordering::AcqRel, Ordering::Acquire).is_err() { continue; }
+        for sig in 1..SIG_COUNT {
+            if ready & (1 << (sig - 1)) != 0 { run_disposition(sig); }
+        }
+    }
 }
 
 /// After an asynchronous disposition changed: start the handler thread once something is
@@ -873,7 +898,8 @@ extern "C" fn signal_thread_main(_arg: *mut c_void) -> *mut c_void {
         if message[2] != 0 {
             forward_to_children(sig);
         }
-        run_disposition(sig);
+        PENDING_SIGNALS.fetch_or(1 << (sig - 1), Ordering::AcqRel);
+        drain_pending_signals();
     }
 }
 
@@ -1262,6 +1288,9 @@ fn spawn_elf(
     envs: &[&[u8]],
     stdio: &[Option<(u8, u32)>; 3],
     redirects: &[Redirect],
+    cwd: &[u8],
+    mask: u64,
+    ignored: u64,
 ) -> Result<pid_t> {
     use crate::header::{
         errno::{E2BIG, EAGAIN, EINVAL, EIO, ENOMEM},
@@ -1496,7 +1525,7 @@ fn spawn_elf(
             }
         }
         // J971_r37_001: our pid and the child's working directory.
-        let proc_vmo = proc_record().ok_or(Errno(ENOMEM))?;
+        let proc_vmo = proc_record(cwd, mask, ignored).ok_or(Errno(ENOMEM))?;
         if channel_write_tag(sender, STARTUP_TAG_PROC, proc_vmo) != 0 {
             close_handle(proc_vmo);
             return Err(Errno(EIO));
@@ -1522,7 +1551,7 @@ fn spawn_elf(
         close_handle(vmo);
         vmo = 0;
 
-        let Some(pid) = child_alloc(process, koid, signal_end) else {
+        let Some(pid) = child_alloc(process, koid, signal_end, mask, ignored) else {
             let _ = process_kill_raw(process);
             return Err(Errno(EAGAIN));
         };
@@ -1888,12 +1917,16 @@ fn self_pid() -> pid_t {
 }
 
 /// The record a spawned child takes as STARTUP_TAG_PROC: our pid and the child's cwd.
-fn proc_record() -> Option<u32> {
-    let mut wire = [0u8; 8 + VFS_MAX_PATH];
+fn signal_mask() -> u64 {
+    SIGNAL_MASK.get().unwrap_or_else(|| INITIAL_SIGNAL_MASK.load(Ordering::Relaxed))
+}
+
+fn proc_record(cwd: &[u8], mask: u64, ignored: u64) -> Option<u32> {
+    let mut wire = [0u8; 8 + VFS_MAX_PATH + 16];
     wire[..8].copy_from_slice(&(self_pid() as u64).to_le_bytes());
-    let mut cwd = [0u8; VFS_MAX_PATH];
-    let len = cwd_copy(&mut cwd);
-    wire[8..8 + len].copy_from_slice(&cwd[..len]);
+    wire[8..8 + cwd.len()].copy_from_slice(cwd);
+    wire[8 + VFS_MAX_PATH..16 + VFS_MAX_PATH].copy_from_slice(&mask.to_le_bytes());
+    wire[16 + VFS_MAX_PATH..].copy_from_slice(&ignored.to_le_bytes());
     let vmo = vmo_create_raw(wire.len() as u64)?;
     for (index, chunk) in wire.chunks(256).enumerate() {
         if vmo_write(vmo, (index * 256) as u64, chunk.as_ptr(), chunk.len()) != 0 {
@@ -1906,7 +1939,7 @@ fn proc_record() -> Option<u32> {
 
 /// Take a STARTUP_TAG_PROC record: the parent's pid and our initial cwd.
 fn take_proc_record(vmo: u32) {
-    let mut wire = [0u8; 8 + VFS_MAX_PATH];
+    let mut wire = [0u8; 8 + VFS_MAX_PATH + 16];
     let mut read = 0usize;
     while read < wire.len() {
         let take = (wire.len() - read).min(256);
@@ -1922,9 +1955,19 @@ fn take_proc_record(vmo: u32) {
     if read >= 8 {
         PARENT_PID.store(u64::from_le_bytes(wire[..8].try_into().unwrap()), Ordering::Relaxed);
         if read > 8 {
-            let path = &wire[8..read];
+            let path = &wire[8..8 + VFS_MAX_PATH];
             let len = path.iter().position(|byte| *byte == 0).unwrap_or(path.len());
             cwd_seed(&path[..len]);
+        }
+        let mask = u64::from_le_bytes(wire[8 + VFS_MAX_PATH..16 + VFS_MAX_PATH].try_into().unwrap());
+        let ignored = u64::from_le_bytes(wire[16 + VFS_MAX_PATH..].try_into().unwrap());
+        let unblockable = (1 << (SIGKILL_NO - 1)) | (1 << (SIGSTOP_NO - 1));
+        INITIAL_SIGNAL_MASK.store(mask & !unblockable, Ordering::Relaxed);
+        ACTIVE_SIGNAL_MASK.store(mask & !unblockable, Ordering::Release);
+        for sig in 1..SIG_COUNT {
+            if ignored & (1 << (sig - 1)) != 0 && !matches!(sig, SIGKILL_NO | SIGSTOP_NO) {
+                SIG_HANDLER[sig].store(1, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -2445,7 +2488,7 @@ fn child_by_koid(koid: u64) -> Option<&'static mut ChildSlot> {
     None
 }
 
-fn child_alloc(process: u32, koid: u64, signal: u32) -> Option<c_int> {
+fn child_alloc(process: u32, koid: u64, signal: u32, mask: u64, ignored: u64) -> Option<c_int> {
     for index in 0..MAX_CHILDREN {
         let slot = unsafe {
             (&raw mut CHILD_TABLE)
@@ -2461,8 +2504,8 @@ fn child_alloc(process: u32, koid: u64, signal: u32) -> Option<c_int> {
                 process,
                 koid,
                 signal,
-                caught: 0,
-                ignored: 0,
+                caught: mask & !ignored,
+                ignored,
             });
             return Some(pid);
         }
@@ -3211,6 +3254,7 @@ pub unsafe extern "C" fn __kumo_startup(bootstrap: u64) -> u32 {
         crate::header::stdio::stderr = crate::header::stdio::default_stderr().get();
         crate::pthread::init();
     }
+    init_spawn_signals();
     argv_vmo
 }
 
@@ -4874,7 +4918,20 @@ impl Pal for Sys {
             spawn::Action,
         };
 
-        let _ = fat;
+        let mut cwd = [0u8; VFS_MAX_PATH];
+        let mut cwd_len = cwd_copy(&mut cwd);
+        let mut mask = signal_mask();
+        let mut ignored = 0u64;
+        for sig in 1..SIG_COUNT {
+            if SIG_HANDLER[sig].load(Ordering::Acquire) == 1 { ignored |= 1 << (sig - 1); }
+        }
+        if let Some(attr) = fat {
+            // Linux/musl flag values, matching the corrected KUMO spawn header. — KESTREL
+            if attr.flags & !(2 | 4 | 8) != 0 { return Err(Errno(EOPNOTSUPP)); }
+            if attr.flags & 8 != 0 { mask = attr.sigmask as u64; }
+            if attr.flags & 4 != 0 { ignored &= !(attr.sigdefault as u64); }
+            // D5c: SETPGROUP is accepted until process groups arrive in NS5. — KESTREL
+        }
         let tags = [STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_STDERR];
         let mut args: [&[u8]; 16] = [b""; 16];
         let mut argn = 0usize;
@@ -4927,6 +4984,19 @@ impl Pal for Sys {
         if let Some(fac) = fac {
             for action in fac {
                 match action {
+                    Action::Chdir(path) => {
+                        let mut resolved = [0u8; VFS_MAX_PATH];
+                        let len = normalize_path(&cwd[..cwd_len], path.as_bytes(), &mut resolved).ok_or(Errno(ENAMETOOLONG))?;
+                        if path.as_bytes().is_empty() { return Err(Errno(crate::header::errno::ENOENT)); }
+                        require_directory(&resolved[..len])?;
+                        cwd[..len].copy_from_slice(&resolved[..len]); cwd_len = len;
+                    }
+                    Action::FChdir(fd) => {
+                        let Some(FdSlot::Dir { path, path_len, .. }) = fd_slot(fd).copied() else {
+                            return Err(Errno(crate::header::errno::ENOTDIR));
+                        };
+                        cwd_len = usize::from(path_len); cwd[..cwd_len].copy_from_slice(&path[..cwd_len]);
+                    }
                     // J956_r22_001: `dup2(1, 2)` after stdout went to a file is `2>&1`: the
                     // child aliases its own open file, so the two share one offset.
                     Action::Dup2(from, to)
@@ -5010,6 +5080,9 @@ impl Pal for Sys {
                     // `main`. A read-only grant refuses a writable redirect here, since the
                     // child's session could not open it. — TEAL
                     Action::Open { fd, path, flag, mode } if (0..3).contains(&fd) && grant.is_some() => {
+                        let mut absolute = [0u8; VFS_MAX_PATH];
+                        let len = normalize_path(&cwd[..cwd_len], path.as_bytes(), &mut absolute).ok_or(Errno(ENAMETOOLONG))?;
+                        let path = alloc::ffi::CString::new(&absolute[..len]).map_err(|_| Errno(EINVAL))?;
                         let bytes = path.as_bytes();
                         if bytes.len() > REDIRECT_PATH_MAX {
                             return Err(Errno(ENAMETOOLONG));
@@ -5039,7 +5112,10 @@ impl Pal for Sys {
             }
         }
 
-        spawn_elf(program, &args[..argn], &envs[..envn], &stdio, &redirects[..redirect_count])
+        let mut absolute = [0u8; VFS_MAX_PATH];
+        let len = normalize_path(&cwd[..cwd_len], program.to_bytes(), &mut absolute).ok_or(Errno(ENAMETOOLONG))?;
+        let executable = alloc::ffi::CString::new(&absolute[..len]).map_err(|_| Errno(EINVAL))?;
+        spawn_elf(CStr::borrow(&executable), &args[..argn], &envs[..envn], &stdio, &redirects[..redirect_count], &cwd[..cwd_len], mask, ignored)
     }
 
     fn symlinkat(path1: CStr, fd: c_int, path2: CStr) -> Result<()> {
@@ -5728,7 +5804,7 @@ impl PalSignal for Sys {
         const SIG_SETMASK: c_int = 2;
         // SIGKILL and SIGSTOP cannot be blocked.
         const UNBLOCKABLE: u64 = (1 << (SIGKILL_NO - 1)) | (1 << (SIGSTOP_NO - 1));
-        let old = SIGNAL_MASK.get();
+        let old = signal_mask();
         if let Some(&set) = set {
             let set = set as u64;
             let new = match how {
@@ -5737,10 +5813,15 @@ impl PalSignal for Sys {
                 SIG_SETMASK => set,
                 _ => return Err(Errno(EINVAL)),
             };
-            SIGNAL_MASK.set(new & !UNBLOCKABLE);
+            SIGNAL_MASK.set(Some(new & !UNBLOCKABLE));
         }
         if let Some(oset) = oset {
             *oset = old as sigset_t;
+        }
+        if set.is_some() && MAIN_SIGNAL_THREAD.load(Ordering::Acquire) == thread_self_koid() {
+            ACTIVE_SIGNAL_MASK.store(signal_mask(), Ordering::Release);
+            refresh_async_registration();
+            drain_pending_signals();
         }
         Ok(())
     }
