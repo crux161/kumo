@@ -71,6 +71,10 @@ KUMO target crates. Host build scripts and proc macros use the host sysroot. Use
 spec used to build std, as required by this nightly's target identity checks.
 For POSIX sh, set `NIMBUS_SDK_ROOT` before sourcing `env.sh`.
 
+Std programs use one heap: std's `System` allocator through relibc malloc. The linker
+rejects an ELF containing kumo-rt's `KumoHeap` allocator (`kumo_rt::ALLOC`); leave its
+`global-allocator` feature disabled. This check runs before requested symbol stripping.
+
 Crates.io is available by default. The SDK patches `libc` with its mechanically
 admitted 0.2.185 crate (`libc = "=0.2.185"` selects this pin). A dependency requiring
 a newer libc needs a separately admitted version; the SDK does not rewrite it.

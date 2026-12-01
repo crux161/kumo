@@ -4,6 +4,7 @@
 #J968_r34_003
 #J968_r34_004
 #J968_r34_005
+#J968_r34_006
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -236,6 +237,7 @@ chmod +x "$OUT/libexec/kumo-set-stack"
 cp "$ROOT/toolchain/sdk/cargo.py" "$OUT/libexec/nimbus-cargo"
 cp "$ROOT/toolchain/sdk/rustc.py" "$OUT/libexec/nimbus-rustc"
 cp "$ROOT/toolchain/sdk/rust-link.py" "$OUT/libexec/nimbus-rust-link"
+cp "$ROOT/toolchain/sdk/check-heap.py" "$OUT/libexec/nimbus-check-heap"
 cp "$ROOT/toolchain/sdk/scratch.py" "$OUT/libexec/nimbus_scratch.py"
 cp "$ROOT/toolchain/sdk/env.sh" "$OUT/env.sh"
 chmod +x "$OUT/libexec/nimbus-rustc" "$OUT/libexec/nimbus-rust-link"

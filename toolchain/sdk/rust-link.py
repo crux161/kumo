@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J968_r34_005
+#J968_r34_006
 """The Rust std link contract, independent of the consumer's RUSTFLAGS."""
 import os
 from pathlib import Path
@@ -39,6 +40,10 @@ def expand(args, depth=0):
 args = expand(sys.argv[1:])
 if args[:2] == ["-flavor", "gnu"]:
     args = args[2:]  # ld.lld already selects ELF; this option is for multicall rust-lld
+# The guard must see symbols even when cargo/rustflags request a stripped executable.
+strip_all = any(a in ("-s", "--strip-all") for a in args)
+strip_debug = any(a in ("-S", "--strip-debug") for a in args)
+args = [a for a in args if a not in ("-s", "--strip-all", "-S", "--strip-debug")]
 match = re.search(r"--jobserver-(?:fds|auth)=(\d+),(\d+)", os.environ.get("CARGO_MAKEFLAGS", ""))
 fds = tuple(map(int, match.groups())) if match else ()
 try:
@@ -55,4 +60,10 @@ for index, arg in enumerate(args):
     if arg == "-o" and index + 1 < len(args):
         output = args[index + 1]
 if output:
+    checked = subprocess.call([sys.executable, str(sdk / "libexec/nimbus-check-heap"), output])
+    if checked:
+        sys.exit(checked)
+    if strip_all or strip_debug:
+        subprocess.run(["/opt/homebrew/opt/llvm@22/bin/llvm-strip",
+                        "--strip-all" if strip_all else "--strip-debug", output], check=True)
     sys.exit(subprocess.call([str(sdk / "libexec/kumo-set-stack"), output]))
