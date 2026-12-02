@@ -1,8 +1,8 @@
-//J971_r37_011
 //J971_r37_012
 //J971_r37_013
 //J971_r37_014
 //J971_r37_019
+//J971_r37_020
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -1484,6 +1484,23 @@ fn spawn_elf(
             let handle = handle_duplicate_raw(source).ok_or(Errno(EIO))?;
             if channel_write_tag(sender, tag, handle) != 0 {
                 close_handle(handle);
+                return Err(Errno(EIO));
+            }
+        }
+        // J971_r37_020 (PLAN/028 NS3): a process holding a terminal control capability shares
+        // that capability with children that inherit at least one non-pipe terminal fd, so
+        // foreground programs launched by an interactive shell see real `TIOCGWINSZ` / `TCGETS`
+        // while piped or file-redirected fds continue answering `ENOTTY`. — PEREGRINE
+        let tty = TTY_HANDLE.load(Ordering::Relaxed);
+        if tty != 0
+            && inherited.iter().any(|&(fd, slot, _, _)| {
+                matches!(slot, FdSlot::Input(_) | FdSlot::Output(_))
+                    && !fd_pipe(c_int::from(fd))
+            })
+        {
+            let duplicate = handle_duplicate_raw(tty).ok_or(Errno(EIO))?;
+            if channel_write_tag(sender, STARTUP_TAG_TTY, duplicate) != 0 {
+                close_handle(duplicate);
                 return Err(Errno(EIO));
             }
         }

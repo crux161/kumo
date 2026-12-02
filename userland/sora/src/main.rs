@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 
-//j934
 //J954_r20_001
 //J966_r33_001
 //J971_r37_018
 //J971_r37_019
+//J971_r37_020
 
 extern crate alloc;
 
@@ -26,13 +26,13 @@ use kumo_identity::protocol::{
 };
 use kumo_rt::{
     address_space_create, channel_create, channel_create_pair, channel_read,
-    channel_read_with_handle, channel_try_read_with_handle, channel_write,
-    channel_write_with_handle, handle_close, handle_duplicate, handle_koid, interrupt_create,
-    port_bind, port_create, port_unbind, port_wait, process_create, process_kill, process_run,
-    process_wait, resource_create_child, resource_mint_mmio, syscall_handle, thread_create,
-    thread_start, timer_create, vmar_map, vmo_create, vmo_read, vmo_write, STARTUP_TAG_ARGV,
-    STARTUP_TAG_CAP0, STARTUP_TAG_ENV, STARTUP_TAG_FS, STARTUP_TAG_FS_MOUNT, STARTUP_TAG_NET,
-    STARTUP_TAG_SIGNAL, STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_TTY,
+    channel_read_with_handle, channel_write, channel_write_with_handle, handle_close,
+    handle_duplicate, handle_koid, interrupt_create, port_bind, port_create, port_unbind,
+    port_wait, process_create, process_kill, process_run, process_wait, resource_create_child,
+    resource_mint_mmio, syscall_handle, thread_create, thread_start, timer_create, vmar_map,
+    vmo_create, vmo_read, vmo_write, STARTUP_TAG_ARGV, STARTUP_TAG_CAP0, STARTUP_TAG_ENV,
+    STARTUP_TAG_FS, STARTUP_TAG_FS_MOUNT, STARTUP_TAG_NET, STARTUP_TAG_SIGNAL, STARTUP_TAG_STDIN,
+    STARTUP_TAG_STDOUT, STARTUP_TAG_TTY,
 };
 use kumoza::{parse, DirectoryError, WorkingDirectory};
 use persona_linux::elf as linux_elf;
@@ -7119,16 +7119,31 @@ extern "C" fn sora_main(
                     }
                 }
             }
-            // interactive terminal repaint handler — a live editor or shell's stdout is just
-            // another port source, so its output reaches the console without Sora blocking on it.
-            if terminal_session_active()
-                && source.0 as u64 == TERMINAL_STDOUT_KOID.load(Ordering::Relaxed)
-            {
-                let stdout = Handle(TERMINAL_STDOUT_READ.load(Ordering::Relaxed) as u32);
-                if stdout.0 != 0 && !terminal_relay_paint(stdout) {
-                    write_shell_prompt(&cwd);
+            // interactive terminal repaint, control, and exit handlers — stdout, mode-notify,
+            // signal-mask, and process termination are all bound to the serve port so Sora never
+            // blocks on empty control channels or misses a fast child exit coalesced with final
+            // stdout output. — PEREGRINE
+            if terminal_session_active() {
+                if source.0 as u64 == TERMINAL_STDOUT_KOID.load(Ordering::Relaxed) {
+                    let stdout = Handle(TERMINAL_STDOUT_READ.load(Ordering::Relaxed) as u32);
+                    if stdout.0 != 0 && !terminal_relay_paint(stdout) {
+                        write_shell_prompt(&cwd);
+                    }
+                    continue;
                 }
-                continue;
+                if source.0 as u64 == TERMINAL_TTY_MODE_KOID.load(Ordering::Relaxed) {
+                    terminal_consume_mode_update();
+                    continue;
+                }
+                if source.0 as u64 == TERMINAL_SIGNAL_KOID.load(Ordering::Relaxed) {
+                    terminal_consume_signal_update();
+                    continue;
+                }
+                if source.0 as u64 == TERMINAL_PROCESS_KOID.load(Ordering::Relaxed) {
+                    terminal_handle_process_exit();
+                    write_shell_prompt(&cwd);
+                    continue;
+                }
             }
             // keyboard handler — input only (keystrokes → ttyd → parsed command line)
             if source == kbd_k || (hid_kbd_koid != u64::MAX && source == hid_kbd_k) {
@@ -14939,35 +14954,79 @@ fn terminal_session_kind() -> Option<sora::TerminalSessionKind> {
     sora::TerminalSessionKind::from_raw(TERMINAL_KIND.load(Ordering::Relaxed))
 }
 
-fn drain_terminal_control_updates() {
+fn bind_terminal_watch(handle: Option<Handle>, koid_slot: &AtomicU64) {
+    koid_slot.store(0, Ordering::Relaxed);
+    let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
+    let Some(h) = handle else {
+        return;
+    };
+    if port.0 == 0 || h.0 == 0 {
+        return;
+    }
+    let koid = handle_koid(h);
+    if koid != u64::MAX && port_bind(port, h) == 0 {
+        koid_slot.store(koid, Ordering::Relaxed);
+    }
+}
+
+fn terminal_consume_mode_update() {
     let mode_chan = Handle(TERMINAL_TTY_MODE_CHAN.load(Ordering::Relaxed) as u32);
-    if mode_chan.0 != 0 {
-        let mut buf = [0u8; 4];
-        while let Some((n, _)) =
-            channel_try_read_with_handle(mode_chan, buf.as_mut_ptr(), buf.len())
-        {
-            if n == 0 || n > buf.len() {
-                break;
-            }
-            if n == 1 && ttyd::TerminalMode::decode(buf[0]).is_some() {
-                TERMINAL_TTY_MODE.store(buf[0], Ordering::Relaxed);
-            }
-        }
+    if mode_chan.0 == 0 {
+        return;
     }
+    let mut buf = [0u8; 4];
+    let n = channel_read(mode_chan, buf.as_mut_ptr(), buf.len());
+    if n == 0 || n == u64::MAX {
+        let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
+        if port.0 != 0 {
+            let _ = port_unbind(port, mode_chan);
+        }
+        TERMINAL_TTY_MODE_KOID.store(0, Ordering::Relaxed);
+        return;
+    }
+    if n == 1 && ttyd::TerminalMode::decode(buf[0]).is_some() {
+        TERMINAL_TTY_MODE.store(buf[0], Ordering::Relaxed);
+    }
+}
+
+fn terminal_consume_signal_update() {
     let sig_chan = Handle(TERMINAL_SIGNAL_CHAN.load(Ordering::Relaxed) as u32);
-    if sig_chan.0 != 0 {
-        let mut buf = [0u8; 32];
-        while let Some((n, _)) = channel_try_read_with_handle(sig_chan, buf.as_mut_ptr(), buf.len())
-        {
-            if n == 0 || n > buf.len() {
+    if sig_chan.0 == 0 {
+        return;
+    }
+    let mut buf = [0u8; 32];
+    let n = channel_read(sig_chan, buf.as_mut_ptr(), buf.len());
+    if n == 0 || n == u64::MAX {
+        let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
+        if port.0 != 0 {
+            let _ = port_unbind(port, sig_chan);
+        }
+        TERMINAL_SIGNAL_KOID.store(0, Ordering::Relaxed);
+        return;
+    }
+    let len = (n as usize).min(buf.len());
+    if let Some((caught, ignored)) = sora::decode_signal_masks_msg(&buf[..len]) {
+        TERMINAL_SIGNAL_CAUGHT.store(caught, Ordering::Relaxed);
+        TERMINAL_SIGNAL_IGNORED.store(ignored, Ordering::Relaxed);
+    }
+}
+
+fn terminal_handle_process_exit() {
+    let stdout = Handle(TERMINAL_STDOUT_READ.load(Ordering::Relaxed) as u32);
+    if stdout.0 != 0 {
+        let mut buf = [0u8; kumo_ipc::MAX_INLINE_BYTES];
+        for _ in 0..32 {
+            let n = channel_read(stdout, buf.as_mut_ptr(), buf.len());
+            if n == 0 || n == u64::MAX {
                 break;
             }
-            if let Some((caught, ignored)) = sora::decode_signal_masks_msg(&buf[..n]) {
-                TERMINAL_SIGNAL_CAUGHT.store(caught, Ordering::Relaxed);
-                TERMINAL_SIGNAL_IGNORED.store(ignored, Ordering::Relaxed);
-            }
+            let len = (n as usize).min(buf.len());
+            let _ = sora::relay_console_output(&buf[..len], |chunk| {
+                shell_write(chunk.as_ptr(), chunk.len())
+            });
         }
     }
+    end_terminal_session(false);
 }
 
 /// End the active terminal session. `kill` also ends the child: Sora is giving up on a child
@@ -14975,18 +15034,8 @@ fn drain_terminal_control_updates() {
 /// EOF at child priority, J555). A child that already exited only needs its handle closed.
 fn end_terminal_session(kill: bool) {
     let kind = sora::TerminalSessionKind::from_raw(TERMINAL_KIND.swap(0, Ordering::Relaxed));
+    let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
     let process = TERMINAL_PROCESS.swap(0, Ordering::Relaxed);
-    if process != 0 {
-        if kill {
-            let keys = TERMINAL_STDIN_WRITE.load(Ordering::Relaxed);
-            diag(kind.map_or(b"terminal", |k| k.name()));
-            diag(b": keys channel ");
-            diag_hex(handle_koid(Handle(keys as u32)));
-            diag(b"\n");
-            let _ = process_kill(Handle(process as u32));
-        }
-        let _ = handle_close(Handle(process as u32));
-    }
     let stdin = TERMINAL_STDIN_WRITE.swap(0, Ordering::Relaxed);
     let stdout = TERMINAL_STDOUT_READ.swap(0, Ordering::Relaxed);
     let sig = TERMINAL_SIGNAL_CHAN.swap(0, Ordering::Relaxed);
@@ -14995,10 +15044,33 @@ fn end_terminal_session(kill: bool) {
     TERMINAL_SIGNAL_IGNORED.store(0, Ordering::Relaxed);
     TERMINAL_TTY_MODE.store(ttyd::TerminalMode::cooked().encode(), Ordering::Relaxed);
     TERMINAL_STDOUT_KOID.store(0, Ordering::Relaxed);
+    TERMINAL_PROCESS_KOID.store(0, Ordering::Relaxed);
+    TERMINAL_SIGNAL_KOID.store(0, Ordering::Relaxed);
+    TERMINAL_TTY_MODE_KOID.store(0, Ordering::Relaxed);
     TERMINAL_SILENT_KEYS.store(0, Ordering::Relaxed);
-    let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
-    if port.0 != 0 && stdout != 0 {
-        let _ = port_unbind(port, Handle(stdout as u32));
+    if port.0 != 0 {
+        if stdout != 0 {
+            let _ = port_unbind(port, Handle(stdout as u32));
+        }
+        if process != 0 {
+            let _ = port_unbind(port, Handle(process as u32));
+        }
+        if sig != 0 {
+            let _ = port_unbind(port, Handle(sig as u32));
+        }
+        if mode_notify != 0 {
+            let _ = port_unbind(port, Handle(mode_notify as u32));
+        }
+    }
+    if process != 0 {
+        if kill {
+            diag(kind.map_or(b"terminal", |k| k.name()));
+            diag(b": keys channel ");
+            diag_hex(handle_koid(Handle(stdin as u32)));
+            diag(b"\n");
+            let _ = process_kill(Handle(process as u32));
+        }
+        let _ = handle_close(Handle(process as u32));
     }
     if stdin != 0 {
         let _ = handle_close(Handle(stdin as u32));
@@ -15030,6 +15102,16 @@ static SERVE_PORT: AtomicU64 = AtomicU64::new(0);
 
 /// The koid of the live terminal child's stdout, matched against the serve port's packet source.
 static TERMINAL_STDOUT_KOID: AtomicU64 = AtomicU64::new(0);
+
+/// The koid of the live terminal child's process handle, matched on clean exit so Sora never
+/// strands a session when final stdout output and PEER_CLOSED coalesce on one port wake.
+static TERMINAL_PROCESS_KOID: AtomicU64 = AtomicU64::new(0);
+
+/// The koid of the live shell's signal-mask update channel bound to `SERVE_PORT`.
+static TERMINAL_SIGNAL_KOID: AtomicU64 = AtomicU64::new(0);
+
+/// The koid of the live shell's `ttyd` mode-notification channel bound to `SERVE_PORT`.
+static TERMINAL_TTY_MODE_KOID: AtomicU64 = AtomicU64::new(0);
 
 /// Keystrokes forwarded since an editor session last painted anything.
 static TERMINAL_SILENT_KEYS: AtomicU64 = AtomicU64::new(0);
@@ -15090,7 +15172,6 @@ fn terminal_session_input(bytes: &[u8]) -> bool {
         return false;
     }
     if bytes.contains(&CTRL_C_KEY) {
-        drain_terminal_control_updates();
         let mode = ttyd::TerminalMode::decode(TERMINAL_TTY_MODE.load(Ordering::Relaxed))
             .unwrap_or(ttyd::TerminalMode::cooked());
         let sig_chan = Handle(TERMINAL_SIGNAL_CHAN.load(Ordering::Relaxed) as u32);
@@ -15230,6 +15311,7 @@ fn start_kilo_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
     TERMINAL_PROCESS.store(child.process.map_or(0, |p| p.0 as u64), Ordering::Relaxed);
     TERMINAL_STDIN_WRITE.store(child.stdin.0 as u64, Ordering::Relaxed);
     TERMINAL_STDOUT_READ.store(child.stdout.0 as u64, Ordering::Relaxed);
+    bind_terminal_watch(child.process, &TERMINAL_PROCESS_KOID);
     debug_write(
         sora::CONSOLE_SESSION_RESET.as_ptr(),
         sora::CONSOLE_SESSION_RESET.len(),
@@ -15289,6 +15371,9 @@ fn start_brush_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
     TERMINAL_PROCESS.store(child.process.map_or(0, |p| p.0 as u64), Ordering::Relaxed);
     TERMINAL_STDIN_WRITE.store(child.stdin.0 as u64, Ordering::Relaxed);
     TERMINAL_STDOUT_READ.store(child.stdout.0 as u64, Ordering::Relaxed);
+    bind_terminal_watch(child.process, &TERMINAL_PROCESS_KOID);
+    bind_terminal_watch(child.signal, &TERMINAL_SIGNAL_KOID);
+    bind_terminal_watch(child.tty_mode_notify, &TERMINAL_TTY_MODE_KOID);
     true
 }
 
