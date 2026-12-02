@@ -2,6 +2,7 @@
 <!-- J968_r34_005 -->
 <!-- J971_r37_009 -->
 <!-- J971_r37_010 -->
+<!-- J971_r37_016 -->
 
 The SDK targets `aarch64-unknown-kumo` on an Apple Silicon Mac. Install Python 3,
 Homebrew `llvm@22` and `lld@22` (`brew install llvm@22 lld@22`), and QEMU to run programs.
@@ -80,6 +81,7 @@ from bash or zsh:
 cargo build --target aarch64-unknown-kumo
 # Or let the convenience command select the target:
 nimbus-cargo build --release
+nimbus-cargo clippy --release
 ```
 
 Programs use plain `fn main()`. No `include!` or `restricted_std` feature is needed,
@@ -106,6 +108,11 @@ Existing lockfiles can keep an older compatible registry version, leaving a newe
 path patch unused; use `cargo update -p libc --precise 0.2.191` when necessary.
 Cargo may fetch the original pinned nix Git source before applying its local patch
 when resolving a cold graph. The shipped offline closure covers registry dependencies.
+The Git patch is enabled when the selected workspace/path manifests name its exact
+URL and revision, or a resolved package in Cargo.lock records that source. Unused
+patch records do not activate it. Registry-only consumers can repeat `--locked`
+builds without an unrelated Git patch changing their lockfile. The wrapper also
+forwards SDK configuration after the `clippy` subcommand, before any `--` arguments.
 
 For KUMO target compilations the SDK supplies `rustix_use_libc`,
 `mio_unsupported_force_waker_pipe` and `getrandom_backend="linux_getrandom"`.
