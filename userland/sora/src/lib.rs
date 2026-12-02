@@ -1,11 +1,11 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j928
 //j930
 //j932
 //j933
 //J971_r37_018
+//J971_r37_019
 
 use drv_i2c_hid::{OptionalProbeCandidates, ProbeConfig, ProbePlan};
 use kumo_abi::{Errno, Handle, Status};
@@ -1151,6 +1151,56 @@ impl ShellEnv {
     }
 }
 
+/// Relibc signal-channel message tags (PROPOSAL/004, SH6-b).
+pub const SIGNAL_MSG_MASKS: u8 = b'M';
+pub const SIGNAL_MSG_SIGNAL: u8 = b'S';
+pub const SIGINT_NUM: u8 = 2;
+
+/// Action Sora takes when `0x03` (Ctrl-C) arrives during an active terminal session. — PEREGRINE
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TerminalCtrlCAction {
+    /// Pass `0x03` raw to the child's stdin (editor, or shell while line-editor raw mode cleared `ISIG`).
+    ForwardRaw,
+    /// Echo `^C\r\n` and deliver `[b'S', SIGINT, 1]` over the child's signal channel (group-forwarded).
+    SendSigintGroup,
+    /// Echo `^C\r\n` without delivering a signal (child explicitly ignored `SIGINT`).
+    Ignore,
+}
+
+/// Pure Ctrl-C routing policy for interactive terminal sessions (PLAN/028 NS3). — PEREGRINE
+pub const fn decide_terminal_ctrl_c(
+    kind: TerminalSessionKind,
+    mode: ttyd::TerminalMode,
+    has_signal_channel: bool,
+    ignored_mask: u64,
+) -> TerminalCtrlCAction {
+    if !matches!(kind, TerminalSessionKind::Shell) || !has_signal_channel || !mode.isig {
+        return TerminalCtrlCAction::ForwardRaw;
+    }
+    let sigint_bit = 1u64 << (SIGINT_NUM as usize - 1);
+    if ignored_mask & sigint_bit != 0 {
+        TerminalCtrlCAction::Ignore
+    } else {
+        TerminalCtrlCAction::SendSigintGroup
+    }
+}
+
+/// Decode a relibc `[b'M', caught_le64, ignored_le64]` disposition update from a child's signal
+/// channel. Returns `None` for any shorter or differently tagged frame. — PEREGRINE
+pub fn decode_signal_masks_msg(bytes: &[u8]) -> Option<(u64, u64)> {
+    if bytes.len() < 17 || bytes[0] != SIGNAL_MSG_MASKS {
+        return None;
+    }
+    let caught = u64::from_le_bytes(bytes[1..9].try_into().ok()?);
+    let ignored = u64::from_le_bytes(bytes[9..17].try_into().ok()?);
+    Some((caught, ignored))
+}
+
+/// Encode a group-forwarded signal delivery message (`[b'S', signo, 1]`). — PEREGRINE
+pub const fn encode_signal_group_msg(sig: u8) -> [u8; 3] {
+    [SIGNAL_MSG_SIGNAL, sig, 1]
+}
+
 /// The grid drv-fb's console has on a `width` x `height` framebuffer, as the window size a
 /// full-screen program should paint (J557). `None` when not even one cell fits, or the grid
 /// cannot be expressed in a `winsize`.
@@ -2076,5 +2126,74 @@ mod intensity_tests {
         assert_eq!(env.pairs()[0], b"HOME=/home/crux");
         assert_eq!(env.pairs()[1], b"USER=crux");
         assert_eq!(env.pairs()[5], b"KUMO_GRANT=fs");
+    }
+
+    #[test]
+    fn ctrl_c_routes_by_session_kind_isig_and_signal_masks() {
+        use super::{
+            decide_terminal_ctrl_c, decode_signal_masks_msg, encode_signal_group_msg,
+            TerminalCtrlCAction, TerminalSessionKind, SIGINT_NUM, SIGNAL_MSG_MASKS,
+            SIGNAL_MSG_SIGNAL,
+        };
+
+        // Editors always receive raw 0x03.
+        assert_eq!(
+            decide_terminal_ctrl_c(
+                TerminalSessionKind::Editor,
+                ttyd::TerminalMode::cooked(),
+                true,
+                0
+            ),
+            TerminalCtrlCAction::ForwardRaw
+        );
+        // Shell in raw mode (reedline editing, ISIG=false) receives raw 0x03.
+        assert_eq!(
+            decide_terminal_ctrl_c(
+                TerminalSessionKind::Shell,
+                ttyd::TerminalMode::raw(),
+                true,
+                0
+            ),
+            TerminalCtrlCAction::ForwardRaw
+        );
+        // Shell in cooked mode (ISIG=true) routes Ctrl-C as group SIGINT unless ignored.
+        assert_eq!(
+            decide_terminal_ctrl_c(
+                TerminalSessionKind::Shell,
+                ttyd::TerminalMode::cooked(),
+                true,
+                0
+            ),
+            TerminalCtrlCAction::SendSigintGroup
+        );
+        assert_eq!(
+            decide_terminal_ctrl_c(
+                TerminalSessionKind::Shell,
+                ttyd::TerminalMode::cooked(),
+                true,
+                1u64 << (SIGINT_NUM as usize - 1)
+            ),
+            TerminalCtrlCAction::Ignore
+        );
+        assert_eq!(
+            decide_terminal_ctrl_c(
+                TerminalSessionKind::Shell,
+                ttyd::TerminalMode::cooked(),
+                false,
+                0
+            ),
+            TerminalCtrlCAction::ForwardRaw
+        );
+
+        let mut msg = [0u8; 17];
+        msg[0] = SIGNAL_MSG_MASKS;
+        msg[1..9].copy_from_slice(&0x02u64.to_le_bytes());
+        msg[9..17].copy_from_slice(&0x10u64.to_le_bytes());
+        assert_eq!(decode_signal_masks_msg(&msg), Some((0x02, 0x10)));
+        assert_eq!(decode_signal_masks_msg(&msg[..16]), None);
+        assert_eq!(
+            encode_signal_group_msg(SIGINT_NUM),
+            [SIGNAL_MSG_SIGNAL, 2, 1]
+        );
     }
 }

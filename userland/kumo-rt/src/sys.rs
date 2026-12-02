@@ -1,8 +1,8 @@
-//j913
 //j922
 //j924
 //J943_r09_001
 //J947_r13_001
+//J971_r37_019
 
 use kumo_abi::{Handle, Rights, Status, Syscall};
 
@@ -701,6 +701,10 @@ pub const STARTUP_TAG_NET: u8 = b'n';
 /// `kumo_abi::pack_argv`). Only a launcher word that grants an environment sends one;
 /// without it the program's environment is empty, never ambient.
 pub const STARTUP_TAG_ENV: u8 = b'v';
+/// SH6-b / PLAN/028 NS3: the child's end of its per-process signal channel (PROPOSAL/004).
+/// Asynchronous signals (`[b'S', sig, group]`) travel down it and caught/ignored masks
+/// (`[b'M', caught_le64, ignored_le64]`) travel up it. — PEREGRINE
+pub const STARTUP_TAG_SIGNAL: u8 = b's';
 
 /// Explicit capabilities supplied to a newly started program. Each present field came
 /// from one transferred handle on the bootstrap channel; absent fields grant no authority.

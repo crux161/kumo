@@ -1,8 +1,8 @@
-//J971_r37_010
 //J971_r37_011
 //J971_r37_012
 //J971_r37_013
 //J971_r37_014
+//J971_r37_019
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -34,7 +34,7 @@ use crate::{
         sys_statvfs::statvfs,
         sys_time::{itimerval, timezone},
         sys_utsname::utsname,
-        termios::{ECHO, ICANON, VMIN, termios},
+        termios::{ECHO, ICANON, ISIG, VMIN, termios},
         time::{itimerspec, timespec},
     },
     iter::NulTerminated,
@@ -337,6 +337,7 @@ const TTY_OP_GET_WINDOW_SIZE: u8 = 0x06;
 const TTY_EVENT_WINDOW_SIZE: u8 = 0x03;
 const TTY_MODE_CANONICAL: u8 = 1 << 0;
 const TTY_MODE_ECHO: u8 = 1 << 1;
+const TTY_MODE_ISIG: u8 = 1 << 2;
 const TTY_REPLY_HEADER_BYTES: usize = 6;
 
 // The `kns1`/`knr1` session protocol (DESIGN/026 §4, §6). Like the vfs constants above,
@@ -3539,6 +3540,9 @@ impl Sys {
                 if mode & TTY_MODE_ECHO != 0 {
                     value.c_lflag |= ECHO as u32;
                 }
+                if mode & TTY_MODE_ISIG != 0 {
+                    value.c_lflag |= ISIG as u32;
+                }
                 value.c_cc[VMIN] = 1;
                 unsafe { out.cast::<termios>().write(value) };
                 Ok(0)
@@ -3551,6 +3555,10 @@ impl Sys {
                     0
                 }) | (if value.c_lflag & ECHO as u32 != 0 {
                     TTY_MODE_ECHO
+                } else {
+                    0
+                }) | (if value.c_lflag & ISIG as u32 != 0 {
+                    TTY_MODE_ISIG
                 } else {
                     0
                 });

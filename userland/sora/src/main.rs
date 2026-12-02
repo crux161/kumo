@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 
-//j933
 //j934
 //J954_r20_001
 //J966_r33_001
 //J971_r37_018
+//J971_r37_019
 
 extern crate alloc;
 
@@ -26,13 +26,13 @@ use kumo_identity::protocol::{
 };
 use kumo_rt::{
     address_space_create, channel_create, channel_create_pair, channel_read,
-    channel_read_with_handle, channel_write, channel_write_with_handle, handle_close,
-    handle_duplicate, handle_koid, interrupt_create, port_bind, port_create, port_unbind,
-    port_wait, process_create, process_kill, process_run, process_wait, resource_create_child,
-    resource_mint_mmio, syscall_handle, thread_create, thread_start, timer_create, vmar_map,
-    vmo_create, vmo_read, vmo_write, STARTUP_TAG_ARGV, STARTUP_TAG_CAP0, STARTUP_TAG_ENV,
-    STARTUP_TAG_FS, STARTUP_TAG_FS_MOUNT, STARTUP_TAG_NET, STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT,
-    STARTUP_TAG_TTY,
+    channel_read_with_handle, channel_try_read_with_handle, channel_write,
+    channel_write_with_handle, handle_close, handle_duplicate, handle_koid, interrupt_create,
+    port_bind, port_create, port_unbind, port_wait, process_create, process_kill, process_run,
+    process_wait, resource_create_child, resource_mint_mmio, syscall_handle, thread_create,
+    thread_start, timer_create, vmar_map, vmo_create, vmo_read, vmo_write, STARTUP_TAG_ARGV,
+    STARTUP_TAG_CAP0, STARTUP_TAG_ENV, STARTUP_TAG_FS, STARTUP_TAG_FS_MOUNT, STARTUP_TAG_NET,
+    STARTUP_TAG_SIGNAL, STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_TTY,
 };
 use kumoza::{parse, DirectoryError, WorkingDirectory};
 use persona_linux::elf as linux_elf;
@@ -12500,6 +12500,7 @@ fn set_console_echo(tty: Handle, echo: bool) -> bool {
     let mode = ttyd::TerminalMode {
         canonical: true,
         echo,
+        isig: true,
     };
     let mut reply = [0u8; ttyd::REPLY_BUF_BYTES];
     ttyd_request_reply(
@@ -14211,14 +14212,91 @@ fn console_window_size() -> Option<ttyd::WindowSize> {
 
 /// Spawn a private ttyd control channel, distinct from the child's stream channels.
 fn spawn_ttyd_control(initrd: Handle) -> Option<Handle> {
+    spawn_ttyd_control_inner(initrd, false).map(|(client, _)| client)
+}
+
+/// Spawn a private ttyd control channel plus a one-way mode-change notification channel
+/// (`ttyd` writes one encoded `TerminalMode` byte per `SetMode` transition), so Sora can track
+/// `ISIG` without racing the child's request/reply channel (PLAN/028 NS3). — PEREGRINE
+fn spawn_ttyd_control_with_notify(initrd: Handle) -> Option<(Handle, Handle)> {
+    let (client, notify) = spawn_ttyd_control_inner(initrd, true)?;
+    Some((client, notify?))
+}
+
+fn spawn_ttyd_control_inner(initrd: Handle, with_notify: bool) -> Option<(Handle, Option<Handle>)> {
     let recipe = SvcRecipe {
         initrd,
         path: TTYD_PATH,
     };
-    let instance = spawn_from_recipe(&recipe)?;
+    let (instance, notify_read) = if with_notify {
+        let (notify_read_raw, notify_write_raw) = channel_create_pair();
+        if notify_read_raw == u64::MAX || notify_write_raw == u64::MAX {
+            return None;
+        }
+        let notify_read = Handle(notify_read_raw as u32);
+        let notify_write = Handle(notify_write_raw as u32);
+        let Some((child_as, entry, stack_top, server_chan, client_chan)) =
+            run_initrd_elf_with_channel(recipe.initrd, recipe.path.as_bytes())
+        else {
+            let _ = handle_close(notify_read);
+            let _ = handle_close(notify_write);
+            return None;
+        };
+        let flags = (ProcessRunFlags::ASYNC
+            | ProcessRunFlags::TRANSFER_ARG
+            | ProcessRunFlags::TRANSFER_ARG2)
+            .bits();
+        if process_run(
+            child_as,
+            entry,
+            stack_top,
+            server_chan.0 as u64,
+            notify_write.0 as u64,
+            flags,
+        ) != 0
+        {
+            let _ = sora::close_handles(
+                &[
+                    Some(child_as),
+                    Some(server_chan),
+                    Some(client_chan),
+                    Some(notify_read),
+                    Some(notify_write),
+                ],
+                handle_close,
+            );
+            return None;
+        }
+        if handle_koid(server_chan) != u64::MAX || handle_koid(notify_write) != u64::MAX {
+            let _ = sora::close_handles(
+                &[
+                    Some(child_as),
+                    Some(client_chan),
+                    Some(notify_read),
+                    Some(server_chan),
+                    Some(notify_write),
+                ],
+                handle_close,
+            );
+            log(b"ttyd: notify transfer fail\n");
+            return None;
+        }
+        (
+            sora::SupervisedServer {
+                process: child_as,
+                client: client_chan,
+            },
+            Some(notify_read),
+        )
+    } else {
+        (spawn_from_recipe(&recipe)?, None)
+    };
     if !child_parked(process_wait()) {
         let _ = handle_close(instance.client);
         let _ = handle_close(instance.process);
+        if let Some(notify) = notify_read {
+            let _ = handle_close(notify);
+        }
         log(b"ttyd: control park fail\n");
         return None;
     }
@@ -14242,7 +14320,7 @@ fn spawn_ttyd_control(initrd: Handle) -> Option<Handle> {
     // channel is the lifetime authority; once the launched child exits, peer-closed lets
     // `ttyd` leave its serve loop and exit too. — KESTREL
     let _ = handle_close(instance.process);
-    Some(instance.client)
+    Some((instance.client, notify_read))
 }
 
 /// Which filesystem, if any, a launch is granted as its `STARTUP_TAG_FS` channel. Each grant is
@@ -14336,6 +14414,36 @@ fn run_with_startup_input_with_env(
     stdin: StdinMode<'_>,
     grant_net: bool,
     env: Option<&[&[u8]]>,
+) -> Option<InteractiveChild> {
+    run_with_startup_input_full(
+        initrd,
+        path,
+        name,
+        argv,
+        grant_initrd,
+        fs,
+        grant_tty,
+        bind_stdout,
+        stdin,
+        grant_net,
+        env,
+        false,
+    )
+}
+
+fn run_with_startup_input_full(
+    initrd: Handle,
+    path: &[u8],
+    name: &[u8],
+    argv: Option<&[&[u8]]>,
+    grant_initrd: bool,
+    fs: FsGrant,
+    grant_tty: bool,
+    bind_stdout: bool,
+    stdin: StdinMode<'_>,
+    grant_net: bool,
+    env: Option<&[&[u8]]>,
+    grant_signal: bool,
 ) -> Option<InteractiveChild> {
     let fs = effective_grant(fs);
     let refused = |reason: &[u8]| {
@@ -14454,8 +14562,26 @@ fn run_with_startup_input_with_env(
             }
         }),
     };
-    let tty_child = if grant_tty {
+    let mut tty_mode_notify = None;
+    let tty_child = if grant_tty && grant_signal {
+        spawn_ttyd_control_with_notify(initrd).map(|(client, notify)| {
+            tty_mode_notify = Some(notify);
+            client
+        })
+    } else if grant_tty {
         spawn_ttyd_control(initrd)
+    } else {
+        None
+    };
+    let mut signal_ours = None;
+    let signal_child = if grant_signal {
+        let (ours_raw, theirs_raw) = channel_create_pair();
+        if ours_raw != u64::MAX && theirs_raw != u64::MAX {
+            signal_ours = Some(Handle(ours_raw as u32));
+            Some(Handle(theirs_raw as u32))
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -14470,8 +14596,9 @@ fn run_with_startup_input_with_env(
     let initrd_bad = grant_initrd && (initrd_child_raw == 0 || initrd_child_raw == u64::MAX);
     let fs_bad = fs != FsGrant::None && fs_child.is_none();
     let tty_bad = grant_tty && tty_child.is_none();
+    let signal_bad = grant_signal && signal_child.is_none();
     let net_bad = grant_net && net_child.is_none();
-    if argv_bad || env_bad || initrd_bad || fs_bad || tty_bad || net_bad {
+    if argv_bad || env_bad || initrd_bad || fs_bad || tty_bad || signal_bad || net_bad {
         for handle in [stdout_read, stdout_write, bootstrap_send, bootstrap_child] {
             let _ = handle_close(handle);
         }
@@ -14496,6 +14623,15 @@ fn run_with_startup_input_with_env(
         if let Some(tty) = tty_child {
             let _ = handle_close(tty);
         }
+        if let Some(notify) = tty_mode_notify {
+            let _ = handle_close(notify);
+        }
+        if let Some(sig) = signal_child {
+            let _ = handle_close(sig);
+        }
+        if let Some(sig) = signal_ours {
+            let _ = handle_close(sig);
+        }
         if let Some(net) = net_child {
             let _ = handle_close(net);
         }
@@ -14505,9 +14641,9 @@ fn run_with_startup_input_with_env(
         return refused(b": startup grant unavailable\n");
     }
 
-    // Assemble the tagged set: [stdin], stdout, [argv], [cap0=initrd], [fs], [tty], [net]. Order
-    // is immaterial — the child installs by tag — but kept deterministic for serial diagnosis.
-    let mut tags: [(u8, Handle); 9] = [(0, Handle(0)); 9];
+    // Assemble the tagged set: [stdin], stdout, [argv], [cap0=initrd], [fs], [tty], [net], [env],
+    // [signal]. Order is immaterial — the child installs by tag — but kept deterministic.
+    let mut tags: [(u8, Handle); 10] = [(0, Handle(0)); 10];
     let mut expected = 0usize;
     if let Some(stdin_read) = stdin_read {
         tags[expected] = (STARTUP_TAG_STDIN, stdin_read);
@@ -14543,6 +14679,10 @@ fn run_with_startup_input_with_env(
         tags[expected] = (STARTUP_TAG_ENV, Handle(env_child_raw as u32));
         expected += 1;
     }
+    if let Some(sig) = signal_child {
+        tags[expected] = (STARTUP_TAG_SIGNAL, sig);
+        expected += 1;
+    }
 
     let mut queued = 0usize;
     for &(tag, handle) in &tags[..expected] {
@@ -14561,6 +14701,12 @@ fn run_with_startup_input_with_env(
         if let Some(writer) = stdin_writer {
             let _ = handle_close(writer);
         }
+        if let Some(sig) = signal_ours {
+            let _ = handle_close(sig);
+        }
+        if let Some(notify) = tty_mode_notify {
+            let _ = handle_close(notify);
+        }
         return refused(b": startup queue failed\n");
     }
 
@@ -14574,11 +14720,17 @@ fn run_with_startup_input_with_env(
         let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
         let koid = handle_koid(stdout_read);
         if port.0 == 0 || koid == u64::MAX || port_bind(port, stdout_read) != 0 {
-            for handle in [stdout_read, stdout_write, bootstrap_child] {
-                let _ = handle_close(handle);
-            }
+            reclaim_startup_handles(bootstrap_child, None);
+            let _ = handle_close(stdout_read);
+            let _ = handle_close(bootstrap_child);
             if let Some(writer) = stdin_writer {
                 let _ = handle_close(writer);
+            }
+            if let Some(sig) = signal_ours {
+                let _ = handle_close(sig);
+            }
+            if let Some(notify) = tty_mode_notify {
+                let _ = handle_close(notify);
             }
             return refused(b": stdout bind failed\n");
         }
@@ -14607,6 +14759,8 @@ fn run_with_startup_input_with_env(
                 stdin: writer,
                 stdout: stdout_read,
                 process,
+                signal: signal_ours,
+                tty_mode_notify,
             });
         }
         pump_to_console(stdout_read);
@@ -14620,6 +14774,12 @@ fn run_with_startup_input_with_env(
             let _ = handle_close(writer);
         }
     }
+    if let Some(sig) = signal_ours {
+        let _ = handle_close(sig);
+    }
+    if let Some(notify) = tty_mode_notify {
+        let _ = handle_close(notify);
+    }
     if let Some(process) = process {
         let _ = handle_close(process);
     }
@@ -14627,12 +14787,15 @@ fn run_with_startup_input_with_env(
     None
 }
 
-/// A running interactive child's ends: the writer for its stdin, the reader for its stdout, and
-/// the process handle that can end it when it stops answering (J556).
+/// A running interactive child's ends: the writer for its stdin, the reader for its stdout,
+/// the process handle that can end it when it stops answering (J556), and (for native shells)
+/// the signal and tty-mode observation channels (PLAN/028 NS3).
 struct InteractiveChild {
     stdin: Handle,
     stdout: Handle,
     process: Option<Handle>,
+    signal: Option<Handle>,
+    tty_mode_notify: Option<Handle>,
 }
 
 /// Recover handles from a startup message that could not be delivered. `Some(n)` drains
@@ -14752,11 +14915,21 @@ static TERMINAL_STDOUT_READ: AtomicU64 = AtomicU64::new(0);
 static TERMINAL_PROCESS: AtomicU64 = AtomicU64::new(0);
 /// Encoded `sora::TerminalSessionKind` (`0` = inactive, `1` = Editor, `2` = Shell). — PEREGRINE
 static TERMINAL_KIND: AtomicU8 = AtomicU8::new(0);
+/// Per-child signal channel (`STARTUP_TAG_SIGNAL`, PROPOSAL/004) and latest reported masks.
+/// Only populated for interactive `Shell` sessions. — PEREGRINE
+static TERMINAL_SIGNAL_CHAN: AtomicU64 = AtomicU64::new(0);
+static TERMINAL_SIGNAL_CAUGHT: AtomicU64 = AtomicU64::new(0);
+static TERMINAL_SIGNAL_IGNORED: AtomicU64 = AtomicU64::new(0);
+/// One-way mode-change notification channel from the child's private `ttyd` and latest encoded
+/// `ttyd::TerminalMode`. Drained non-blockingly before routing Ctrl-C. — PEREGRINE
+static TERMINAL_TTY_MODE_CHAN: AtomicU64 = AtomicU64::new(0);
+static TERMINAL_TTY_MODE: AtomicU8 = AtomicU8::new(ttyd::TerminalMode::cooked().encode());
 
 /// The key that ends a live terminal session from the keyboard: Ctrl-\, the serial console's
 /// escape prefix. The kernel keeps that byte on serial, so this reaches Sora only from a USB or
 /// I2C keyboard, which otherwise has no way out of a child that stopped answering.
 const TERMINAL_ESCAPE_KEY: u8 = 0x1c;
+const CTRL_C_KEY: u8 = 0x03;
 
 fn terminal_session_active() -> bool {
     TERMINAL_STDIN_WRITE.load(Ordering::Relaxed) != 0
@@ -14764,6 +14937,37 @@ fn terminal_session_active() -> bool {
 
 fn terminal_session_kind() -> Option<sora::TerminalSessionKind> {
     sora::TerminalSessionKind::from_raw(TERMINAL_KIND.load(Ordering::Relaxed))
+}
+
+fn drain_terminal_control_updates() {
+    let mode_chan = Handle(TERMINAL_TTY_MODE_CHAN.load(Ordering::Relaxed) as u32);
+    if mode_chan.0 != 0 {
+        let mut buf = [0u8; 4];
+        while let Some((n, _)) =
+            channel_try_read_with_handle(mode_chan, buf.as_mut_ptr(), buf.len())
+        {
+            if n == 0 || n > buf.len() {
+                break;
+            }
+            if n == 1 && ttyd::TerminalMode::decode(buf[0]).is_some() {
+                TERMINAL_TTY_MODE.store(buf[0], Ordering::Relaxed);
+            }
+        }
+    }
+    let sig_chan = Handle(TERMINAL_SIGNAL_CHAN.load(Ordering::Relaxed) as u32);
+    if sig_chan.0 != 0 {
+        let mut buf = [0u8; 32];
+        while let Some((n, _)) = channel_try_read_with_handle(sig_chan, buf.as_mut_ptr(), buf.len())
+        {
+            if n == 0 || n > buf.len() {
+                break;
+            }
+            if let Some((caught, ignored)) = sora::decode_signal_masks_msg(&buf[..n]) {
+                TERMINAL_SIGNAL_CAUGHT.store(caught, Ordering::Relaxed);
+                TERMINAL_SIGNAL_IGNORED.store(ignored, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 /// End the active terminal session. `kill` also ends the child: Sora is giving up on a child
@@ -14785,6 +14989,11 @@ fn end_terminal_session(kill: bool) {
     }
     let stdin = TERMINAL_STDIN_WRITE.swap(0, Ordering::Relaxed);
     let stdout = TERMINAL_STDOUT_READ.swap(0, Ordering::Relaxed);
+    let sig = TERMINAL_SIGNAL_CHAN.swap(0, Ordering::Relaxed);
+    let mode_notify = TERMINAL_TTY_MODE_CHAN.swap(0, Ordering::Relaxed);
+    TERMINAL_SIGNAL_CAUGHT.store(0, Ordering::Relaxed);
+    TERMINAL_SIGNAL_IGNORED.store(0, Ordering::Relaxed);
+    TERMINAL_TTY_MODE.store(ttyd::TerminalMode::cooked().encode(), Ordering::Relaxed);
     TERMINAL_STDOUT_KOID.store(0, Ordering::Relaxed);
     TERMINAL_SILENT_KEYS.store(0, Ordering::Relaxed);
     let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
@@ -14796,6 +15005,12 @@ fn end_terminal_session(kill: bool) {
     }
     if stdout != 0 {
         let _ = handle_close(Handle(stdout as u32));
+    }
+    if sig != 0 {
+        let _ = handle_close(Handle(sig as u32));
+    }
+    if mode_notify != 0 {
+        let _ = handle_close(Handle(mode_notify as u32));
     }
     if kind.is_none_or(|k| k.clears_screen_on_transition()) {
         // Clear after every editor exit, including forced exits, before the caller redraws
@@ -14873,6 +15088,42 @@ fn terminal_session_input(bytes: &[u8]) -> bool {
         debug_write(SUFFIX.as_ptr(), SUFFIX.len());
         end_terminal_session(true);
         return false;
+    }
+    if bytes.contains(&CTRL_C_KEY) {
+        drain_terminal_control_updates();
+        let mode = ttyd::TerminalMode::decode(TERMINAL_TTY_MODE.load(Ordering::Relaxed))
+            .unwrap_or(ttyd::TerminalMode::cooked());
+        let sig_chan = Handle(TERMINAL_SIGNAL_CHAN.load(Ordering::Relaxed) as u32);
+        let ignored = TERMINAL_SIGNAL_IGNORED.load(Ordering::Relaxed);
+        let action = sora::decide_terminal_ctrl_c(kind, mode, sig_chan.0 != 0, ignored);
+        if action != sora::TerminalCtrlCAction::ForwardRaw {
+            let mut start = 0usize;
+            for (idx, &b) in bytes.iter().enumerate() {
+                if b == CTRL_C_KEY {
+                    if idx > start {
+                        let slice = &bytes[start..idx];
+                        if channel_write(stdin, slice.as_ptr(), slice.len()) != Errno::Ok.status() {
+                            end_terminal_session(false);
+                            return false;
+                        }
+                    }
+                    let _ = shell_write(b"^C\r\n".as_ptr(), 4);
+                    if action == sora::TerminalCtrlCAction::SendSigintGroup {
+                        let msg = sora::encode_signal_group_msg(sora::SIGINT_NUM);
+                        let _ = channel_write(sig_chan, msg.as_ptr(), msg.len());
+                    }
+                    start = idx + 1;
+                }
+            }
+            if start < bytes.len() {
+                let tail = &bytes[start..];
+                if channel_write(stdin, tail.as_ptr(), tail.len()) != Errno::Ok.status() {
+                    end_terminal_session(false);
+                    return false;
+                }
+            }
+            return true;
+        }
     }
     if channel_write(stdin, bytes.as_ptr(), bytes.len()) != Errno::Ok.status() {
         // Its stdin's read end is gone: the child exited.
@@ -15008,7 +15259,7 @@ fn start_brush_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
     };
     let env = sora::ShellEnv::for_session(session());
     let env_pairs = env.pairs();
-    let Some(child) = run_with_startup_input_with_env(
+    let Some(child) = run_with_startup_input_full(
         initrd,
         BRUSH_PATH.as_bytes(),
         b"brush",
@@ -15020,12 +15271,21 @@ fn start_brush_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
         StdinMode::Interactive,
         false,
         Some(&env_pairs),
+        true,
     ) else {
         debug_write(b"brush: session unavailable\n".as_ptr(), 27);
         return false;
     };
     TERMINAL_KIND.store(sora::TerminalSessionKind::Shell.to_raw(), Ordering::Relaxed);
     TERMINAL_SILENT_KEYS.store(0, Ordering::Relaxed);
+    TERMINAL_SIGNAL_CAUGHT.store(0, Ordering::Relaxed);
+    TERMINAL_SIGNAL_IGNORED.store(0, Ordering::Relaxed);
+    TERMINAL_TTY_MODE.store(ttyd::TerminalMode::cooked().encode(), Ordering::Relaxed);
+    TERMINAL_SIGNAL_CHAN.store(child.signal.map_or(0, |h| h.0 as u64), Ordering::Relaxed);
+    TERMINAL_TTY_MODE_CHAN.store(
+        child.tty_mode_notify.map_or(0, |h| h.0 as u64),
+        Ordering::Relaxed,
+    );
     TERMINAL_PROCESS.store(child.process.map_or(0, |p| p.0 as u64), Ordering::Relaxed);
     TERMINAL_STDIN_WRITE.store(child.stdin.0 as u64, Ordering::Relaxed);
     TERMINAL_STDOUT_READ.store(child.stdout.0 as u64, Ordering::Relaxed);

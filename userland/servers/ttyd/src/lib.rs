@@ -4,6 +4,7 @@
 //j513
 //j557
 //j564
+//J971_r37_019
 
 //! `ttyd` - the P8 TTY line-discipline core.
 //!
@@ -100,17 +101,24 @@ const BACKSPACE: u8 = 0x08;
 pub struct TerminalMode {
     pub canonical: bool,
     pub echo: bool,
+    /// PLAN/028 NS3: POSIX `ISIG` (bit 2). True in cooked mode, false in raw mode (`cfmakeraw`).
+    /// Sora observes mode transitions over a private notify channel so Ctrl-C routes to `SIGINT`
+    /// only when `isig` is enabled and passes raw to line editors like reedline when disabled.
+    /// — PEREGRINE
+    pub isig: bool,
 }
 
 impl TerminalMode {
     const CANONICAL: u8 = 1 << 0;
     const ECHO: u8 = 1 << 1;
-    const KNOWN: u8 = Self::CANONICAL | Self::ECHO;
+    const ISIG: u8 = 1 << 2;
+    const KNOWN: u8 = Self::CANONICAL | Self::ECHO | Self::ISIG;
 
     pub const fn cooked() -> TerminalMode {
         TerminalMode {
             canonical: true,
             echo: true,
+            isig: true,
         }
     }
 
@@ -118,12 +126,14 @@ impl TerminalMode {
         TerminalMode {
             canonical: false,
             echo: false,
+            isig: false,
         }
     }
 
     pub const fn encode(self) -> u8 {
         (if self.canonical { Self::CANONICAL } else { 0 })
             | (if self.echo { Self::ECHO } else { 0 })
+            | (if self.isig { Self::ISIG } else { 0 })
     }
 
     pub const fn decode(flags: u8) -> Option<TerminalMode> {
@@ -133,6 +143,7 @@ impl TerminalMode {
         Some(TerminalMode {
             canonical: flags & Self::CANONICAL != 0,
             echo: flags & Self::ECHO != 0,
+            isig: flags & Self::ISIG != 0,
         })
     }
 }
@@ -1047,6 +1058,9 @@ impl<const N: usize> Default for LineDiscipline<N> {
 pub trait Transport {
     fn recv(&mut self, buf: &mut [u8]) -> Option<usize>;
     fn send(&mut self, frame: &[u8]);
+    /// Called after a `SetMode` changes the terminal's mode, so an external observer (Sora) can
+    /// track `ISIG`/raw transitions without racing the client's request/reply channel. — PEREGRINE
+    fn mode_changed(&mut self, _mode: TerminalMode) {}
 }
 
 /// Server state for one tty session.
@@ -1199,7 +1213,11 @@ impl<const N: usize> TtyServer<N> {
         if Request::decode(&request_buf[..n]) == Some(Request::Shutdown) {
             return false;
         }
+        let prev_mode = self.mode;
         let reply_len = self.dispatch(&request_buf[..n], reply_buf);
+        if self.mode != prev_mode {
+            transport.mode_changed(self.mode);
+        }
         if reply_len != 0 {
             transport.send(&reply_buf[..reply_len]);
             // A reply can carry a password line; do not leave it in the buffer.
@@ -1619,6 +1637,7 @@ mod tests {
         let quiet = TerminalMode {
             canonical: true,
             echo: false,
+            isig: true,
         };
         server.dispatch(
             &encode_request(Request::set_mode(quiet, SetModeAction::Flush)),
@@ -2037,5 +2056,54 @@ mod tests {
         let result = tty.feed_byte(0x09, &mut submitted);
         assert_eq!(tty.pending(), b"help ");
         assert_eq!(result.echo.as_bytes(), b" ");
+    }
+
+    #[test]
+    fn isig_round_trips_and_serve_once_notifies_mode_transitions() {
+        assert_eq!(TerminalMode::cooked().encode(), 0b111);
+        assert_eq!(TerminalMode::raw().encode(), 0);
+        for bits in 0u8..=0b111 {
+            let mode = TerminalMode::decode(bits).expect("valid 3-bit mode");
+            assert_eq!(mode.encode(), bits);
+        }
+        assert_eq!(TerminalMode::decode(0b1000), None);
+
+        struct ObserverTransport {
+            requests: alloc::vec::Vec<alloc::vec::Vec<u8>>,
+            index: usize,
+            notified: alloc::vec::Vec<TerminalMode>,
+        }
+        impl Transport for ObserverTransport {
+            fn recv(&mut self, buf: &mut [u8]) -> Option<usize> {
+                let req = self.requests.get(self.index)?;
+                self.index += 1;
+                buf[..req.len()].copy_from_slice(req);
+                Some(req.len())
+            }
+            fn send(&mut self, _frame: &[u8]) {}
+            fn mode_changed(&mut self, mode: TerminalMode) {
+                self.notified.push(mode);
+            }
+        }
+
+        let mut transport = ObserverTransport {
+            requests: alloc::vec![
+                encode_request(Request::set_mode(TerminalMode::raw(), SetModeAction::Now)),
+                encode_request(Request::set_mode(TerminalMode::raw(), SetModeAction::Now)),
+                encode_request(Request::get_mode()),
+                encode_request(Request::set_mode(
+                    TerminalMode::cooked(),
+                    SetModeAction::Now,
+                )),
+            ],
+            index: 0,
+            notified: alloc::vec::Vec::new(),
+        };
+        let mut server = TtyServer::new();
+        server.serve(&mut transport);
+        assert_eq!(
+            transport.notified,
+            alloc::vec![TerminalMode::raw(), TerminalMode::cooked()]
+        );
     }
 }
