@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 
-//j932
 //j933
 //j934
 //J954_r20_001
 //J966_r33_001
+//J971_r37_018
 
 extern crate alloc;
 
@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use drv_blk::BlockAccess;
 use kumo_abi::{
     BootInfo, Errno, Framebuffer, Handle, ProcessRunFlags, Rights, VmarFlags, AUTOEXEC_PATH,
-    BMP_VIEW_PATH, CAT_PATH, DRV_GPU_PATH, DRV_XHCI_PATH, FAT32_IMG_PATH, FATFS_PATH,
+    BMP_VIEW_PATH, BRUSH_PATH, CAT_PATH, DRV_GPU_PATH, DRV_XHCI_PATH, FAT32_IMG_PATH, FATFS_PATH,
     GFX_CLIENT_PATH, GPU_CONTAIN_CLIENT_PATH, GPU_CONTAIN_SERVER_PATH, GPU_LANE_PATH, GROUP_PATH,
     HOSTNAME_PATH, IDENTITYD_PATH, KILO_PATH, LS_PATH, NETSTACK_PATH, PASSWD_PATH, REDOXFSD_PATH,
     RELIBC_SMOKE_PATH, SHADOW_PATH, STD_SMOKE_PATH, SVC_HEALTH_PATH, TTYD_PATH, WC_PATH,
@@ -7119,12 +7119,13 @@ extern "C" fn sora_main(
                     }
                 }
             }
-            // editor repaint handler — a live full-screen program's stdout is just another
-            // port source, so its output reaches the console without Sora ever blocking on it.
-            if kilo_session_active() && source.0 as u64 == KILO_STDOUT_KOID.load(Ordering::Relaxed)
+            // interactive terminal repaint handler — a live editor or shell's stdout is just
+            // another port source, so its output reaches the console without Sora blocking on it.
+            if terminal_session_active()
+                && source.0 as u64 == TERMINAL_STDOUT_KOID.load(Ordering::Relaxed)
             {
-                let stdout = Handle(KILO_STDOUT_READ.load(Ordering::Relaxed) as u32);
-                if stdout.0 != 0 && !kilo_relay_paint(stdout) {
+                let stdout = Handle(TERMINAL_STDOUT_READ.load(Ordering::Relaxed) as u32);
+                if stdout.0 != 0 && !terminal_relay_paint(stdout) {
                     write_shell_prompt(&cwd);
                 }
                 continue;
@@ -7145,15 +7146,12 @@ extern "C" fn sora_main(
                 if n > 0 {
                     settle_first_prompt(&mut first_prompt, port, &cwd, b"a key");
                 }
-                if n > 0 && kilo_session_active() {
-                    // A full-screen editor owns the keyboard while it runs: each byte goes
-                    // straight through, unedited and unechoed. When the session ends the
-                    // shell prompt returns.
-                    for i in 0..n {
-                        if !kilo_session_key(serve_buf[i]) {
-                            write_shell_prompt(&cwd);
-                            break;
-                        }
+                if n > 0 && terminal_session_active() {
+                    // Preserve each input message's batch: splitting an escape sequence
+                    // into separate channel reads makes terminal parsers see a bare Esc.
+                    // Input passes through unedited and unechoed. — KESTREL / PEREGRINE
+                    if !terminal_session_input(&serve_buf[..n]) {
+                        write_shell_prompt(&cwd);
                     }
                 } else if n > 0
                     && focus_view
@@ -7685,6 +7683,12 @@ fn eval_command(
         // source. Everything it needs was built by J509/J511-J514 for its own reasons; this
         // launcher only grants and gets out of the way. — TIMBERDOODLE
         start_kilo_session(initrd, cmd);
+        return true;
+    } else if cmd.name == "brush" {
+        // PLAN/028 NS3: launch the native interactive shell as an ordinary unprivileged
+        // terminal child; Sora keeps authority words and kumoza remains the recovery shell.
+        // — PEREGRINE
+        start_brush_session(initrd, cmd);
         return true;
     } else if cmd.name == "ruststd" {
         // The Rust std gate (DESIGN/008 I-b): the same grants the C smoke gets, because
@@ -8849,7 +8853,7 @@ fn run_program_background(initrd: Handle, argv: &[alloc::string::String], grant_
     let Some(name) = argv.first().map(|n| n.as_bytes()) else {
         return;
     };
-    if name == b"lua-repl" || name == b"kilo" {
+    if name == b"lua-repl" || name == b"kilo" || name == b"brush" {
         usage(b"bg: interactive programs cannot run in the background\n");
         return;
     }
@@ -14578,7 +14582,7 @@ fn run_with_startup_input_with_env(
             }
             return refused(b": stdout bind failed\n");
         }
-        KILO_STDOUT_KOID.store(koid, Ordering::Relaxed);
+        TERMINAL_STDOUT_KOID.store(koid, Ordering::Relaxed);
     }
 
     let flags = ProcessRunFlags::TRANSFER_ARG.bits();
@@ -14739,47 +14743,50 @@ fn start_lua_session(initrd: Handle) -> bool {
     lua_relay_reply(stdout_read)
 }
 
-/// The live `kilo` session's two ends, or 0 when none is running. Globals for the same
-/// reason the Lua session's are: the session outlives the shell frame that created it.
-static KILO_STDIN_WRITE: AtomicU64 = AtomicU64::new(0);
-static KILO_STDOUT_READ: AtomicU64 = AtomicU64::new(0);
-/// The live editor's process handle (with `MANAGE`), kept so Sora can end an editor it gives
-/// up on (J556). 0 when there is none.
-static KILO_PROCESS: AtomicU64 = AtomicU64::new(0);
+/// The live interactive terminal session's two ends, or 0 when none is running. Globals for
+/// the same reason the Lua session's are: the session outlives the shell frame that created it.
+static TERMINAL_STDIN_WRITE: AtomicU64 = AtomicU64::new(0);
+static TERMINAL_STDOUT_READ: AtomicU64 = AtomicU64::new(0);
+/// The live terminal child's process handle (with `MANAGE`), kept so Sora can end a child it
+/// gives up on (J556). 0 when there is none.
+static TERMINAL_PROCESS: AtomicU64 = AtomicU64::new(0);
+/// Encoded `sora::TerminalSessionKind` (`0` = inactive, `1` = Editor, `2` = Shell). — PEREGRINE
+static TERMINAL_KIND: AtomicU8 = AtomicU8::new(0);
 
-/// The key that ends a live editor from the keyboard: Ctrl-\, the serial console's escape
-/// prefix. The kernel keeps that byte on serial, so this reaches Sora only from a USB or I2C
-/// keyboard, which until now had no way out of an editor that stopped answering.
-const KILO_ESCAPE_KEY: u8 = 0x1c;
+/// The key that ends a live terminal session from the keyboard: Ctrl-\, the serial console's
+/// escape prefix. The kernel keeps that byte on serial, so this reaches Sora only from a USB or
+/// I2C keyboard, which otherwise has no way out of a child that stopped answering.
+const TERMINAL_ESCAPE_KEY: u8 = 0x1c;
 
-fn kilo_session_active() -> bool {
-    KILO_STDIN_WRITE.load(Ordering::Relaxed) != 0
+fn terminal_session_active() -> bool {
+    TERMINAL_STDIN_WRITE.load(Ordering::Relaxed) != 0
 }
 
-/// End the editor session. `kill` also ends the editor: Sora is giving up on a child that may
-/// still be alive. Closing its stdin alone is not enough. relibc reads end-of-file as 0, and
-/// Kilo's `while ((nread = read(fd,&c,1)) == 0);` then spins at child priority, above Sora's,
-/// for good. That is how J555's watchdog left the board needing a reset. An editor that
-/// already exited only needs its handle closed. — TIMBERDOODLE
-fn end_kilo_session(kill: bool) {
-    let process = KILO_PROCESS.swap(0, Ordering::Relaxed);
+fn terminal_session_kind() -> Option<sora::TerminalSessionKind> {
+    sora::TerminalSessionKind::from_raw(TERMINAL_KIND.load(Ordering::Relaxed))
+}
+
+/// End the active terminal session. `kill` also ends the child: Sora is giving up on a child
+/// that may still be alive. Closing its stdin alone is not enough for `kilo` (which spins on
+/// EOF at child priority, J555). A child that already exited only needs its handle closed.
+fn end_terminal_session(kill: bool) {
+    let kind = sora::TerminalSessionKind::from_raw(TERMINAL_KIND.swap(0, Ordering::Relaxed));
+    let process = TERMINAL_PROCESS.swap(0, Ordering::Relaxed);
     if process != 0 {
         if kill {
-            // Name Sora's end of the editor's key channel. The kernel's kill report names
-            // the far end of whatever channel the editor was parked on, so the two match
-            // exactly when the editor was waiting for keys.
-            let keys = KILO_STDIN_WRITE.load(Ordering::Relaxed);
-            diag(b"kilo: keys channel ");
+            let keys = TERMINAL_STDIN_WRITE.load(Ordering::Relaxed);
+            diag(kind.map_or(b"terminal", |k| k.name()));
+            diag(b": keys channel ");
             diag_hex(handle_koid(Handle(keys as u32)));
             diag(b"\n");
             let _ = process_kill(Handle(process as u32));
         }
         let _ = handle_close(Handle(process as u32));
     }
-    let stdin = KILO_STDIN_WRITE.swap(0, Ordering::Relaxed);
-    let stdout = KILO_STDOUT_READ.swap(0, Ordering::Relaxed);
-    KILO_STDOUT_KOID.store(0, Ordering::Relaxed);
-    KILO_SILENT_KEYS.store(0, Ordering::Relaxed);
+    let stdin = TERMINAL_STDIN_WRITE.swap(0, Ordering::Relaxed);
+    let stdout = TERMINAL_STDOUT_READ.swap(0, Ordering::Relaxed);
+    TERMINAL_STDOUT_KOID.store(0, Ordering::Relaxed);
+    TERMINAL_SILENT_KEYS.store(0, Ordering::Relaxed);
     let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
     if port.0 != 0 && stdout != 0 {
         let _ = port_unbind(port, Handle(stdout as u32));
@@ -14790,23 +14797,27 @@ fn end_kilo_session(kill: bool) {
     if stdout != 0 {
         let _ = handle_close(Handle(stdout as u32));
     }
-    // Clear after every exit, including forced exits, before the caller redraws
-    // the shell prompt. No newline should move that prompt off row one. — KESTREL
-    debug_write(
-        sora::CONSOLE_SESSION_RESET.as_ptr(),
-        sora::CONSOLE_SESSION_RESET.len(),
-    );
+    if kind.is_none_or(|k| k.clears_screen_on_transition()) {
+        // Clear after every editor exit, including forced exits, before the caller redraws
+        // the shell prompt. No newline should move that prompt off row one. — KESTREL
+        debug_write(
+            sora::CONSOLE_SESSION_RESET.as_ptr(),
+            sora::CONSOLE_SESSION_RESET.len(),
+        );
+    } else {
+        debug_write(b"\r\n".as_ptr(), 2);
+    }
 }
 
 /// Sora's serve port, published so a session started deep in the shell can bind its
 /// child's stdout to the same loop that already multiplexes console, block, net and keys.
 static SERVE_PORT: AtomicU64 = AtomicU64::new(0);
 
-/// The koid of the live editor's stdout, matched against the serve port's packet source.
-static KILO_STDOUT_KOID: AtomicU64 = AtomicU64::new(0);
+/// The koid of the live terminal child's stdout, matched against the serve port's packet source.
+static TERMINAL_STDOUT_KOID: AtomicU64 = AtomicU64::new(0);
 
-/// Keystrokes forwarded since the editor last painted anything.
-static KILO_SILENT_KEYS: AtomicU64 = AtomicU64::new(0);
+/// Keystrokes forwarded since an editor session last painted anything.
+static TERMINAL_SILENT_KEYS: AtomicU64 = AtomicU64::new(0);
 
 /// How many keys a live editor may swallow without drawing before Sora takes the keyboard
 /// back. Kilo repaints on every key, so any run this long means the far end is gone or
@@ -14815,18 +14826,17 @@ static KILO_SILENT_KEYS: AtomicU64 = AtomicU64::new(0);
 /// a user typing on USB has no way out at all. — TIMBERDOODLE
 const KILO_SILENT_KEY_LIMIT: u64 = 64;
 
-/// Relay one repaint. The serve port fires once per child write, so this reads exactly
-/// once: a second read would find the channel empty and park Sora with nothing left to
-/// wake it — the same hazard J510 fixed one layer down. Returns false when the editor's
-/// stdout is gone, which is the only end-of-session signal an editor gives.
-fn kilo_relay_paint(stdout: Handle) -> bool {
+/// Relay one stdout message from the active terminal child. The serve port fires once per child
+/// write, so this reads exactly once: a second read would find the channel empty and park Sora
+/// with nothing left to wake it (J510). Returns false when the child's stdout is gone.
+fn terminal_relay_paint(stdout: Handle) -> bool {
     // ChannelRead consumes one whole message, discarding any bytes that do not
     // fit. A TTY control-reply buffer is not a stdout-message bound. — KESTREL
     let mut buf = [0u8; kumo_ipc::MAX_INLINE_BYTES];
     let n = channel_read(stdout, buf.as_mut_ptr(), buf.len());
     if n == 0 || n == u64::MAX {
-        // 0 is the editor's stdout closing: it exited.
-        end_kilo_session(n == u64::MAX);
+        // 0 is the child's stdout closing: it exited.
+        end_terminal_session(n == u64::MAX);
         return false;
     }
     if sora::relay_console_output(&buf[..n as usize], |chunk| {
@@ -14834,42 +14844,53 @@ fn kilo_relay_paint(stdout: Handle) -> bool {
     }) {
         // A complete repaint is editor progress, not a lifetime key budget.
         // Lua output must not reset this editor's liveness counter. — KESTREL
-        KILO_SILENT_KEYS.store(0, Ordering::Relaxed);
+        TERMINAL_SILENT_KEYS.store(0, Ordering::Relaxed);
         true
     } else {
-        end_kilo_session(true);
+        end_terminal_session(true);
         false
     }
 }
 
-/// Forward one raw keystroke to the editor and render what it draws in response.
+/// Forward one raw input batch to the active terminal child (editor or interactive shell).
 ///
-/// Deliberately byte-at-a-time and unedited: `kilo` put its terminal in noncanonical mode
-/// through its own ttyd control capability (J512), so the shell's line editor must not
-/// stand between the key and the program. Returns false when the session has ended.
-fn kilo_session_key(byte: u8) -> bool {
-    let stdin = Handle(KILO_STDIN_WRITE.load(Ordering::Relaxed) as u32);
-    let stdout = Handle(KILO_STDOUT_READ.load(Ordering::Relaxed) as u32);
+/// Deliberately unedited: the child owns its terminal mode through its own ttyd control
+/// capability (J512), so Sora's line editor must not stand between keys and the program.
+/// Preserving the batch avoids splitting multi-byte ESC sequences across channel reads.
+/// Returns false when the session has ended. — KESTREL / PEREGRINE
+fn terminal_session_input(bytes: &[u8]) -> bool {
+    let stdin = Handle(TERMINAL_STDIN_WRITE.load(Ordering::Relaxed) as u32);
+    let stdout = Handle(TERMINAL_STDOUT_READ.load(Ordering::Relaxed) as u32);
     if stdin.0 == 0 || stdout.0 == 0 {
         return false;
     }
     let _ = stdout;
-    if byte == KILO_ESCAPE_KEY {
-        const MESSAGE: &[u8] = b"\r\nkilo: ended by Ctrl-\\\r\n";
-        debug_write(MESSAGE.as_ptr(), MESSAGE.len());
-        end_kilo_session(true);
+    let kind = terminal_session_kind().unwrap_or(sora::TerminalSessionKind::Editor);
+    if bytes.contains(&TERMINAL_ESCAPE_KEY) {
+        debug_write(b"\r\n".as_ptr(), 2);
+        debug_write(kind.name().as_ptr(), kind.name().len());
+        const SUFFIX: &[u8] = b": ended by Ctrl-\\\r\n";
+        debug_write(SUFFIX.as_ptr(), SUFFIX.len());
+        end_terminal_session(true);
         return false;
     }
-    if channel_write(stdin, &byte, 1) != Errno::Ok.status() {
-        // Its stdin's read end is gone: the editor exited.
-        end_kilo_session(false);
+    if channel_write(stdin, bytes.as_ptr(), bytes.len()) != Errno::Ok.status() {
+        // Its stdin's read end is gone: the child exited.
+        end_terminal_session(false);
         return false;
     }
-    if KILO_SILENT_KEYS.fetch_add(1, Ordering::Relaxed) + 1 >= KILO_SILENT_KEY_LIMIT {
-        const MESSAGE: &[u8] = b"\r\nkilo: not responding; ended\r\n";
-        debug_write(MESSAGE.as_ptr(), MESSAGE.len());
-        end_kilo_session(true);
-        return false;
+    if kind.has_silent_key_watchdog() {
+        let count = bytes.len() as u64;
+        if TERMINAL_SILENT_KEYS
+            .fetch_add(count, Ordering::Relaxed)
+            .saturating_add(count)
+            >= KILO_SILENT_KEY_LIMIT
+        {
+            const MESSAGE: &[u8] = b"\r\nkilo: not responding; ended\r\n";
+            debug_write(MESSAGE.as_ptr(), MESSAGE.len());
+            end_terminal_session(true);
+            return false;
+        }
     }
     true
 }
@@ -14880,7 +14901,7 @@ fn kilo_session_key(byte: u8) -> bool {
 /// endpoint — and nothing else. No initrd handle, no resource, no device: a text editor
 /// has no business with any of them.
 fn start_kilo_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
-    if kilo_session_active() {
+    if terminal_session_active() {
         debug_write(b"kilo: already running\n".as_ptr(), 22);
         return true;
     }
@@ -14950,20 +14971,64 @@ fn start_kilo_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
         debug_write(b"kilo: session unavailable\n".as_ptr(), 26);
         return false;
     };
-    KILO_SILENT_KEYS.store(0, Ordering::Relaxed);
-    KILO_PROCESS.store(child.process.map_or(0, |p| p.0 as u64), Ordering::Relaxed);
-    KILO_STDIN_WRITE.store(child.stdin.0 as u64, Ordering::Relaxed);
-    KILO_STDOUT_READ.store(child.stdout.0 as u64, Ordering::Relaxed);
+    TERMINAL_KIND.store(
+        sora::TerminalSessionKind::Editor.to_raw(),
+        Ordering::Relaxed,
+    );
+    TERMINAL_SILENT_KEYS.store(0, Ordering::Relaxed);
+    TERMINAL_PROCESS.store(child.process.map_or(0, |p| p.0 as u64), Ordering::Relaxed);
+    TERMINAL_STDIN_WRITE.store(child.stdin.0 as u64, Ordering::Relaxed);
+    TERMINAL_STDOUT_READ.store(child.stdout.0 as u64, Ordering::Relaxed);
     debug_write(
         sora::CONSOLE_SESSION_RESET.as_ptr(),
         sora::CONSOLE_SESSION_RESET.len(),
     );
-    // The editor queries the window size and paints its first screen before reading a key,
-    // so this relay both renders the opening frame and proves the child is serving.
-    // Stdout was bound to the serve port before the child was admitted, so its first screen
-    // — or its exit — arrives as an ordinary port event. Sora must NOT block-read it here:
-    // `channel_read` parks the user thread, and a child's write signals the port but never
-    // calls `wake_user`, which is the J510 hazard one layer up.
+    true
+}
+
+/// Start an interactive native `brush` shell session (PLAN/028 NS3).
+///
+/// Unprivileged (PLAN/028 F2): receives stdin, stdout, argv, session environment (`HOME`,
+/// `USER`, `PATH`, `TERM`, `SHELL`, hereditary `KUMO_GRANT=fs`), a mount-scoped filesystem
+/// grant (effective rootfs when RedoxFS is mounted, RAM FAT image otherwise, none if root was
+/// lost), and a private `ttyd` control endpoint carrying the console window size. No initrd
+/// handle, no net handle, no ambient authority. — PEREGRINE
+fn start_brush_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
+    if terminal_session_active() {
+        debug_write(b"brush: terminal session already active\n".as_ptr(), 39);
+        return true;
+    }
+    let mut slots: [&[u8]; MAX_ARGV] = [b""; MAX_ARGV];
+    let count = if cmd.args.is_empty() {
+        slots[0] = b"brush";
+        slots[1] = b"-i";
+        2
+    } else {
+        command_argv_slots(cmd, &mut slots)
+    };
+    let env = sora::ShellEnv::for_session(session());
+    let env_pairs = env.pairs();
+    let Some(child) = run_with_startup_input_with_env(
+        initrd,
+        BRUSH_PATH.as_bytes(),
+        b"brush",
+        Some(&slots[..count]),
+        false,
+        FsGrant::ImageMount,
+        true,
+        true,
+        StdinMode::Interactive,
+        false,
+        Some(&env_pairs),
+    ) else {
+        debug_write(b"brush: session unavailable\n".as_ptr(), 27);
+        return false;
+    };
+    TERMINAL_KIND.store(sora::TerminalSessionKind::Shell.to_raw(), Ordering::Relaxed);
+    TERMINAL_SILENT_KEYS.store(0, Ordering::Relaxed);
+    TERMINAL_PROCESS.store(child.process.map_or(0, |p| p.0 as u64), Ordering::Relaxed);
+    TERMINAL_STDIN_WRITE.store(child.stdin.0 as u64, Ordering::Relaxed);
+    TERMINAL_STDOUT_READ.store(child.stdout.0 as u64, Ordering::Relaxed);
     true
 }
 
@@ -16019,7 +16084,7 @@ fn dispatch_ttyd_key(
     // the next prompt. Command output ends in a newline, so the prompt lands on a fresh line; an
     // empty line just re-prompts after ttyd's CRLF echo. This is the loop that makes it a shell.
     // An interactive program owns the screen until its session ends. — KESTREL
-    if !lua_session_active() && !kilo_session_active() {
+    if !lua_session_active() && !terminal_session_active() {
         write_shell_prompt(cwd);
     }
     true

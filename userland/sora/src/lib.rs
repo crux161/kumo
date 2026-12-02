@@ -1,11 +1,11 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j820
 //j928
 //j930
 //j932
 //j933
+//J971_r37_018
 
 use drv_i2c_hid::{OptionalProbeCandidates, ProbeConfig, ProbePlan};
 use kumo_abi::{Errno, Handle, Status};
@@ -1052,6 +1052,105 @@ pub const CONSOLE_CELL_PX: (u32, u32) =
 /// Restore default colors, clear the entire display, and show the cursor at home.
 pub const CONSOLE_SESSION_RESET: &[u8] = b"\x1b[?25l\x1b[0m\x1b[2J\x1b[H\x1b[?25h";
 
+/// What kind of interactive terminal child currently owns the console keyboard (PLAN/028 NS3).
+///
+/// Full-screen editors (`kilo`) repaint on every keystroke and clear the display on enter/exit,
+/// so Sora retains its 64-silent-key watchdog and full-screen reset for them. A native interactive
+/// shell (`brush`) may run long-lived foreground commands without echoing keys and should leave
+/// its transcript intact when returning to Sora's recovery prompt. — PEREGRINE
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TerminalSessionKind {
+    Editor,
+    Shell,
+}
+
+impl TerminalSessionKind {
+    pub const fn to_raw(self) -> u8 {
+        match self {
+            TerminalSessionKind::Editor => 1,
+            TerminalSessionKind::Shell => 2,
+        }
+    }
+
+    pub const fn from_raw(raw: u8) -> Option<Self> {
+        match raw {
+            1 => Some(TerminalSessionKind::Editor),
+            2 => Some(TerminalSessionKind::Shell),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static [u8] {
+        match self {
+            TerminalSessionKind::Editor => b"kilo",
+            TerminalSessionKind::Shell => b"brush",
+        }
+    }
+
+    pub const fn has_silent_key_watchdog(self) -> bool {
+        matches!(self, TerminalSessionKind::Editor)
+    }
+
+    pub const fn clears_screen_on_transition(self) -> bool {
+        matches!(self, TerminalSessionKind::Editor)
+    }
+}
+
+/// Fixed-buffer environment passed to an interactive native shell (`brush`), derived from the
+/// active login session without heap allocation. Carries hereditary `KUMO_GRANT=fs` so external
+/// commands launched by the shell receive per-child VFS sessions (PROPOSAL/027). — PEREGRINE
+pub struct ShellEnv {
+    home_buf: [u8; 133],
+    home_len: usize,
+    user_buf: [u8; 37],
+    user_len: usize,
+}
+
+impl ShellEnv {
+    pub fn for_session(user: Option<SessionUser>) -> Self {
+        let home = user
+            .as_ref()
+            .map(|u| u.home.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("/");
+        let name = user
+            .as_ref()
+            .map(|u| u.name.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("root");
+
+        let mut home_buf = [0u8; 133];
+        home_buf[..5].copy_from_slice(b"HOME=");
+        let home_bytes = home.as_bytes();
+        let home_copy = home_bytes.len().min(home_buf.len() - 5);
+        home_buf[5..5 + home_copy].copy_from_slice(&home_bytes[..home_copy]);
+
+        let mut user_buf = [0u8; 37];
+        user_buf[..5].copy_from_slice(b"USER=");
+        let user_bytes = name.as_bytes();
+        let user_copy = user_bytes.len().min(user_buf.len() - 5);
+        user_buf[5..5 + user_copy].copy_from_slice(&user_bytes[..user_copy]);
+
+        Self {
+            home_buf,
+            home_len: 5 + home_copy,
+            user_buf,
+            user_len: 5 + user_copy,
+        }
+    }
+
+    pub fn pairs(&self) -> [&[u8]; 6] {
+        [
+            &self.home_buf[..self.home_len],
+            &self.user_buf[..self.user_len],
+            b"PATH=/bin:/",
+            b"TERM=xterm-256color",
+            b"SHELL=/bin/brush",
+            b"KUMO_GRANT=fs",
+        ]
+    }
+}
+
 /// The grid drv-fb's console has on a `width` x `height` framebuffer, as the window size a
 /// full-screen program should paint (J557). `None` when not even one cell fits, or the grid
 /// cannot be expressed in a `winsize`.
@@ -1931,5 +2030,51 @@ mod intensity_tests {
         assert!(!p.try_consume(0));
         assert!(!RestartIntensity::<0>::new(20).try_consume(1));
         assert!(!RestartIntensity::<1>::new(0).try_consume(1));
+    }
+
+    #[test]
+    fn terminal_session_kind_keeps_editor_watchdog_and_spares_shell() {
+        use super::{SessionUser, ShellEnv, TerminalSessionKind, Text};
+
+        assert_eq!(TerminalSessionKind::from_raw(0), None);
+        assert_eq!(
+            TerminalSessionKind::from_raw(TerminalSessionKind::Editor.to_raw()),
+            Some(TerminalSessionKind::Editor)
+        );
+        assert_eq!(
+            TerminalSessionKind::from_raw(TerminalSessionKind::Shell.to_raw()),
+            Some(TerminalSessionKind::Shell)
+        );
+        assert!(TerminalSessionKind::Editor.has_silent_key_watchdog());
+        assert!(TerminalSessionKind::Editor.clears_screen_on_transition());
+        assert!(!TerminalSessionKind::Shell.has_silent_key_watchdog());
+        assert!(!TerminalSessionKind::Shell.clears_screen_on_transition());
+
+        let fallback = ShellEnv::for_session(None);
+        assert_eq!(
+            fallback.pairs(),
+            [
+                &b"HOME=/"[..],
+                &b"USER=root"[..],
+                &b"PATH=/bin:/"[..],
+                &b"TERM=xterm-256color"[..],
+                &b"SHELL=/bin/brush"[..],
+                &b"KUMO_GRANT=fs"[..],
+            ]
+        );
+
+        let user = SessionUser {
+            name: Text::new("crux").unwrap(),
+            group: Text::new("crux").unwrap(),
+            home: Text::new("/home/crux").unwrap(),
+            shell: Text::new("/bin/brush").unwrap(),
+            uid: 1000,
+            gid: 1000,
+            root: false,
+        };
+        let env = ShellEnv::for_session(Some(user));
+        assert_eq!(env.pairs()[0], b"HOME=/home/crux");
+        assert_eq!(env.pairs()[1], b"USER=crux");
+        assert_eq!(env.pairs()[5], b"KUMO_GRANT=fs");
     }
 }

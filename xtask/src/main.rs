@@ -1,8 +1,8 @@
-//j930
 //j931
 //j933
 //j934
 //J968_r34_002
+//J971_r37_018
 
 use std::env;
 use std::fmt;
@@ -1416,6 +1416,7 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
             let std_smoke = build_std_smoke_image(&workspace_root()?)?;
             let sdk_smoke = build_sdk_smoke_image(&workspace_root()?)?;
             let kilo = build_kilo_image(&workspace_root()?)?;
+            let brush = load_optional_brush_elf()?;
             let autoexec = build_autoexec();
             let shadow = identity::shadow_file()?;
             // SH7-d2: the Linux tree the persona shim reads through its filesystem grant.
@@ -1513,6 +1514,9 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
             ];
             if let Some(probe) = &redoxprobe {
                 files.push((kumo_abi::REDOXPROBE_PATH, probe.as_slice()));
+            }
+            if let Some(brush) = &brush {
+                files.push((kumo_abi::BRUSH_PATH, brush.as_slice()));
             }
             split_payload(out_dir, plan, files)?
         }
@@ -2137,6 +2141,23 @@ fn build_kilo_image(root: &Path) -> Result<Vec<u8>, String> {
     validate_aarch64_kernel_elf(&bytes)
         .map_err(|err| format!("validate {} as kilo ELF: {err}", source_path.display()))?;
     Ok(bytes)
+}
+
+/// PLAN/028 NS3: optionally stage a prebuilt native `brush` ELF into `bin/brush` when
+/// `KUMO_BRUSH_ELF` is set. Default images stay unchanged when unset. — PEREGRINE
+fn load_optional_brush_elf() -> Result<Option<Vec<u8>>, String> {
+    let path = match env::var("KUMO_BRUSH_ELF") {
+        Ok(value) if !value.is_empty() => PathBuf::from(value),
+        Ok(_) | Err(env::VarError::NotPresent) => return Ok(None),
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err("KUMO_BRUSH_ELF is not valid UTF-8".into());
+        }
+    };
+    let bytes =
+        fs::read(&path).map_err(|err| format!("read KUMO_BRUSH_ELF {}: {err}", path.display()))?;
+    validate_aarch64_kernel_elf(&bytes)
+        .map_err(|err| format!("validate KUMO_BRUSH_ELF {}: {err}", path.display()))?;
+    Ok(Some(bytes))
 }
 
 fn build_relibc_smoke_image(root: &Path) -> Result<Vec<u8>, String> {

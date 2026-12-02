@@ -1,8 +1,8 @@
-//j889
 //j890
 //j893
 //j928
 //j930
+//J971_r37_018
 
 pub const INITRD_MAGIC: [u8; 8] = *b"KUMORD01";
 pub const INITRD_HEADER_LEN: usize = 16;
@@ -126,6 +126,9 @@ pub const SDK_SMOKE_PATH: &str = "bin/sdk-smoke";
 /// The first third-party C program ported to KUMO: antirez's `kilo` editor,
 /// byte-identical to upstream, built against KUMO's own C sysroot.
 pub const KILO_PATH: &str = "bin/kilo";
+/// PLAN/028 NS3: the native interactive shell (`crux161/brush`), optionally staged via
+/// `KUMO_BRUSH_ELF` and launched by Sora as an ordinary unprivileged terminal child. — PEREGRINE
+pub const BRUSH_PATH: &str = "bin/brush";
 pub const AUTOEXEC_PATH: &str = "etc/autoexec";
 /// The interim identity files (PLAN/012, J562), at their FHS paths. `etc/shadow` is the only
 /// one a shell program may not read.

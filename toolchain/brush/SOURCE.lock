@@ -1,11 +1,12 @@
 {
   "schema": 1,
   "repository": "https://github.com/crux161/brush",
-  "revision": "692da4945cf7cc751e83107544ab5ef1ae3ab134",
+  "revision": "914a9aa444daf53f65755cbda66d1186685a445b",
   "upstream_repository": "https://github.com/reubeno/brush",
   "upstream_base": "3182fc0189f112b056a17accb280fb0d76d65b5f",
   "license": "MIT",
   "features": [
+    "reedline",
     "minimal"
   ],
   "binary": "brush"

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-#j870
 #j872
 #j874
 #j891
 #J966_r33_002
+#J971_r37_018
 """SH3-e: the cargo-shaped metal suite on the Orange Pi 5 Plus, two PXE boots.
 
 Boot 1 (std::fs and C on the mounted volume, cross-process locks):
@@ -219,6 +219,10 @@ def send_raw(payload):
     with sock:
         time.sleep(0.3)
         sock.sendall(payload)
+        # tio queues socket input for the serial writer. An immediate disconnect
+        # can discard a suffix before that writer drains it (notably ESC sequences).
+        # Keep the client alive through the handoff. — KESTREL
+        time.sleep(0.25)
 
 
 def log_whole(log_path):

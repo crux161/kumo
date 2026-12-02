@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J971_r37_015
+#J971_r37_018
 """Build the brush fork with the SDK and prove NS2 on QEMU or an OPI5 netboot."""
 import argparse
 import importlib.util
@@ -28,6 +29,7 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--target", choices=["qemu", "opi5"], default="qemu")
     p.add_argument("--no-build", action="store_true", help="diagnosis only: use the existing ELF")
+    p.add_argument("--build-only", action="store_true", help="fetch and build the pinned shell without running it")
     p.add_argument("--timeout", type=float, default=300)
     p.add_argument("--pxehost", type=Path, default=Path("/Volumes/V93/kumo/build/tools/pxehost-kumo"))
     a = p.parse_args()
@@ -96,6 +98,9 @@ def main():
                            stdout=log, stderr=subprocess.STDOUT, check=True)
     elf = (source / "target" if a.no_build else out / "target") / ("aarch64-unknown-kumo/release/" + pin["binary"])
     shutil.copy2(elf, out / "brush.elf")
+    if a.build_only:
+        print("Native brush built: " + str(out / "brush.elf"))
+        return
     suite = source / "tests/kumo/run.py"
     command = ["python3", str(suite), "--sdk", str(sdk), "--brush", str(out / "brush.elf"), "--out", str(out / "suite")]
     tree = out / "tftp"
