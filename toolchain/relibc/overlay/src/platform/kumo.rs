@@ -1,8 +1,8 @@
-//J971_r37_008
 //J971_r37_010
 //J971_r37_011
 //J971_r37_012
 //J971_r37_013
+//J971_r37_014
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -512,7 +512,11 @@ struct EpollSet {
     entries: [Option<EpollEntry>; EPOLL_ENTRIES],
 }
 
-static mut EPOLL_TABLE: [Option<EpollSet>; EPOLL_SETS] = [None; EPOLL_SETS];
+// Registration/close run on threads other than the blocked poller. Never retain
+// a mutable table reference across a park, and resolve wake packets against the
+// current watch set. — KESTREL
+static EPOLL_TABLE: crate::sync::Mutex<[Option<EpollSet>; EPOLL_SETS]> =
+    crate::sync::Mutex::new([None; EPOLL_SETS]);
 
 /// O_NONBLOCK for channel descriptors (SH4), indexed like `FD_TABLE`. Per descriptor, not
 /// per open file description: a dup does not share it (recorded deviation).
@@ -2377,39 +2381,14 @@ fn channel_ready(handle: u32) -> bool {
     })
 }
 
-fn epoll_set(set: u8) -> Option<&'static mut EpollSet> {
-    let index = usize::from(set);
-    if index >= EPOLL_SETS {
-        return None;
-    }
-    unsafe {
-        (&raw mut EPOLL_TABLE)
-            .cast::<Option<EpollSet>>()
-            .add(index)
-            .as_mut()?
-            .as_mut()
-    }
-}
-
-fn epoll_set_entry(set: u8) -> Option<&'static mut Option<EpollSet>> {
-    let index = usize::from(set);
-    if index >= EPOLL_SETS {
-        return None;
-    }
-    unsafe {
-        (&raw mut EPOLL_TABLE)
-            .cast::<Option<EpollSet>>()
-            .add(index)
-            .as_mut()
-    }
+fn epoll_snapshot(set: u8) -> Option<EpollSet> {
+    EPOLL_TABLE.lock().get(usize::from(set)).copied().flatten()
 }
 
 /// Release an epoll set: unbind every watched channel, close the port, free the slot.
 fn epoll_release(set: u8) {
-    let Some(entry) = epoll_set_entry(set) else {
-        return;
-    };
-    if let Some(instance) = entry.take() {
+    let instance = EPOLL_TABLE.lock().get_mut(usize::from(set)).and_then(Option::take);
+    if let Some(instance) = instance {
         for watched in instance.entries.iter().flatten() {
             if watched.bound {
                 let _ = port_unbind_raw(instance.port, watched.handle);
@@ -2422,8 +2401,8 @@ fn epoll_release(set: u8) {
 /// Like close on Linux epoll: discard watches when their final descriptor alias
 /// closes. A watch remains live if another fd still owns the same channel.
 fn epoll_forget_handle(handle: u32) {
-    for set in 0..EPOLL_SETS {
-        let Some(instance) = epoll_set(set as u8) else { continue; };
+    let mut table = EPOLL_TABLE.lock();
+    for instance in table.iter_mut().flatten() {
         for watched in &mut instance.entries {
             if watched.is_some_and(|entry| entry.handle == handle) {
                 if let Some(entry) = watched.take() {
@@ -5611,7 +5590,8 @@ impl PalEpoll for Sys {
         use crate::header::errno::EMFILE;
 
         let _ = flags;
-        let Some(set) = (0..EPOLL_SETS as u8).find(|&set| epoll_set(set).is_none()) else {
+        let mut table = EPOLL_TABLE.lock();
+        let Some(set) = table.iter().position(Option::is_none) else {
             return Err(Errno(EMFILE));
         };
         let port = port_create_raw().ok_or(Errno(EMFILE))?;
@@ -5619,14 +5599,12 @@ impl PalEpoll for Sys {
             close_handle(port);
             return Err(Errno(EMFILE));
         };
-        if let Some(entry) = epoll_set_entry(set) {
-            *entry = Some(EpollSet {
-                port,
-                entries: [None; EPOLL_ENTRIES],
-            });
-        }
+        table[set] = Some(EpollSet {
+            port,
+            entries: [None; EPOLL_ENTRIES],
+        });
         if let Some(slot) = fd_slot(fd) {
-            *slot = FdSlot::Epoll { set };
+            *slot = FdSlot::Epoll { set: set as u8 };
         }
         set_fd_cloexec(fd, flags & 0x80000 != 0);
         Ok(fd)
@@ -5649,7 +5627,8 @@ impl PalEpoll for Sys {
             _ => return Err(Errno(EPERM)),
         };
         let readable_end = matches!(fd_slot(fd).map(|slot| *slot), Some(FdSlot::Input(_) | FdSlot::LocalSocket(_)));
-        let instance = epoll_set(set).ok_or(Errno(EBADF))?;
+        let mut table = EPOLL_TABLE.lock();
+        let instance = table.get_mut(usize::from(set)).and_then(Option::as_mut).ok_or(Errno(EBADF))?;
         let port = instance.port;
         let (events, data) = if event.is_null() {
             (0, 0)
@@ -5737,7 +5716,7 @@ impl PalEpoll for Sys {
             return Err(Errno(EFAULT));
         }
         let max = maxevents as usize;
-        let instance = *epoll_set(set).ok_or(Errno(EBADF))?;
+        let instance = epoll_snapshot(set).ok_or(Errno(EBADF))?;
         let mut count = 0usize;
         let emit = |count: &mut usize, ready: u32, data: u64| {
             if *count < max {
@@ -5760,7 +5739,7 @@ impl PalEpoll for Sys {
         if count > 0 {
             return Ok(count);
         }
-        if !instance.entries.iter().flatten().any(|entry| entry.bound) || timeout == 0 {
+        if timeout == 0 {
             return Ok(0);
         }
 
@@ -5782,7 +5761,11 @@ impl PalEpoll for Sys {
             if timer.is_some_and(|(_, koid)| koid == source) {
                 break Ok(0);
             }
-            if let Some(entry) = instance
+            // A new registration may have produced this packet while PortWait
+            // was parked. The pre-wait snapshot cannot identify that watch.
+            let current = epoll_snapshot(set).filter(|current| current.port == instance.port);
+            let Some(current) = current else { break Err(Errno(EBADF)); };
+            if let Some(entry) = current
                 .entries
                 .iter()
                 .flatten()
