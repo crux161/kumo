@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #J934_r00_001
+#J971_r37_017
 # ramus.sh — GUIDANCE/008 Limbs (Rami): open, subentry, seal, verify, fold, close.
 #
 #   ramus.sh status
 #   ramus.sh open     --slug S --identity ID --key K --scope "one line" [--index XX] [--here | --worktree PATH]
-#   ramus.sh handover rXX --identity ID --key K          # new owner stamps HANKO-n after the old owner sealed
+#   ramus.sh handover rXX --identity ID --key K [--interrupted]  # new owner stamps HANKO-n (sealed, or interrupted with HANDOFF.md)
 #   ramus.sh next     rXX                                # print the next subentry id (use it as the commit subject prefix)
 #   ramus.sh subentry rXX --title "T"                    # write that subentry's skeleton with its inverse patch
 #   ramus.sh seal     rXX --key K --ritual LOG           # needs REENTRY/rami/rXX/HANDOFF.md and a green ritual log
@@ -51,6 +52,21 @@ nextgen() {
     [ -f "$d/$b.md" ] || { printf '%s' "$d/$b.md"; return; }
     while [ -f "$d/$b-$n.md" ]; do n=$((n + 1)); done
     printf '%s' "$d/$b-$n.md"
+}
+
+# Identity trail across all HANKO generations of a Limb (e.g. "TEAL" or "TEAL -> PEREGRINE"). — PEREGRINE
+identities() {
+    local d="$1" out="" n=2 f id
+    if [ -f "$d/HANKO.md" ]; then
+        out="$(field "$d/HANKO.md" Identity)"
+    fi
+    while [ -f "$d/HANKO-$n.md" ]; do
+        f="$d/HANKO-$n.md"
+        id="$(field "$f" Identity)"
+        [ -z "$out" ] && out="$id" || out="$out -> $id"
+        n=$((n + 1))
+    done
+    printf '%s' "$out"
 }
 
 # Sign with stock minisign through a pty (minisign insists on a terminal for the password).
@@ -199,18 +215,55 @@ EOF
 
 cmd_handover() {
     local ix; ix="$(idx "$1")"; shift
-    local id="" key=""
-    while [ $# -gt 0 ]; do case "$1" in --identity) id="$2"; shift 2 ;; --key) key="$2"; shift 2 ;; *) die "handover: unknown $1" ;; esac; done
-    local d h s hn; d="$(ldir "$ix")"; h="$(latest "$d" HANKO)"; s="$(latest "$d" SEAL)"
-    [ -n "$s" ] || die "handover: the current owner must seal first"
+    local id="" key="" interrupted=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --identity) id="$2"; shift 2 ;;
+            --key) key="$2"; shift 2 ;;
+            --interrupted) interrupted=1; shift ;;
+            *) die "handover: unknown $1" ;;
+        esac
+    done
+    [ -n "$id" ] && [ -n "$key" ] || die "handover needs --identity and --key"
+    [ -f "$PUBKEYS/$id.pub" ] || die "no PUBKEYS/$id.pub"
+    local d h s hn prev_id
+    d="$(ldir "$ix")"; h="$(latest "$d" HANKO)"; s="$(latest "$d" SEAL)"
+    [ -n "$h" ] || die "handover: $ix has no hanko"
+    prev_id="$(field "$h" Identity)"
+    verify_sig "$h" "$prev_id"
     hn="$(nextgen "$d" HANKO)"
-    # each owner's hanko must be followed by that owner's seal before the next hanko
-    [ "$(basename "$hn" | sed 's/HANKO//')" = "$(basename "$(nextgen "$d" SEAL)" | sed 's/SEAL//')" ] || die "handover: latest hanko has no seal"
-    { sed -e "s/^# KUMO RAMUS $ix HANKO.*/# KUMO RAMUS $ix HANKO (handover)/" -e '/^Identity: /d' -e '/^Opened: /d' "$h"
-      printf 'Identity: %s\nPrevious: %s %s\nOpened: %s\n' "$id" "$(field "$h" Identity)" "$(basename "$s")" "$(today)"; } > "$hn"
-    sign "$hn" "$key" "KUMO RAMUS $ix handed to $id on $(today)"
-    verify_sig "$hn" "$id"
-    say "$ix handed over to $id ($(basename "$hn"))"
+    local sealed_for_h=0
+    if [ -n "$s" ] && [ "$(field "$s" Hanko | cut -d' ' -f1)" = "$(basename "$h")" ]; then
+        sealed_for_h=1
+    fi
+    if [ "$interrupted" = 1 ]; then
+        # Interrupted handover (GUIDANCE/008 §2, ratified 2026-12-02): prior owner was
+        # interrupted before sealing, left HANDOFF.md, and the new owner takes custody
+        # under their own key without ever touching the prior owner's key. — PEREGRINE
+        [ "$sealed_for_h" = 0 ] || die "handover: latest hanko is already sealed; omit --interrupted"
+        [ -s "$d/HANDOFF.md" ] || die "handover: --interrupted requires non-empty $d/HANDOFF.md"
+        {
+            sed -e "s/^# KUMO RAMUS $ix HANKO.*/# KUMO RAMUS $ix HANKO (interrupted handover)/" \
+                -e '/^Identity: /d' -e '/^Previous: /d' -e '/^Interrupted-Handoff: /d' -e '/^Opened: /d' "$h"
+            printf 'Identity: %s\nPrevious: %s %s %s\nInterrupted-Handoff: HANDOFF.md %s\nOpened: %s\n' \
+                "$id" "$prev_id" "$(basename "$h")" "$(sha "$h")" "$(sha "$d/HANDOFF.md")" "$(today)"
+        } > "$hn"
+        sign "$hn" "$key" "KUMO RAMUS $ix interrupted handover to $id on $(today)"
+        verify_sig "$hn" "$id"
+        reg_row "$ix" "| $ix | \`$(field "$d/HANKO.md" Branch)\` | $(identities "$d") | \`$(printf '%.8s' "$(field "$d/HANKO.md" Base)")\` $(field "$d/HANKO.md" Base-Journal) | $(field "$d/HANKO.md" Opened) | OPEN |"
+        say "$ix handed over (interrupted) from $prev_id to $id ($(basename "$hn"))"
+    else
+        [ "$sealed_for_h" = 1 ] || die "handover: the current owner must seal first (or pass --interrupted with HANDOFF.md)"
+        {
+            sed -e "s/^# KUMO RAMUS $ix HANKO.*/# KUMO RAMUS $ix HANKO (handover)/" \
+                -e '/^Identity: /d' -e '/^Previous: /d' -e '/^Interrupted-Handoff: /d' -e '/^Opened: /d' "$h"
+            printf 'Identity: %s\nPrevious: %s %s\nOpened: %s\n' "$id" "$prev_id" "$(basename "$s")" "$(today)"
+        } > "$hn"
+        sign "$hn" "$key" "KUMO RAMUS $ix handed to $id on $(today)"
+        verify_sig "$hn" "$id"
+        reg_row "$ix" "| $ix | \`$(field "$d/HANKO.md" Branch)\` | $(identities "$d") | \`$(printf '%.8s' "$(field "$d/HANKO.md" Base)")\` $(field "$d/HANKO.md" Base-Journal) | $(field "$d/HANKO.md" Opened) | OPEN |"
+        say "$ix handed over to $id ($(basename "$hn"))"
+    fi
 }
 
 cmd_next() {
@@ -289,16 +342,26 @@ $bad"
     if ! minisign -Vm "$s" -p "$PUBKEYS/$id.pub" -q >/dev/null 2>&1; then
         rm -f "$s" "$s.minisig" "$rb"; die "that key is not $id's: seal discarded"
     fi
-    reg_row "$ix" "| $ix | \`$branch\` | $id | \`$(printf '%.8s' "$(field "$d/HANKO.md" Base)")\` $(field "$d/HANKO.md" Base-Journal) | $(field "$d/HANKO.md" Opened) | SEALED \`$(printf '%.8s' "$tip")\` |"
+    reg_row "$ix" "| $ix | \`$branch\` | $(identities "$d") | \`$(printf '%.8s' "$(field "$d/HANKO.md" Base)")\` $(field "$d/HANKO.md" Base-Journal) | $(field "$d/HANKO.md" Opened) | SEALED \`$(printf '%.8s' "$tip")\` |"
     say "sealed $ix at $(printf '%.8s' "$tip") ($(basename "$s"), signed by $id)"
 }
 
 cmd_verify() {
     local ix; ix="$(idx "$1")"
-    local d s h id f n hs
+    local d s h id f n hs prev
     d="$(ldir "$ix")"; s="$(latest "$d" SEAL)"; [ -n "$s" ] || die "$ix is not sealed"
-    # every hanko generation verifies as its own identity
-    for hs in "$d"/HANKO.md "$d"/HANKO-*.md; do [ -f "$hs" ] && verify_sig "$hs" "$(field "$hs" Identity)"; done
+    # every hanko generation verifies as its own identity; interrupted handovers bind the prior hanko sha
+    for hs in "$d"/HANKO.md "$d"/HANKO-*.md; do
+        [ -f "$hs" ] || continue
+        verify_sig "$hs" "$(field "$hs" Identity)"
+        prev="$(field "$hs" Previous)"
+        if [ -n "$prev" ]; then
+            set -- $prev
+            if [ $# -ge 3 ]; then
+                [ -f "$d/$2" ] && [ "$3" = "$(sha "$d/$2")" ] || die "$(basename "$hs") references changed or missing $2"
+            fi
+        fi
+    done
     h="$(latest "$d" HANKO)"; id="$(field "$h" Identity)"
     [ "$(field "$s" Identity)" = "$id" ] || die "seal identity $(field "$s" Identity) is not the hanko's $id"
     verify_sig "$s" "$id"
@@ -354,7 +417,7 @@ cmd_fold() {
         printf '```\n<!-- KUMO-REVERT-PATCH:END %s -->\n' "$nnn"
     } > "$j"
     printf 'Journal: %s\nFolded-By: %s\nFolded: %s\nPre-Fold: %s\nSealed: %s\n' "$nnn" "$folder" "$(today)" "$ttip" "$tip" > "$d/FOLD.md"
-    reg_row "$ix" "| $ix | \`$branch\` | $(field "$d/HANKO.md" Identity) | \`$(printf '%.8s' "$(field "$d/HANKO.md" Base)")\` $(field "$d/HANKO.md" Base-Journal) | $(field "$d/HANKO.md" Opened) | FOLDED → j$nnn (unsigned) |"
+    reg_row "$ix" "| $ix | \`$branch\` | $(identities "$d") | \`$(printf '%.8s' "$(field "$d/HANKO.md" Base)")\` $(field "$d/HANKO.md" Base-Journal) | $(field "$d/HANKO.md" Opened) | FOLDED → j$nnn (unsigned) |"
     say "folded $ix: $t is now $(printf '%.8s' "$tip"); wrote JOURNAL/$nnn.md — review it, then: ramus.sh close $ix --key <$folder's key>"
 }
 
@@ -382,7 +445,7 @@ cmd_close() {
         fi
     fi
     git -C "$MAIN" branch -q -d "$branch"
-    reg_row "$ix" "| $ix | \`$branch\` | $(field "$d/HANKO.md" Identity) | \`$(printf '%.8s' "$(field "$d/HANKO.md" Base)")\` $(field "$d/HANKO.md" Base-Journal) | $(field "$d/HANKO.md" Opened) | CLOSED → j$nnn \`$(printf '%.8s' "$tip")\` |"
+    reg_row "$ix" "| $ix | \`$branch\` | $(identities "$d") | \`$(printf '%.8s' "$(field "$d/HANKO.md" Base)")\` $(field "$d/HANKO.md" Base-Journal) | $(field "$d/HANKO.md" Opened) | CLOSED → j$nnn \`$(printf '%.8s' "$tip")\` |"
     say "closed $ix: JOURNAL/$nnn.md signed by $folder, branch deleted"
 }
 
@@ -447,7 +510,29 @@ self_test() {
     [ ! -d "$R0" ] && ! git rev-parse -q --verify ramus/r00-demo >/dev/null || { echo "SELF-TEST FAIL: not closed"; exit 1; }
     grep -q '| r00 | .*CLOSED → j101' REENTRY/RAMI.md || { echo "SELF-TEST FAIL: registry"; exit 1; }
     ./scripts/revert.sh 101 >/dev/null; [ "$(cat a.txt)" = one ] || { echo "SELF-TEST FAIL: Limb Rollback"; exit 1; }
-    echo "ramus.sh self-test green: open x2 (atomic index), next, subentry subject rule, seal refusals (handoff, ritual, wrong key), verify refusals (subentry edit, branch moved, trunk moved), fold, close, Limb Rollback"
+    git -C "$m" reset -q --hard HEAD
+    # Interrupted handover: prior owner opened and left HANDOFF.md without sealing; new owner stamps HANKO-2 and seals. — PEREGRINE
+    R2="$tmp/wt2"
+    ./scripts/ramus.sh open --slug intr --identity TESTER --key "$k1" --scope "interrupted Limb" --worktree "$R2" >/dev/null
+    printf 'four\n' >> "$R2/a.txt"; git -C "$R2" commit -qam "J101_r02_001: add four"
+    ./scripts/ramus.sh subentry r02 --title "add four" >/dev/null
+    expect_fail "HANDOFF.md" ./scripts/ramus.sh handover r02 --identity OTHER --key "$k2" --interrupted
+    printf 'interrupted at add four\n' > REENTRY/rami/r02/HANDOFF.md
+    ./scripts/ramus.sh handover r02 --identity OTHER --key "$k2" --interrupted >/dev/null
+    [ -f REENTRY/rami/r02/HANKO-2.md.minisig ] || { echo "SELF-TEST FAIL: no HANKO-2 sig"; exit 1; }
+    grep -q '| r02 | .*TESTER -> OTHER' REENTRY/RAMI.md || { echo "SELF-TEST FAIL: handover registry"; exit 1; }
+    printf 'five\n' >> "$R2/a.txt"; git -C "$R2" commit -qam "J101_r02_002: add five"
+    ./scripts/ramus.sh subentry r02 --title "add five" >/dev/null
+    grep -q '— OTHER$' REENTRY/rami/r02/J101_r02_002.md || { echo "SELF-TEST FAIL: subentry author"; exit 1; }
+    expect_fail "not OTHER" ./scripts/ramus.sh seal r02 --key "$k1" --ritual "$tmp/ritual.log"
+    ./scripts/ramus.sh seal r02 --key "$k2" --ritual "$tmp/ritual.log" >/dev/null
+    expect_fail "already sealed" ./scripts/ramus.sh handover r02 --identity TESTER --key "$k1" --interrupted
+    ./scripts/ramus.sh verify r02 >/dev/null
+    ./scripts/ramus.sh fold r02 --identity OTHER >/dev/null
+    ./scripts/ramus.sh close r02 --key "$k2" >/dev/null
+    grep -q '| r02 | .*TESTER -> OTHER.*CLOSED → j102' REENTRY/RAMI.md || { echo "SELF-TEST FAIL: interrupted close"; exit 1; }
+    ./scripts/revert.sh 102 >/dev/null; [ "$(tail -1 a.txt)" = three ] || { echo "SELF-TEST FAIL: interrupted rollback"; exit 1; }
+    echo "ramus.sh self-test green: open x2 (atomic index), next, subentry subject rule, seal refusals (handoff, ritual, wrong key), verify refusals (subentry edit, branch moved, trunk moved), fold, close, Limb Rollback, interrupted handover"
 }
 
 case "${1:-}" in
