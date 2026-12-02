@@ -1,8 +1,8 @@
-// j853
 // j871
 // j873
 //J935_r01_001
 //J947_r13_001
+//J971_r37_013
 // The KUMO std shim: the few C symbols std references that relibc does not provide.
 // Freestanding C, no headers. Everything outside the surface below refuses by name
 // (ENOSYS) rather than pretending.
@@ -10,6 +10,7 @@ typedef unsigned long usize;
 
 #define ENOSYS 38
 #define EAGAIN 11
+#define EINVAL 22
 
 #define SYS_FUTEX 98
 #define SYS_GETRANDOM 278
@@ -17,6 +18,12 @@ typedef unsigned long usize;
 #define FUTEX_WAKE 1
 #define FUTEX_WAIT_BITSET 9
 #define FUTEX_WAKE_BITSET 10
+#define FUTEX_CLOCK_REALTIME 256
+
+struct kumo_timespec { long tv_sec; long tv_nsec; };
+extern long __relibc_kumo_futex_wait(unsigned int *, unsigned int,
+                                   const struct kumo_timespec *, unsigned int);
+extern long __relibc_kumo_futex_wake(unsigned int *, unsigned int);
 
 // KUMO kernel objects (userland/kumo-rt/src/sys.rs): FutexWait(addr, expected),
 // FutexWake(addr, count).
@@ -68,24 +75,38 @@ long syscall(long n, ...) {
         unsigned int *uaddr = __builtin_va_arg(ap, unsigned int *);
         int op = (int)__builtin_va_arg(ap, int);
         unsigned int val = __builtin_va_arg(ap, unsigned int);
-        switch (op & 0x7f) {
+        int operation = op & 0x7f;
+        switch (operation) {
         case FUTEX_WAIT:
-        case FUTEX_WAIT_BITSET:
-            // std only waits when another thread holds the lock; single-threaded paths
-            // never park here, and a value mismatch answers EAGAIN exactly as futex(2).
-            if (*(volatile unsigned int *)uaddr != val) {
-                result = -EAGAIN;
-            } else {
-                (void)svc2(SYSCALL_FUTEX_WAIT, (long)uaddr, (long)val);
-                result = 0;
+        case FUTEX_WAIT_BITSET: {
+            const struct kumo_timespec *timeout = __builtin_va_arg(ap, const struct kumo_timespec *);
+            if (operation == FUTEX_WAIT_BITSET) {
+                (void)__builtin_va_arg(ap, void *);
+                unsigned int mask = __builtin_va_arg(ap, unsigned int);
+                if (mask != ~0U) { result = mask == 0 ? -EINVAL : -ENOSYS; break; }
             }
+            unsigned int mode = operation == FUTEX_WAIT ? 1 :
+                                (op & FUTEX_CLOCK_REALTIME) ? 2 : 0;
+            result = __relibc_kumo_futex_wait(uaddr, val, timeout, mode);
             break;
+        }
         case FUTEX_WAKE:
-        case FUTEX_WAKE_BITSET:
-            result = svc2(SYSCALL_FUTEX_WAKE, (long)uaddr, (long)val);
+        case FUTEX_WAKE_BITSET: {
+            if (operation == FUTEX_WAKE_BITSET) {
+                (void)__builtin_va_arg(ap, const struct kumo_timespec *);
+                (void)__builtin_va_arg(ap, void *);
+                unsigned int mask = __builtin_va_arg(ap, unsigned int);
+                if (mask != ~0U) { result = mask == 0 ? -EINVAL : -ENOSYS; break; }
+            }
+            result = __relibc_kumo_futex_wake(uaddr, val);
             break;
+        }
         default:
             break;
+        }
+        if (result < 0) {
+            *__errno_location() = (int)-result;
+            result = -1;
         }
     } else if (n == SYS_GETRANDOM) {
         unsigned char *buf = __builtin_va_arg(ap, unsigned char *);

@@ -1,5 +1,6 @@
 //J971_r37_003
 //J971_r37_005
+//J971_r37_013
 //! Linux-facing libc entry points used by the admitted native shell dependencies.
 
 use crate::{
@@ -9,6 +10,58 @@ use crate::{
     },
     platform::{ERRNO, Pal, Sys, types::*},
 };
+
+/// Shared deadline implementation for the SDK's Linux-facing futex syscall shim.
+/// Mode 0 is absolute monotonic, 1 relative monotonic, 2 absolute realtime.
+/// Returns zero or a negative errno; the C syscall wrapper publishes errno.
+///
+/// # Safety
+/// `addr` must name an aligned atomic word, and `timeout` must be null or readable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __relibc_kumo_futex_wait(
+    addr: *mut u32,
+    expected: u32,
+    timeout: *const crate::header::time::timespec,
+    mode: c_uint,
+) -> c_long {
+    use crate::{error::Errno, header::time::{self, timespec, CLOCK_MONOTONIC}};
+    let result = (|| -> core::result::Result<(), Errno> {
+        if mode > 2 { return Err(Errno(EINVAL)); }
+        let deadline = match unsafe { timeout.as_ref() } {
+            None => None,
+            Some(timeout) => {
+                if timeout.tv_sec < 0 || !(0..1_000_000_000).contains(&timeout.tv_nsec) {
+                    return Err(Errno(EINVAL));
+                }
+                Some(match mode {
+                    0 => timeout.clone(),
+                    1 => {
+                        let mut now = timespec::default();
+                        if unsafe { time::clock_gettime(CLOCK_MONOTONIC, &raw mut now) } != 0 {
+                            return Err(Errno(ERRNO.get()));
+                        }
+                        timespec::add(&now, timeout).ok_or(Errno(EINVAL))?
+                    }
+                    _ => time::timespec_realtime_to_monotonic(timeout)?,
+                })
+            }
+        };
+        unsafe { Sys::futex_wait(addr, expected, deadline.as_ref()) }
+    })();
+    match result { Ok(()) => 0, Err(Errno(error)) => -c_long::from(error) }
+}
+
+/// Native wake counterpart; returns a count or a negative errno.
+///
+/// # Safety
+/// `addr` must name an aligned atomic word used by the caller's waiters.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __relibc_kumo_futex_wake(addr: *mut u32, count: c_uint) -> c_long {
+    match unsafe { Sys::futex_wake(addr, count) } {
+        Ok(count) => c_long::from(count),
+        Err(crate::error::Errno(error)) => -c_long::from(error),
+    }
+}
 
 /// Affinity for the caller on the single active CPU. This is a query, and does not
 /// grant control over another process or change scheduler policy. — KESTREL

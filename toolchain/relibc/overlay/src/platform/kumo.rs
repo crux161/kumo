@@ -1,8 +1,8 @@
-//J971_r37_007
 //J971_r37_008
 //J971_r37_010
 //J971_r37_011
 //J971_r37_012
+//J971_r37_013
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -4181,13 +4181,30 @@ impl Pal for Sys {
     }
 
     /// KUMO's `FutexWait` compares the word and parks only on a match, reporting
-    /// `ShouldWait` when the value had already moved on. It carries no deadline, so a
-    /// timed wait is refused rather than silently waited forever. — TIMBERDOODLE
+    /// `ShouldWait` when the value had already moved on. Finite waits use bounded
+    /// timer parks around predicate/deadline checks until native timed futexes exist.
     unsafe fn futex_wait(addr: *mut u32, val: u32, deadline: Option<&timespec>) -> Result<()> {
-        use crate::header::errno::{EAGAIN, EINVAL};
+        use crate::header::errno::{EAGAIN, EFAULT, EINVAL, ETIMEDOUT};
 
-        if deadline.is_some() {
-            return Err(unsupported());
+        if let Some(deadline) = deadline {
+            if addr.is_null() { return Err(Errno(EFAULT)); }
+            if addr as usize % core::mem::align_of::<AtomicU32>() != 0
+                || deadline.tv_sec < 0 || !(0..1_000_000_000).contains(&deadline.tv_nsec) {
+                return Err(Errno(EINVAL));
+            }
+            let until = (deadline.tv_sec as u64).checked_mul(1_000_000_000)
+                .and_then(|ns| ns.checked_add(deadline.tv_nsec as u64)).ok_or(Errno(EINVAL))?;
+            // Finite waits poll the atomic word between bounded timer parks;
+            // they never busy-spin. Detection can lag by 10ms plus a scheduler tick,
+            // and these waits are not in FutexWake's native queued count.
+            // Untimed waits keep atomic compare-and-park. — KESTREL
+            let word = unsafe { &*addr.cast::<AtomicU32>() };
+            loop {
+                if word.load(Ordering::Acquire) != val { return Err(Errno(EAGAIN)); }
+                let now = clock_nanos(0)?;
+                if now >= until { return Err(Errno(ETIMEDOUT)); }
+                sleep_once((until - now).min(10_000_000))?;
+            }
         }
         let status = syscall4(SYSCALL_FUTEX_WAIT, addr as u64, u64::from(val), 0, 0) as i32;
         match status {
