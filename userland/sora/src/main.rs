@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 
-//J966_r33_001
 //J971_r37_018
 //J971_r37_019
 //J971_r37_020
 //J972_r38_001
+//J972_r38_002
 
 extern crate alloc;
 
@@ -30,8 +30,9 @@ use kumo_rt::{
     handle_duplicate, handle_koid, interrupt_create, port_bind, port_create, port_unbind,
     port_wait, process_create, process_kill, process_run, process_wait, resource_create_child,
     resource_mint_mmio, syscall_handle, thread_create, thread_start, timer_create, vmar_map,
-    vmo_create, vmo_read, vmo_write, STARTUP_TAG_ARGV, STARTUP_TAG_CAP0, STARTUP_TAG_ENV,
-    STARTUP_TAG_FS, STARTUP_TAG_FS_MOUNT, STARTUP_TAG_NET, STARTUP_TAG_SIGNAL, STARTUP_TAG_STDIN,
+    vmo_create, vmo_read, vmo_write, STARTUP_TAG_ARGV, STARTUP_TAG_BIN_FS,
+    STARTUP_TAG_BIN_FS_MOUNT, STARTUP_TAG_CAP0, STARTUP_TAG_ENV, STARTUP_TAG_FS,
+    STARTUP_TAG_FS_MOUNT, STARTUP_TAG_NET, STARTUP_TAG_SIGNAL, STARTUP_TAG_STDIN,
     STARTUP_TAG_STDOUT, STARTUP_TAG_TTY,
 };
 use kumoza::{parse, DirectoryError, WorkingDirectory};
@@ -8141,7 +8142,21 @@ fn spawn_fatfs(initrd: Handle) -> Option<Handle> {
 /// the persona shim keeps so every process it starts opens its own session on the same volume.
 /// The server ends when the control channel and every session are closed.
 fn spawn_fatfs_mount(initrd: Handle) -> Option<(Handle, Handle)> {
-    announce_fat_scratch();
+    spawn_fatfs_mount_inner(initrd, false)
+}
+
+/// J972_r38_002 (PLAN/028 NS4): read-only mount-scoped `fatfs` over the RAM FAT image, backing
+/// `/initrd/bin` for an unprivileged native shell even when `/` is a persistent RedoxFS root.
+/// The backing VMO alias carries `READ | TRANSFER` only and `fatfs` forces every session
+/// read-only, so no child can mutate the image or widen its access. — PEREGRINE
+fn spawn_fatfs_mount_ro(initrd: Handle) -> Option<(Handle, Handle)> {
+    spawn_fatfs_mount_inner(initrd, true)
+}
+
+fn spawn_fatfs_mount_inner(initrd: Handle, read_only: bool) -> Option<(Handle, Handle)> {
+    if !read_only {
+        announce_fat_scratch();
+    }
     let (control_raw, server_raw) = channel_create_pair();
     let (session_raw, session_server_raw) = channel_create_pair();
     let raws = [control_raw, server_raw, session_raw, session_server_raw];
@@ -8158,13 +8173,17 @@ fn spawn_fatfs_mount(initrd: Handle) -> Option<(Handle, Handle)> {
         return None;
     }
     let control = Handle(control_raw as u32);
-    let Some((image_vmo, map_len)) = fat_image_alias(initrd) else {
+    let Some((image_vmo, map_len)) = fat_image_alias_with_rights(initrd, !read_only) else {
         close_all();
         return None;
     };
     let mut header = [0u8; 16];
     header[..8].copy_from_slice(&0u64.to_le_bytes());
-    header[8..].copy_from_slice(&(map_len | kumo_vfs::IMAGE_MOUNT_FLAG).to_le_bytes());
+    let mut flags_word = map_len | kumo_vfs::IMAGE_MOUNT_FLAG;
+    if read_only {
+        flags_word |= kumo_vfs::IMAGE_READ_ONLY_FLAG;
+    }
+    header[8..].copy_from_slice(&flags_word.to_le_bytes());
     if channel_write_with_handle(
         control,
         header.as_ptr(),
@@ -8177,7 +8196,12 @@ fn spawn_fatfs_mount(initrd: Handle) -> Option<(Handle, Handle)> {
         log(b"fatfs: bootstrap queue failed\n");
         return None;
     }
-    let grant = [kumo_vfs::SESSION_GRANT, kumo_vfs::SESSION_ACCESS_READ_WRITE];
+    let access = if read_only {
+        kumo_vfs::SESSION_ACCESS_READ_ONLY
+    } else {
+        kumo_vfs::SESSION_ACCESS_READ_WRITE
+    };
+    let grant = [kumo_vfs::SESSION_GRANT, access];
     if channel_write_with_handle(
         control,
         grant.as_ptr(),
@@ -14176,6 +14200,10 @@ fn copy_by_windows(src: Handle, src_base: u64, dst: Handle, len: u64) -> u64 {
 }
 
 fn fat_image_alias(initrd: Handle) -> Option<(u64, u64)> {
+    fat_image_alias_with_rights(initrd, true)
+}
+
+fn fat_image_alias_with_rights(initrd: Handle, writable: bool) -> Option<(u64, u64)> {
     let mut backing = FAT_IMAGE_VMO.load(Ordering::Acquire);
     let mut map_len = FAT_IMAGE_LEN.load(Ordering::Relaxed);
     if backing == 0 {
@@ -14212,10 +14240,12 @@ fn fat_image_alias(initrd: Handle) -> Option<(u64, u64)> {
         FAT_IMAGE_VMO.store(backing, Ordering::Release);
     }
 
-    let alias = handle_duplicate(
-        Handle(backing as u32),
-        Rights::READ | Rights::WRITE | Rights::TRANSFER,
-    );
+    let rights = if writable {
+        Rights::READ | Rights::WRITE | Rights::TRANSFER
+    } else {
+        Rights::READ | Rights::TRANSFER
+    };
+    let alias = handle_duplicate(Handle(backing as u32), rights);
     if alias == 0 || alias == u64::MAX {
         log(b"fatfs: image grant unavailable\n");
         None
@@ -14455,6 +14485,7 @@ fn run_with_startup_input_with_env(
         grant_net,
         env,
         false,
+        false,
     )
 }
 
@@ -14471,6 +14502,7 @@ fn run_with_startup_input_full(
     grant_net: bool,
     env: Option<&[&[u8]]>,
     grant_signal: bool,
+    grant_bin_fs: bool,
 ) -> Option<InteractiveChild> {
     let fs = effective_grant(fs);
     let refused = |reason: &[u8]| {
@@ -14589,6 +14621,15 @@ fn run_with_startup_input_full(
             }
         }),
     };
+    let mut bin_fs_control = None;
+    let bin_fs_child = if grant_bin_fs {
+        spawn_fatfs_mount_ro(initrd).map(|(session, control)| {
+            bin_fs_control = Some(control);
+            session
+        })
+    } else {
+        None
+    };
     let mut tty_mode_notify = None;
     let tty_child = if grant_tty && grant_signal {
         spawn_ttyd_control_with_notify(initrd).map(|(client, notify)| {
@@ -14622,10 +14663,12 @@ fn run_with_startup_input_full(
     let env_bad = env.is_some() && (env_child_raw == 0 || env_child_raw == u64::MAX);
     let initrd_bad = grant_initrd && (initrd_child_raw == 0 || initrd_child_raw == u64::MAX);
     let fs_bad = fs != FsGrant::None && fs_child.is_none();
+    let bin_fs_bad = grant_bin_fs && bin_fs_child.is_none();
     let tty_bad = grant_tty && tty_child.is_none();
     let signal_bad = grant_signal && signal_child.is_none();
     let net_bad = grant_net && net_child.is_none();
-    if argv_bad || env_bad || initrd_bad || fs_bad || tty_bad || signal_bad || net_bad {
+    if argv_bad || env_bad || initrd_bad || fs_bad || bin_fs_bad || tty_bad || signal_bad || net_bad
+    {
         for handle in [stdout_read, stdout_write, bootstrap_send, bootstrap_child] {
             let _ = handle_close(handle);
         }
@@ -14645,6 +14688,12 @@ fn run_with_startup_input_full(
             let _ = handle_close(fs);
         }
         if let Some(control) = fs_control {
+            let _ = handle_close(control);
+        }
+        if let Some(bin_fs) = bin_fs_child {
+            let _ = handle_close(bin_fs);
+        }
+        if let Some(control) = bin_fs_control {
             let _ = handle_close(control);
         }
         if let Some(tty) = tty_child {
@@ -14668,9 +14717,9 @@ fn run_with_startup_input_full(
         return refused(b": startup grant unavailable\n");
     }
 
-    // Assemble the tagged set: [stdin], stdout, [argv], [cap0=initrd], [fs], [tty], [net], [env],
-    // [signal]. Order is immaterial — the child installs by tag — but kept deterministic.
-    let mut tags: [(u8, Handle); 10] = [(0, Handle(0)); 10];
+    // Assemble the tagged set: [stdin], stdout, [argv], [cap0=initrd], [fs], [fs_mount],
+    // [bin_fs], [bin_fs_mount], [tty], [net], [env], [signal].
+    let mut tags: [(u8, Handle); 12] = [(0, Handle(0)); 12];
     let mut expected = 0usize;
     if let Some(stdin_read) = stdin_read {
         tags[expected] = (STARTUP_TAG_STDIN, stdin_read);
@@ -14692,6 +14741,14 @@ fn run_with_startup_input_full(
     }
     if let Some(control) = fs_control {
         tags[expected] = (STARTUP_TAG_FS_MOUNT, control);
+        expected += 1;
+    }
+    if let Some(bin_fs) = bin_fs_child {
+        tags[expected] = (STARTUP_TAG_BIN_FS, bin_fs);
+        expected += 1;
+    }
+    if let Some(control) = bin_fs_control {
+        tags[expected] = (STARTUP_TAG_BIN_FS_MOUNT, control);
         expected += 1;
     }
     if let Some(tty) = tty_child {
@@ -15374,6 +15431,7 @@ fn start_brush_with_argv(initrd: Handle, slots: &[&[u8]]) -> bool {
         StdinMode::Interactive,
         false,
         Some(&env_pairs),
+        true,
         true,
     ) else {
         debug_write(b"brush: session unavailable\n".as_ptr(), 27);

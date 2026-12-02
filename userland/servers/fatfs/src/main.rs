@@ -1,10 +1,10 @@
 #![no_std]
 #![no_main]
-//j913
 //j917
 //j924
 //j925
 //J964_r30_001
+//J972_r38_002
 //! The resident `fatfs` server: the handler in this crate's library, wired to a
 //! `Channel` transport and a sector reader, as its module docs anticipated.
 //!
@@ -50,6 +50,8 @@ const CLIENT_VA: u64 = VMO_VA + IMAGE_WINDOW_SLOTS * WINDOW_LEN;
 const CLIENT_WINDOW_LEN: u64 = kumo_vfs::READ_VMO_MAX as u64 + 0x1000;
 /// j924: the image bootstrap's length flag for a mount-scoped (multi-session) server.
 const IMAGE_MOUNT: u64 = kumo_vfs::IMAGE_MOUNT_FLAG;
+/// J972_r38_002: read-only image mount flag; forces read-only mappings and sessions.
+const IMAGE_READ_ONLY: u64 = kumo_vfs::IMAGE_READ_ONLY_FLAG;
 
 /// Where the backing VMO lands in this process. `drv-blk` picks the same base, and
 /// for the same reason: `run_elf` puts the child stack at [0x1000_C000, 0x1001_0000),
@@ -79,6 +81,7 @@ struct MappedSectors {
     vmo: Handle,
     base: u64,
     len: u64,
+    read_only: bool,
     /// The VMO offset the window maps, or `u64::MAX` before the first access.
     window_at: [u64; 2],
 }
@@ -94,14 +97,12 @@ impl MappedSectors {
                 let _ = vmar_unmap(view, WINDOW_LEN.min(self.len - self.window_at[slot]));
                 self.window_at[slot] = u64::MAX;
             }
-            let status = vmar_map(
-                Handle(0),
-                self.vmo,
-                start,
-                view,
-                map_len,
-                (VmarFlags::READ | VmarFlags::WRITE).0,
-            );
+            let flags = if self.read_only {
+                VmarFlags::READ.0
+            } else {
+                (VmarFlags::READ | VmarFlags::WRITE).0
+            };
+            let status = vmar_map(Handle(0), self.vmo, start, view, map_len, flags);
             if status != 0 {
                 // j925: say why, with the window asked for.
                 let mut line =
@@ -213,6 +214,9 @@ impl BulkWindow for VmoWindow {
 
 impl SectorWriter for MappedSectors {
     fn write_sector(&mut self, lba: u32, buf: &[u8; SECTOR_SIZE]) -> bool {
+        if self.read_only {
+            return false;
+        }
         let Some(offset) = self.offset_of(lba) else {
             return false;
         };
@@ -276,7 +280,11 @@ fn valid(raw: u64) -> Option<Handle> {
 ///
 /// j924 (SH7-f): the disk is any sector source: a block channel, or the RAM FAT image a
 /// `linux` launch works on, whose processes each take a session of their own.
-fn serve_mount<D: SectorReader + SectorWriter>(control: Handle, mut disk: D) -> ! {
+fn serve_mount<D: SectorReader + SectorWriter>(
+    control: Handle,
+    mut disk: D,
+    force_read_only: bool,
+) -> ! {
     let Ok(volume) = FatVolume::mount(&mut disk) else {
         fail(b"fatfs: mount-scoped mount failed\n");
     };
@@ -324,7 +332,7 @@ fn serve_mount<D: SectorReader + SectorWriter>(control: Handle, mut disk: D) -> 
                 sessions[index] = Some((channel, koid));
                 server.set_access(
                     index,
-                    if grant[1] == 0 {
+                    if force_read_only || grant[1] == 0 {
                         SESSION_READ_ONLY
                     } else {
                         SESSION_READ_WRITE
@@ -446,7 +454,7 @@ extern "C" fn main(
             },
             block_count,
         );
-        serve_mount(channel, disk);
+        serve_mount(channel, disk, false);
     }
     if vmo_raw != 0 {
         if let Some(block_count) = drv_blk::decode_client_bootstrap(&header[..n.min(header.len())])
@@ -461,8 +469,10 @@ extern "C" fn main(
     let map_len = u64::from_le_bytes(header[8..].try_into().unwrap());
     // j924 (SH7-f): the top bit of the length asks for the mount-scoped server: the bootstrap
     // channel stays open as its session-control channel instead of carrying vfs frames.
+    // J972_r38_002 (PLAN/028 NS4): bit 62 forces read-only windows and sessions. — PEREGRINE
     let mount = map_len & IMAGE_MOUNT != 0;
-    let map_len = map_len & !IMAGE_MOUNT;
+    let read_only = map_len & IMAGE_READ_ONLY != 0;
+    let map_len = map_len & !(IMAGE_MOUNT | IMAGE_READ_ONLY);
     // `vmar_map` requires a page-aligned length, and the initrd size the launcher
     // computes is not 4 KiB-aligned (the same rounding drv-blk does). j917: no size ceiling;
     // the image is mapped a window at a time.
@@ -475,10 +485,11 @@ extern "C" fn main(
         vmo: Handle(vmo_raw as u32),
         base,
         len: map_len,
+        read_only,
         window_at: [u64::MAX; 2],
     };
     if mount {
-        serve_mount(channel, disk);
+        serve_mount(channel, disk, read_only);
     }
     let Ok(volume) = FatVolume::mount(&mut disk) else {
         fail(b"fatfs: mount failed\n");

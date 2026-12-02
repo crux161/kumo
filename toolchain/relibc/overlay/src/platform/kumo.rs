@@ -1,8 +1,8 @@
-//J971_r37_012
 //J971_r37_013
 //J971_r37_014
 //J971_r37_019
 //J971_r37_020
+//J972_r38_002
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -99,13 +99,19 @@ const PROCESS_RUN_ASYNC: u64 = 1 << 0;
 const PROCESS_RUN_TRANSFER_ARG: u64 = 1 << 1;
 /// The child address-space reservation ProcessCreate is given, as Sora gives its children.
 const CHILD_VMAR_SIZE: u64 = 0x2000_0000;
+/// J972_r38_002 (PLAN/028 NS4): 64 GiB address space + 256 KiB initial stack for
+/// `persona-linux-shim`, matching Sora's `PERSONA_WINDOW_SIZE` and the shim's `SPAWN_STACK_SIZE`.
+const PERSONA_VMAR_SIZE: u64 = 0x10_0000_0000;
+const PERSONA_STACK_SIZE: u64 = 0x4_0000;
 /// The child stack arena top, as Sora's loader fixes it.
 const CHILD_STACK_TOP: u64 = 0x1001_0000;
 const DEFAULT_CHILD_STACK: u64 = 0x4000;
 const MAX_CHILD_STACK: u64 = 8 * 1024 * 1024;
 const MAX_CHILDREN: usize = 16;
 const PT_LOAD: u32 = 1;
+const PT_INTERP: u32 = 3;
 const PT_GNU_STACK: u32 = 0x6474_E551;
+const ET_DYN: u16 = 3;
 /// `ChannelRead` x3: answer `ShouldWait` on an empty inbox instead of parking (SH4; mirrors
 /// `kumo_abi::sys::CHANNEL_READ_NONBLOCK`).
 const CHANNEL_READ_NONBLOCK: u64 = 1 << 0;
@@ -127,6 +133,10 @@ const STARTUP_TAG_ARGV: u8 = b'a';
 const STARTUP_TAG_FS: u8 = b'f';
 /// J954_r20_001: the mount's session-control channel (kumo-rt `STARTUP_TAG_FS_MOUNT`).
 const STARTUP_TAG_FS_MOUNT: u8 = b'm';
+/// J972_r38_002 (PLAN/028 NS4): optional read-only VFS session and mount-control channel for
+/// `/initrd/bin` (unprivileged userland executables; never `etc/shadow` or system drivers).
+const STARTUP_TAG_BIN_FS: u8 = b'b';
+const STARTUP_TAG_BIN_FS_MOUNT: u8 = b'B';
 const STARTUP_TAG_TTY: u8 = b't';
 /// Mirror of `kumo-rt`'s `STARTUP_TAG_NET` (userland/kumo-rt/src/sys.rs). Only `net`
 /// launches receive the client end of a `kns1` session channel; absent, sockets do not
@@ -419,6 +429,9 @@ static FS_HANDLE: AtomicU32 = AtomicU32::new(0);
 /// (`[b'S'][access]` + a server end); P2b mints one per granted child with it. Kept, not
 /// closed, from P2a on; nothing sends on it yet.
 static FS_MOUNT_HANDLE: AtomicU32 = AtomicU32::new(0);
+/// J972_r38_002 (PLAN/028 NS4): read-only `/initrd/bin` session and mount-control channels.
+static BIN_FS_HANDLE: AtomicU32 = AtomicU32::new(0);
+static BIN_FS_MOUNT_HANDLE: AtomicU32 = AtomicU32::new(0);
 /// The explicitly granted client end of this process's `ttyd` control channel.
 static TTY_HANDLE: AtomicU32 = AtomicU32::new(0);
 /// The explicitly granted client end of this process's `kns1` netstack session, or `0`
@@ -1273,7 +1286,9 @@ fn startup_image(items: &[&[u8]]) -> Option<u32> {
         wire[at + item.len()] = 0;
         at = end;
     }
-    let vmo = vmo_create_raw(at as u64)?;
+    // J972_r38_002: kumo-rt tools and `persona-linux-shim` read a full 256/4096-byte page from
+    // the argv/env VMO (matching Sora's `write_argv`), so always allocate at least one 4 KiB page.
+    let vmo = vmo_create_raw((at as u64).max(4096))?;
     for (index, chunk) in wire[..at].chunks(256).enumerate() {
         if vmo_write(vmo, (index * 256) as u64, chunk.as_ptr(), chunk.len()) != 0 {
             close_handle(vmo);
@@ -1307,6 +1322,23 @@ fn page_flags(elf: u32) -> u64 {
     flags
 }
 
+/// J972_r38_002 (PLAN/028 NS4): locate `persona-linux-shim` through this process's own VFS
+/// capabilities (root volume first, then the read-only `/initrd/bin` view).
+fn open_persona_linux_shim() -> Option<c_int> {
+    use crate::header::fcntl::{AT_FDCWD, O_RDONLY};
+    for candidate in [
+        c"/usr/libexec/kumo/persona-linux-shim",
+        c"/initrd/bin/persona-linux-shim",
+        c"/bin/persona-linux-shim",
+    ] {
+        let path = unsafe { CStr::from_ptr(candidate.as_ptr().cast()) };
+        if let Ok(fd) = Sys::openat(AT_FDCWD, path, O_RDONLY, 0) {
+            return Some(fd);
+        }
+    }
+    None
+}
+
 /// The kernel spawn pipeline, ported from Sora's loader (SH4): the ELF is read through
 /// THIS process's filesystem grant, staged into a child VMO, mapped into a fresh process,
 /// given a stack, and run asynchronously with one transferred bootstrap channel carrying
@@ -1324,7 +1356,7 @@ fn spawn_elf(
     ignored: u64,
 ) -> Result<pid_t> {
     use crate::header::{
-        errno::{E2BIG, EAGAIN, EINVAL, EIO, ENOMEM},
+        errno::{E2BIG, EAGAIN, EINVAL, EIO, ENOEXEC, ENOMEM},
         fcntl::{AT_FDCWD, O_RDONLY},
     };
 
@@ -1337,7 +1369,7 @@ fn spawn_elf(
         flags: u64,
     }
 
-    let fd = Sys::openat(AT_FDCWD, program, O_RDONLY, 0)?;
+    let mut fd = Sys::openat(AT_FDCWD, program, O_RDONLY, 0)?;
 
     let mut vmo = 0u32;
     let mut process = 0u32;
@@ -1354,11 +1386,12 @@ fn spawn_elf(
         {
             return Err(Errno(EINVAL));
         }
-        let entry = u64::from_le_bytes(header[0x18..0x20].try_into().unwrap());
+        let e_type = u16::from_le_bytes([header[0x10], header[0x11]]);
+        let mut entry = u64::from_le_bytes(header[0x18..0x20].try_into().unwrap());
         let phoff = u64::from_le_bytes(header[0x20..0x28].try_into().unwrap());
         let phentsize = usize::from(u16::from_le_bytes([header[0x36], header[0x37]]));
         let phnum = u16::from_le_bytes([header[0x38], header[0x39]]);
-        if phentsize < 56 || phnum == 0 || phnum > 8 {
+        if phentsize < 56 || phnum == 0 || phnum > 32 {
             return Err(Errno(EINVAL));
         }
 
@@ -1373,6 +1406,8 @@ fn spawn_elf(
         let mut segment_count = 0usize;
         let mut vmo_len = 0u64;
         let mut stack_request = 0u64;
+        let mut has_interp = false;
+        let mut too_many_loads = false;
         for index in 0..u64::from(phnum) {
             let mut ph = [0u8; 56];
             let off = phoff + index * phentsize as u64;
@@ -1385,9 +1420,15 @@ fn spawn_elf(
             let virt_addr = u64::from_le_bytes(ph[16..24].try_into().unwrap());
             let file_size = u64::from_le_bytes(ph[32..40].try_into().unwrap());
             let mem_size = u64::from_le_bytes(ph[40..48].try_into().unwrap());
-            if kind == PT_GNU_STACK {
+            if kind == PT_INTERP {
+                has_interp = true;
+            } else if kind == PT_GNU_STACK {
                 stack_request = mem_size;
             } else if kind == PT_LOAD && mem_size != 0 {
+                if segment_count >= segments.len() {
+                    too_many_loads = true;
+                    continue;
+                }
                 segments[segment_count] = Segment {
                     file_offset,
                     virt_addr,
@@ -1410,6 +1451,71 @@ fn spawn_elf(
                     vmo_offset.checked_add(span).ok_or(Errno(EINVAL))?,
                 );
             }
+        }
+        // J972_r38_002 (PLAN/028 NS4): dynamic/PIE Linux ELFs (such as `/opt/rust/bin/cargo`
+        // and `rustc`) run inside `persona-linux-shim` with this process's own unprivileged
+        // filesystem grant — zero kernel edits, zero ambient authority.
+        let is_linux_elf = e_type == ET_DYN || has_interp;
+        if is_linux_elf {
+            let shim_fd = open_persona_linux_shim().ok_or(Errno(ENOEXEC))?;
+            let _ = Sys::close(fd);
+            fd = shim_fd;
+
+            let n = Sys::pread(fd, &mut header, 0)?;
+            if n != 64
+                || header[0..4] != [0x7F, b'E', b'L', b'F']
+                || header[4] != 2
+                || header[5] != 1
+            {
+                return Err(Errno(ENOEXEC));
+            }
+            entry = u64::from_le_bytes(header[0x18..0x20].try_into().unwrap());
+            let shim_phoff = u64::from_le_bytes(header[0x20..0x28].try_into().unwrap());
+            let shim_phentsize = usize::from(u16::from_le_bytes([header[0x36], header[0x37]]));
+            let shim_phnum = u16::from_le_bytes([header[0x38], header[0x39]]);
+            if shim_phentsize < 56 || shim_phnum == 0 || shim_phnum > 8 {
+                return Err(Errno(ENOEXEC));
+            }
+            segments = [empty; 8];
+            segment_count = 0;
+            vmo_len = 0;
+            stack_request = 0;
+            for index in 0..u64::from(shim_phnum) {
+                let mut ph = [0u8; 56];
+                let off = shim_phoff + index * shim_phentsize as u64;
+                if Sys::pread(fd, &mut ph, off as off_t)? != 56 {
+                    return Err(Errno(EIO));
+                }
+                let kind = u32::from_le_bytes(ph[0..4].try_into().unwrap());
+                let elf_flags = u32::from_le_bytes(ph[4..8].try_into().unwrap());
+                let file_offset = u64::from_le_bytes(ph[8..16].try_into().unwrap());
+                let virt_addr = u64::from_le_bytes(ph[16..24].try_into().unwrap());
+                let file_size = u64::from_le_bytes(ph[32..40].try_into().unwrap());
+                let mem_size = u64::from_le_bytes(ph[40..48].try_into().unwrap());
+                if kind == PT_GNU_STACK {
+                    stack_request = mem_size;
+                } else if kind == PT_LOAD && mem_size != 0 {
+                    segments[segment_count] = Segment {
+                        file_offset,
+                        virt_addr,
+                        file_size,
+                        mem_size,
+                        flags: page_flags(elf_flags),
+                    };
+                    segment_count += 1;
+                    let vmo_offset = align_down4k(file_offset);
+                    let delta = virt_addr & 0xFFF;
+                    let span = delta
+                        .checked_add(mem_size)
+                        .and_then(align_up4k)
+                        .ok_or(Errno(EINVAL))?;
+                    vmo_len = vmo_len.max(
+                        vmo_offset.checked_add(span).ok_or(Errno(EINVAL))?,
+                    );
+                }
+            }
+        } else if phnum > 8 || too_many_loads {
+            return Err(Errno(EINVAL));
         }
         if segment_count == 0 {
             return Err(Errno(EINVAL));
@@ -1441,7 +1547,12 @@ fn spawn_elf(
             }
         }
 
-        process = process_create_raw(0, CHILD_VMAR_SIZE).ok_or(Errno(ENOMEM))?;
+        let vmar_size = if is_linux_elf {
+            PERSONA_VMAR_SIZE
+        } else {
+            CHILD_VMAR_SIZE
+        };
+        process = process_create_raw(0, vmar_size).ok_or(Errno(ENOMEM))?;
         for segment in &segments[..segment_count] {
             let delta = segment.virt_addr & 0xFFF;
             let virt = align_down4k(segment.virt_addr);
@@ -1453,10 +1564,15 @@ fn spawn_elf(
             }
         }
 
-        let stack_size = match stack_request {
+        let base_stack = match stack_request {
             0 => DEFAULT_CHILD_STACK,
             size if size <= MAX_CHILD_STACK => size.max(DEFAULT_CHILD_STACK),
             _ => return Err(Errno(EINVAL)),
+        };
+        let stack_size = if is_linux_elf {
+            base_stack.max(PERSONA_STACK_SIZE)
+        } else {
+            base_stack
         };
         // Sora's loader convention: this call reports failure as u64::MAX; any other
         // value (a mapped address) is success.
@@ -1479,7 +1595,8 @@ fn spawn_elf(
             close_handle(theirs);
             return Err(Errno(EIO));
         }
-        for entry in stdio.iter().flatten() {
+        let stdio_slice = if is_linux_elf { &stdio[..2] } else { &stdio[..] };
+        for entry in stdio_slice.iter().flatten() {
             let (tag, source) = *entry;
             let handle = handle_duplicate_raw(source).ok_or(Errno(EIO))?;
             if channel_write_tag(sender, tag, handle) != 0 {
@@ -1487,41 +1604,43 @@ fn spawn_elf(
                 return Err(Errno(EIO));
             }
         }
-        // J971_r37_020 (PLAN/028 NS3): a process holding a terminal control capability shares
-        // that capability with children that inherit at least one non-pipe terminal fd, so
-        // foreground programs launched by an interactive shell see real `TIOCGWINSZ` / `TCGETS`
-        // while piped or file-redirected fds continue answering `ENOTTY`. — PEREGRINE
-        let tty = TTY_HANDLE.load(Ordering::Relaxed);
-        if tty != 0
-            && inherited.iter().any(|&(fd, slot, _, _)| {
-                matches!(slot, FdSlot::Input(_) | FdSlot::Output(_))
-                    && !fd_pipe(c_int::from(fd))
-            })
-        {
-            let duplicate = handle_duplicate_raw(tty).ok_or(Errno(EIO))?;
-            if channel_write_tag(sender, STARTUP_TAG_TTY, duplicate) != 0 {
-                close_handle(duplicate);
-                return Err(Errno(EIO));
+        if !is_linux_elf {
+            // J971_r37_020 (PLAN/028 NS3): a process holding a terminal control capability shares
+            // that capability with children that inherit at least one non-pipe terminal fd, so
+            // foreground programs launched by an interactive shell see real `TIOCGWINSZ` / `TCGETS`
+            // while piped or file-redirected fds continue answering `ENOTTY`. — PEREGRINE
+            let tty = TTY_HANDLE.load(Ordering::Relaxed);
+            if tty != 0
+                && inherited.iter().any(|&(fd, slot, _, _)| {
+                    matches!(slot, FdSlot::Input(_) | FdSlot::Output(_))
+                        && !fd_pipe(c_int::from(fd))
+                })
+            {
+                let duplicate = handle_duplicate_raw(tty).ok_or(Errno(EIO))?;
+                if channel_write_tag(sender, STARTUP_TAG_TTY, duplicate) != 0 {
+                    close_handle(duplicate);
+                    return Err(Errno(EIO));
+                }
             }
-        }
-        let mut aliases: alloc::vec::Vec<(u32, u8)> = alloc::vec::Vec::new();
-        for &(fd, slot, nonblock, cloexec) in inherited {
-            let flags = u8::from(nonblock) | u8::from(cloexec) << 1 | u8::from(fd_pipe(c_int::from(fd))) << 2;
-            let (kind, source) = match slot {
-                FdSlot::Input(h) => (1, h), FdSlot::Output(h) => (2, h),
-                FdSlot::LocalSocket(h) => (3, h), FdSlot::Null => (4, 0),
-                _ => continue,
-            };
-            if let Some(&(_, from)) = aliases.iter().find(|(h, _)| *h == source && source != 0) {
-                if channel_write_bytes(sender, &[STARTUP_TAG_FD_ALIAS, fd, from, flags]) != 0 { return Err(Errno(EIO)); }
-            } else {
-                let bytes = [STARTUP_TAG_FD, fd, kind, flags];
-                if source == 0 {
-                    if channel_write_bytes(sender, &bytes) != 0 { return Err(Errno(EIO)); }
+            let mut aliases: alloc::vec::Vec<(u32, u8)> = alloc::vec::Vec::new();
+            for &(fd, slot, nonblock, cloexec) in inherited {
+                let flags = u8::from(nonblock) | u8::from(cloexec) << 1 | u8::from(fd_pipe(c_int::from(fd))) << 2;
+                let (kind, source) = match slot {
+                    FdSlot::Input(h) => (1, h), FdSlot::Output(h) => (2, h),
+                    FdSlot::LocalSocket(h) => (3, h), FdSlot::Null => (4, 0),
+                    _ => continue,
+                };
+                if let Some(&(_, from)) = aliases.iter().find(|(h, _)| *h == source && source != 0) {
+                    if channel_write_bytes(sender, &[STARTUP_TAG_FD_ALIAS, fd, from, flags]) != 0 { return Err(Errno(EIO)); }
                 } else {
-                    let duplicate = handle_duplicate_raw(source).ok_or(Errno(EIO))?;
-                    if channel_write_bytes_with_handle(sender, &bytes, duplicate) != 0 { close_handle(duplicate); return Err(Errno(EIO)); }
-                    aliases.push((source, fd));
+                    let bytes = [STARTUP_TAG_FD, fd, kind, flags];
+                    if source == 0 {
+                        if channel_write_bytes(sender, &bytes) != 0 { return Err(Errno(EIO)); }
+                    } else {
+                        let duplicate = handle_duplicate_raw(source).ok_or(Errno(EIO))?;
+                        if channel_write_bytes_with_handle(sender, &bytes, duplicate) != 0 { close_handle(duplicate); return Err(Errno(EIO)); }
+                        aliases.push((source, fd));
+                    }
                 }
             }
         }
@@ -1569,36 +1688,106 @@ fn spawn_elf(
                     return Err(Errno(EIO));
                 }
             }
-        }
-        // J956_r22_001 (P2c): the redirects ride after the session, in action order.
-        for redirect in redirects {
-            let vmo = redirect_vmo(redirect).ok_or(Errno(ENOMEM))?;
-            if channel_write_tag(sender, STARTUP_TAG_REDIRECT, vmo) != 0 {
-                close_handle(vmo);
-                return Err(Errno(EIO));
+            // J972_r38_002 (PLAN/028 NS4): carry the read-only `/initrd/bin` view to native
+            // granted children so subshells resolve `/initrd/bin/*` too. The backing `fatfs`
+            // mount forces `SESSION_READ_ONLY` on a read-only VMO, so it can never widen.
+            let bin_control = BIN_FS_MOUNT_HANDLE.load(Ordering::Relaxed);
+            if !is_linux_elf && bin_control != 0 {
+                let (bin_session, bin_server) = channel_pair().ok_or(Errno(ENOMEM))?;
+                let bin_request = [VFS_SESSION_GRANT, VFS_SESSION_READ_ONLY];
+                if channel_write_bytes_with_handle(bin_control, &bin_request, bin_server) != 0 {
+                    close_handle(bin_server);
+                    close_handle(bin_session);
+                    return Err(Errno(EIO));
+                }
+                let n = if channel_write_bytes(bin_session, &probe) == 0 {
+                    channel_read_bytes(bin_session, &mut answer)
+                } else {
+                    0
+                };
+                if n == 0 || n == u64::MAX || answer[0] != VFS_OK {
+                    close_handle(bin_session);
+                    return Err(Errno(EAGAIN));
+                }
+                if channel_write_tag(sender, STARTUP_TAG_BIN_FS, bin_session) != 0 {
+                    close_handle(bin_session);
+                    return Err(Errno(EIO));
+                }
+                if access == VFS_SESSION_READ_WRITE {
+                    let Some(duplicate) = handle_duplicate_raw(bin_control) else {
+                        return Err(Errno(ENOMEM));
+                    };
+                    if channel_write_tag(sender, STARTUP_TAG_BIN_FS_MOUNT, duplicate) != 0 {
+                        close_handle(duplicate);
+                        return Err(Errno(EIO));
+                    }
+                }
             }
         }
-        let Some(argv_vmo) = startup_image(args) else {
-            return Err(Errno(E2BIG));
-        };
-        if channel_write_tag(sender, STARTUP_TAG_ARGV, argv_vmo) != 0 {
-            close_handle(argv_vmo);
-            return Err(Errno(EIO));
-        }
-        if !envs.is_empty() {
-            let Some(env_vmo) = startup_image(envs) else {
+        if is_linux_elf {
+            let mut shim_args: alloc::vec::Vec<&[u8]> =
+                alloc::vec::Vec::with_capacity(args.len() + 1);
+            shim_args.push(b"persona-linux-shim");
+            shim_args.push(program.to_bytes());
+            if args.len() > 1 {
+                shim_args.extend_from_slice(&args[1..]);
+            }
+            let Some(argv_vmo) = startup_image(&shim_args) else {
+                return Err(Errno(E2BIG));
+            };
+            if channel_write_tag(sender, STARTUP_TAG_ARGV, argv_vmo) != 0 {
+                close_handle(argv_vmo);
+                return Err(Errno(EIO));
+            }
+            let mut pwd_pair: alloc::vec::Vec<u8> = alloc::vec::Vec::with_capacity(4 + cwd.len());
+            pwd_pair.extend_from_slice(b"PWD=");
+            pwd_pair.extend_from_slice(cwd);
+            let mut shim_envs: alloc::vec::Vec<&[u8]> =
+                alloc::vec::Vec::with_capacity(envs.len() + 1);
+            for &pair in envs {
+                if !pair.starts_with(b"PWD=") {
+                    shim_envs.push(pair);
+                }
+            }
+            shim_envs.push(&pwd_pair);
+            let Some(env_vmo) = startup_image(&shim_envs) else {
                 return Err(Errno(E2BIG));
             };
             if channel_write_tag(sender, STARTUP_TAG_ENV, env_vmo) != 0 {
                 close_handle(env_vmo);
                 return Err(Errno(EIO));
             }
-        }
-        // J971_r37_001: our pid and the child's working directory.
-        let proc_vmo = proc_record(cwd, mask, ignored).ok_or(Errno(ENOMEM))?;
-        if channel_write_tag(sender, STARTUP_TAG_PROC, proc_vmo) != 0 {
-            close_handle(proc_vmo);
-            return Err(Errno(EIO));
+        } else {
+            // J956_r22_001 (P2c): the redirects ride after the session, in action order.
+            for redirect in redirects {
+                let vmo = redirect_vmo(redirect).ok_or(Errno(ENOMEM))?;
+                if channel_write_tag(sender, STARTUP_TAG_REDIRECT, vmo) != 0 {
+                    close_handle(vmo);
+                    return Err(Errno(EIO));
+                }
+            }
+            let Some(argv_vmo) = startup_image(args) else {
+                return Err(Errno(E2BIG));
+            };
+            if channel_write_tag(sender, STARTUP_TAG_ARGV, argv_vmo) != 0 {
+                close_handle(argv_vmo);
+                return Err(Errno(EIO));
+            }
+            if !envs.is_empty() {
+                let Some(env_vmo) = startup_image(envs) else {
+                    return Err(Errno(E2BIG));
+                };
+                if channel_write_tag(sender, STARTUP_TAG_ENV, env_vmo) != 0 {
+                    close_handle(env_vmo);
+                    return Err(Errno(EIO));
+                }
+            }
+            // J971_r37_001: our pid and the child's working directory.
+            let proc_vmo = proc_record(cwd, mask, ignored).ok_or(Errno(ENOMEM))?;
+            if channel_write_tag(sender, STARTUP_TAG_PROC, proc_vmo) != 0 {
+                close_handle(proc_vmo);
+                return Err(Errno(EIO));
+            }
         }
         // The child's intake reads until EOF: the sender must close after the queue.
         close_handle(sender);
@@ -1805,9 +1994,12 @@ fn channel_read_bytes_nonblock(channel: u32, buf: &mut [u8]) -> u64 {
 static VFS_CALL_LOCK: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 
 fn vfs_call(request: &[u8], reply: &mut [u8]) -> Result<usize> {
+    vfs_call_on(FS_HANDLE.load(Ordering::Relaxed), request, reply)
+}
+
+fn vfs_call_on(channel: u32, request: &[u8], reply: &mut [u8]) -> Result<usize> {
     use crate::header::errno::{EBADF, EIO};
 
-    let channel = FS_HANDLE.load(Ordering::Relaxed);
     if channel == 0 {
         return Err(Errno(EBADF));
     }
@@ -1820,6 +2012,45 @@ fn vfs_call(request: &[u8], reply: &mut [u8]) -> Result<usize> {
         return Err(Errno(EIO));
     }
     Ok(n as usize)
+}
+
+/// J972_r38_002 (PLAN/028 NS4): map `/initrd/bin` and `/initrd/bin/...` onto the optional
+/// read-only `BIN_FS_HANDLE` (`/bin` and `/bin/...`). Returns `(channel, remote_path, is_bin_fs)`.
+fn bin_fs_subpath(path: &[u8]) -> Option<&[u8]> {
+    if path == b"/initrd/bin" {
+        Some(b"/bin")
+    } else if path.starts_with(b"/initrd/bin/") {
+        Some(&path[7..])
+    } else {
+        None
+    }
+}
+
+fn is_bin_fs_root(path: &[u8]) -> bool {
+    BIN_FS_HANDLE.load(Ordering::Relaxed) != 0 && path == b"/initrd"
+}
+
+fn is_bin_fs_protected(path: &[u8]) -> bool {
+    BIN_FS_HANDLE.load(Ordering::Relaxed) != 0
+        && (path == b"/initrd" || path.starts_with(b"/initrd/"))
+}
+
+fn vfs_route<'a>(path: &'a [u8]) -> (u32, &'a [u8], bool) {
+    let bin = BIN_FS_HANDLE.load(Ordering::Relaxed);
+    if bin != 0 {
+        if let Some(sub) = bin_fs_subpath(path) {
+            return (bin, sub, true);
+        }
+    }
+    (FS_HANDLE.load(Ordering::Relaxed), path, false)
+}
+
+fn vfs_channel_for_flags(flags: u8) -> u32 {
+    if flags & FD_FILE_BIN_FS != 0 {
+        BIN_FS_HANDLE.load(Ordering::Relaxed)
+    } else {
+        FS_HANDLE.load(Ordering::Relaxed)
+    }
 }
 
 fn tty_call(request: &[u8], reply: &mut [u8]) -> Result<usize> {
@@ -2038,15 +2269,16 @@ fn take_proc_record(vmo: u32) {
 fn require_directory(path: &[u8]) -> Result<()> {
     use crate::header::errno::{EIO, ENOTDIR};
 
-    if path == b"/" {
+    if path == b"/" || is_bin_fs_root(path) {
         return Ok(());
     }
+    let (channel, remote, _) = vfs_route(path);
     let mut request = [0u8; 3 + VFS_MAX_PATH];
     request[0] = VFS_OP_STAT;
-    request[1..3].copy_from_slice(&(path.len() as u16).to_le_bytes());
-    request[3..3 + path.len()].copy_from_slice(path);
+    request[1..3].copy_from_slice(&(remote.len() as u16).to_le_bytes());
+    request[3..3 + remote.len()].copy_from_slice(remote);
     let mut reply = [0u8; VFS_STAT_REPLY_LEN];
-    let n = vfs_call(&request[..3 + path.len()], &mut reply)?;
+    let n = vfs_call_on(channel, &request[..3 + remote.len()], &mut reply)?;
     if reply[0] != VFS_OK {
         return Err(vfs_errno(reply[0]));
     }
@@ -2167,13 +2399,33 @@ fn dir_read_page(path: &[u8], start: u32, buf: &mut [u8]) -> Result<usize> {
         errno::{EINVAL, EIO},
     };
 
+    if is_bin_fs_root(path) {
+        if start > 0 {
+            return Ok(0);
+        }
+        let name = b"bin";
+        let reclen = (19 + name.len() + 1 + 7) & !7;
+        if reclen > buf.len() {
+            return Err(Errno(EINVAL));
+        }
+        let rec = &mut buf[..reclen];
+        rec.fill(0);
+        rec[0..8].copy_from_slice(&1u64.to_le_bytes());
+        rec[8..16].copy_from_slice(&1u64.to_le_bytes());
+        rec[16..18].copy_from_slice(&(reclen as u16).to_le_bytes());
+        rec[18] = DT_DIR as u8;
+        rec[19..19 + name.len()].copy_from_slice(name);
+        return Ok(reclen);
+    }
+
+    let (channel, remote, _) = vfs_route(path);
     let mut request = [0u8; 7 + VFS_MAX_PATH];
     request[0] = VFS_OP_READ_DIR;
     request[1..5].copy_from_slice(&start.to_le_bytes());
-    request[5..7].copy_from_slice(&(path.len() as u16).to_le_bytes());
-    request[7..7 + path.len()].copy_from_slice(path);
+    request[5..7].copy_from_slice(&(remote.len() as u16).to_le_bytes());
+    request[7..7 + remote.len()].copy_from_slice(remote);
     let mut reply = [0u8; VFS_READ_DIR_BUF];
-    let n = vfs_call(&request[..7 + path.len()], &mut reply)?;
+    let n = vfs_call_on(channel, &request[..7 + remote.len()], &mut reply)?;
     if reply[0] != VFS_OK {
         return Err(vfs_errno(reply[0]));
     }
@@ -2220,8 +2472,11 @@ fn dir_read_page(path: &[u8], start: u32, buf: &mut [u8]) -> Result<usize> {
 
 /// Encode a one-path SH3 request (`[op][len u16][path]`) and exchange it.
 fn vfs_path_status(op: u8, path: &[u8]) -> Result<()> {
-    use crate::header::errno::ENAMETOOLONG;
+    use crate::header::errno::{ENAMETOOLONG, EROFS};
 
+    if is_bin_fs_protected(path) {
+        return Err(Errno(EROFS));
+    }
     if path.len() > VFS_MAX_PATH {
         return Err(Errno(ENAMETOOLONG));
     }
@@ -2234,8 +2489,11 @@ fn vfs_path_status(op: u8, path: &[u8]) -> Result<()> {
 
 /// Encode a two-path SH3 request (`[op][len u16][from][len u16][to]`) and exchange it.
 fn vfs_two_path_status(op: u8, from: &[u8], to: &[u8]) -> Result<()> {
-    use crate::header::errno::ENAMETOOLONG;
+    use crate::header::errno::{ENAMETOOLONG, EROFS};
 
+    if is_bin_fs_protected(from) || is_bin_fs_protected(to) {
+        return Err(Errno(EROFS));
+    }
     if from.len() > VFS_MAX_PATH || to.len() > VFS_MAX_PATH {
         return Err(Errno(ENAMETOOLONG));
     }
@@ -2820,6 +3078,8 @@ fn net_call(
 const FD_SOCK_NONBLOCK: u8 = 1;
 /// Bit 0 of FdSlot::File::flags: O_APPEND (SH3-d2d).
 const FD_FILE_APPEND: u8 = 1 << 0;
+/// J972_r38_002 (PLAN/028 NS4): file handle lives on `BIN_FS_HANDLE` (read-only `/initrd/bin`).
+const FD_FILE_BIN_FS: u8 = 1 << 2;
 const SOCKET_KIND_UDP: u8 = 1;
 const SOCKET_KIND_TCP: u8 = 2;
 
@@ -2868,14 +3128,14 @@ fn handle_matches_no_source(handle: u32, source: FdSlot) -> bool {
 /// handle is per open, and dup copies it, so equal handles in one process are one open file
 /// description (POSIX): they share the offset, the size and O_APPEND, and the server-side
 /// entry closes with the last of them.
-fn file_alias_count(handle: u32, skip: c_int) -> usize {
+fn file_alias_count(handle: u32, bin_fs: bool, skip: c_int) -> usize {
     let mut count = 0;
     for index in 0..FD_SLOTS {
         if index as c_int == skip {
             continue;
         }
-        if let Some(FdSlot::File { handle: other, .. }) = fd_slot(index as c_int) {
-            if *other == handle {
+        if let Some(FdSlot::File { handle: other, flags, .. }) = fd_slot(index as c_int) {
+            if *other == handle && ((*flags & FD_FILE_BIN_FS != 0) == bin_fs) {
                 count += 1;
             }
         }
@@ -2889,12 +3149,13 @@ fn file_share(fildes: c_int) {
     let Some(FdSlot::File { handle, offset, size, flags, .. }) = fd_slot(fildes).map(|slot| *slot) else {
         return;
     };
+    let bin_fs = flags & FD_FILE_BIN_FS != 0;
     for index in 0..FD_SLOTS {
         if index as c_int == fildes {
             continue;
         }
         if let Some(FdSlot::File { handle: other, offset: o, size: s, flags: f, .. }) = fd_slot(index as c_int) {
-            if *other == handle {
+            if *other == handle && ((*f & FD_FILE_BIN_FS != 0) == bin_fs) {
                 *o = offset;
                 *s = size;
                 *f = flags;
@@ -2905,12 +3166,12 @@ fn file_share(fildes: c_int) {
 
 /// Release the server-side entry of an open file (SH3-d2d). Best-effort: a close never
 /// surfaces server failure.
-fn vfs_close_handle(handle: u32) {
+fn vfs_close_handle(handle: u32, flags: u8) {
     let mut request = [0u8; CLOSE_REQUEST_LEN];
     request[0] = VFS_OP_CLOSE;
     request[1..5].copy_from_slice(&handle.to_le_bytes());
     let mut reply = [0u8; 1];
-    let _ = vfs_call(&request, &mut reply);
+    let _ = vfs_call_on(vfs_channel_for_flags(flags), &request, &mut reply);
 }
 
 fn socket_alias_count(id: u32, skip: c_int) -> usize {
@@ -3165,6 +3426,8 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
             }
             STARTUP_TAG_FS => install_startup_handle(&FS_HANDLE, handle),
             STARTUP_TAG_FS_MOUNT => install_startup_handle(&FS_MOUNT_HANDLE, handle),
+            STARTUP_TAG_BIN_FS => install_startup_handle(&BIN_FS_HANDLE, handle),
+            STARTUP_TAG_BIN_FS_MOUNT => install_startup_handle(&BIN_FS_MOUNT_HANDLE, handle),
             STARTUP_TAG_REDIRECT if redirect_count < REDIRECT_MAX => {
                 redirect_vmos[redirect_count] = handle;
                 redirect_count += 1;
@@ -3662,7 +3925,7 @@ impl Pal for Sys {
     /// sys::fs::exists and can_execute (findProgramByName) ride on this. — TEAL
     fn faccessat(fd: c_int, path: CStr, amode: c_int, flags: c_int) -> Result<()> {
         use crate::header::{
-            errno::{EACCES, EINVAL},
+            errno::{EACCES, EINVAL, EROFS},
             fcntl::{AT_EACCESS, AT_SYMLINK_NOFOLLOW},
             unistd::{R_OK, W_OK, X_OK},
         };
@@ -3672,6 +3935,14 @@ impl Pal for Sys {
         }
         let mut st = stat::default();
         Self::fstatat(fd, Some(path), Out::from_mut(&mut st), 0)?;
+        if amode & W_OK != 0 {
+            let mut resolved = [0u8; VFS_MAX_PATH];
+            if let Ok(abs) = at_path(fd, path.to_bytes(), &mut resolved) {
+                if is_bin_fs_protected(abs) {
+                    return Err(Errno(EROFS));
+                }
+            }
+        }
         let kind = st.st_mode & 0o170000;
         if amode & X_OK != 0 && kind != 0o040000 && kind != 0o100000 {
             return Err(Errno(EACCES));
@@ -3757,12 +4028,12 @@ impl Pal for Sys {
                 }
                 Ok(())
             }
-            FdSlot::File { handle, .. } => {
+            FdSlot::File { handle, flags, .. } => {
                 // Release the server-side slot (SH3-d2d): a vfs handle is a server-table
                 // index with no lifetime of its own, so client close is what frees it.
                 // J956_r22_001: only with its last alias; a dup of it must keep working.
-                if file_alias_count(handle, fildes) == 0 {
-                    vfs_close_handle(handle);
+                if file_alias_count(handle, flags & FD_FILE_BIN_FS != 0, fildes) == 0 {
+                    vfs_close_handle(handle, flags);
                 }
                 Ok(())
             }
@@ -3803,11 +4074,12 @@ impl Pal for Sys {
                 }
             }
             // J956_r22_001: the replaced open file closes with its last alias (it leaked).
-            FdSlot::File { handle, .. } => {
+            FdSlot::File { handle, flags, .. } => {
                 *fd_slot(fildes2).ok_or(Errno(EBADF))? = FdSlot::Closed;
-                let source_same = matches!(source, FdSlot::File { handle: h, .. } if h == handle);
-                if file_alias_count(handle, fildes2) == 0 && !source_same {
-                    vfs_close_handle(handle);
+                let bin_fs = flags & FD_FILE_BIN_FS != 0;
+                let source_same = matches!(source, FdSlot::File { handle: h, flags: sf, .. } if h == handle && (sf & FD_FILE_BIN_FS != 0) == bin_fs);
+                if file_alias_count(handle, bin_fs, fildes2) == 0 && !source_same {
+                    vfs_close_handle(handle, flags);
                 }
             }
             _ => {}
@@ -3982,12 +4254,17 @@ impl Pal for Sys {
         }
         let mut resolved = [0u8; VFS_MAX_PATH];
         let path = at_path(fildes, path, &mut resolved)?;
+        if is_bin_fs_root(path) {
+            fill_stat(buf, 0o040000, 0o555, 2, 0, 1);
+            return Ok(());
+        }
+        let (channel, remote, is_bin_fs) = vfs_route(path);
         let mut request = [0u8; 3 + VFS_MAX_PATH];
         request[0] = VFS_OP_STAT;
-        request[1..3].copy_from_slice(&(path.len() as u16).to_le_bytes());
-        request[3..3 + path.len()].copy_from_slice(path);
+        request[1..3].copy_from_slice(&(remote.len() as u16).to_le_bytes());
+        request[3..3 + remote.len()].copy_from_slice(remote);
         let mut reply = [0u8; VFS_STAT_REPLY_LEN];
-        let n = vfs_call(&request[..3 + path.len()], &mut reply)?;
+        let n = vfs_call_on(channel, &request[..3 + remote.len()], &mut reply)?;
         if reply[0] != VFS_OK {
             return Err(vfs_errno(reply[0]));
         }
@@ -3995,7 +4272,10 @@ impl Pal for Sys {
             return Err(Errno(EIO));
         }
         let kind = reply[1];
-        let mode = u16::from_le_bytes(reply[2..4].try_into().unwrap());
+        let mut mode = u16::from_le_bytes(reply[2..4].try_into().unwrap());
+        if is_bin_fs {
+            mode = if kind == VFS_STAT_KIND_DIRECTORY { 0o555 } else { 0o555 };
+        }
         let size = u64::from_le_bytes(reply[4..12].try_into().unwrap());
         let (file_type, nlink): (mode_t, u64) = match kind {
             VFS_STAT_KIND_DIRECTORY => (0o040000, 2), // S_IFDIR
@@ -4062,11 +4342,13 @@ impl Pal for Sys {
                     Ok(0)
                 }
                 FdSlot::File { flags, .. } => {
-                    *flags = if (arg as c_int) & O_APPEND != 0 {
-                        FD_FILE_APPEND
-                    } else {
-                        0
-                    };
+                    let preserved = *flags & FD_FILE_BIN_FS;
+                    *flags = preserved
+                        | if (arg as c_int) & O_APPEND != 0 {
+                            FD_FILE_APPEND
+                        } else {
+                            0
+                        };
                     file_share(fildes);
                     Ok(0)
                 }
@@ -4139,9 +4421,12 @@ impl Pal for Sys {
     fn fsync(fildes: c_int) -> Result<()> {
         use crate::header::errno::{EBADF, EIO};
 
-        let Some(FdSlot::File { handle, .. }) = fd_slot(fildes).map(|slot| *slot) else {
+        let Some(FdSlot::File { handle, flags, .. }) = fd_slot(fildes).map(|slot| *slot) else {
             return Err(Errno(EBADF));
         };
+        if flags & FD_FILE_BIN_FS != 0 {
+            return Ok(());
+        }
         let mut request = [0u8; 5];
         request[0] = VFS_OP_FLUSH;
         request[1..5].copy_from_slice(&handle.to_le_bytes());
@@ -4158,12 +4443,15 @@ impl Pal for Sys {
     }
 
     fn ftruncate(fildes: c_int, length: off_t) -> Result<()> {
-        use crate::header::errno::{EBADF, EINVAL, EIO};
+        use crate::header::errno::{EBADF, EINVAL, EIO, EROFS};
 
         let length = u64::try_from(length).map_err(|_| Errno(EINVAL))?;
-        let Some(FdSlot::File { handle, .. }) = fd_slot(fildes).map(|slot| *slot) else {
+        let Some(FdSlot::File { handle, flags, .. }) = fd_slot(fildes).map(|slot| *slot) else {
             return Err(Errno(EBADF));
         };
+        if flags & FD_FILE_BIN_FS != 0 {
+            return Err(Errno(EROFS));
+        }
         let mut request = [0u8; 13];
         request[0] = VFS_OP_SET_LEN;
         request[1..5].copy_from_slice(&handle.to_le_bytes());
@@ -4701,7 +4989,7 @@ impl Pal for Sys {
     /// integer fd.
     fn openat(dirfd: c_int, path: CStr, oflag: c_int, mode: mode_t) -> Result<c_int> {
         use crate::header::{
-            errno::{EINVAL, EIO, EMFILE, ENAMETOOLONG, ENOTDIR},
+            errno::{EINVAL, EIO, EISDIR, EMFILE, ENAMETOOLONG, ENOTDIR, EROFS},
             fcntl::{
                 O_ACCMODE, O_APPEND, O_CREAT, O_DIRECTORY, O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY,
             },
@@ -4747,6 +5035,11 @@ impl Pal for Sys {
         }
         let mut resolved = [0u8; VFS_MAX_PATH];
         let path = at_path(dirfd, path, &mut resolved)?;
+        if is_bin_fs_protected(path)
+            && (access & VFS_OPEN_WRITE != 0 || oflag & (O_CREAT | O_TRUNC) != 0)
+        {
+            return Err(Errno(EROFS));
+        }
         // O_DIRECTORY (SH3-d2c): directories are opened as path records, not server
         // handles. One OP_STAT gates existence and kind, so opendir fails like POSIX
         // (ENOENT / ENOTDIR) instead of at the first listing. The bit carries two
@@ -4759,12 +5052,28 @@ impl Pal for Sys {
             if options != VFS_OPEN_READ {
                 return Err(Errno(EINVAL));
             }
+            if is_bin_fs_root(path) {
+                let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
+                let mut dir_path = [0u8; VFS_MAX_PATH];
+                dir_path[..path.len()].copy_from_slice(path);
+                if let Some(slot) = fd_slot(fildes) {
+                    *slot = FdSlot::Dir {
+                        path: dir_path,
+                        path_len: path.len() as u16,
+                        cursor: 0,
+                        ino: 1,
+                    };
+                }
+                set_fd_cloexec(fildes, oflag & 0x80000 != 0);
+                return Ok(fildes);
+            }
+            let (channel, remote, _) = vfs_route(path);
             let mut stat_request = [0u8; 3 + VFS_MAX_PATH];
             stat_request[0] = VFS_OP_STAT;
-            stat_request[1..3].copy_from_slice(&(path.len() as u16).to_le_bytes());
-            stat_request[3..3 + path.len()].copy_from_slice(path);
+            stat_request[1..3].copy_from_slice(&(remote.len() as u16).to_le_bytes());
+            stat_request[3..3 + remote.len()].copy_from_slice(remote);
             let mut stat_reply = [0u8; VFS_STAT_REPLY_LEN];
-            let n = vfs_call(&stat_request[..3 + path.len()], &mut stat_reply)?;
+            let n = vfs_call_on(channel, &stat_request[..3 + remote.len()], &mut stat_reply)?;
             if stat_reply[0] != VFS_OK {
                 return Err(vfs_errno(stat_reply[0]));
             }
@@ -4788,15 +5097,19 @@ impl Pal for Sys {
             set_fd_cloexec(fildes, oflag & 0x80000 != 0);
             return Ok(fildes);
         }
+        if is_bin_fs_root(path) {
+            return Err(Errno(EISDIR));
+        }
         let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
 
+        let (channel, remote, is_bin_fs) = vfs_route(path);
         let mut request = [0u8; 4 + VFS_MAX_PATH];
         request[0] = VFS_OP_OPEN_OPTIONS;
         request[1] = options;
-        request[2..4].copy_from_slice(&(path.len() as u16).to_le_bytes());
-        request[4..4 + path.len()].copy_from_slice(path);
+        request[2..4].copy_from_slice(&(remote.len() as u16).to_le_bytes());
+        request[4..4 + remote.len()].copy_from_slice(remote);
         let mut reply = [0u8; VFS_OPEN_REPLY_LEN];
-        let n = vfs_call(&request[..4 + path.len()], &mut reply)?;
+        let n = vfs_call_on(channel, &request[..4 + remote.len()], &mut reply)?;
 
         if reply[0] != VFS_OK {
             return Err(vfs_errno(reply[0]));
@@ -4814,11 +5127,11 @@ impl Pal for Sys {
                 offset: 0,
                 size,
                 ino,
-                flags: if oflag & O_APPEND != 0 {
+                flags: (if oflag & O_APPEND != 0 {
                     FD_FILE_APPEND
                 } else {
                     0
-                },
+                }) | if is_bin_fs { FD_FILE_BIN_FS } else { 0 },
                 path: stored_path,
                 path_len: path.len() as u16,
                 access: oflag & O_ACCMODE,
@@ -4948,7 +5261,7 @@ impl Pal for Sys {
             return Ok(0);
         }
         let slot = fd_slot(fildes).ok_or(Errno(EBADF))?;
-        let (handle, offset, size) = match *slot {
+        let (handle, offset, size, flags) = match *slot {
             FdSlot::Null => return Ok(0), // j897: always end-of-file
             // A channel read parks until a message arrives, and answers 0 once the writer
             // is gone — which is exactly POSIX end-of-file, so it needs no translation.
@@ -4967,8 +5280,9 @@ impl Pal for Sys {
                 handle,
                 offset,
                 size,
+                flags,
                 ..
-            } => (handle, offset, size),
+            } => (handle, offset, size, flags),
             FdSlot::Socket { kind, .. } => {
                 if kind != SOCKET_KIND_TCP {
                     return Err(Errno(ENOTCONN));
@@ -4999,7 +5313,7 @@ impl Pal for Sys {
         request[5..13].copy_from_slice(&offset.to_le_bytes());
         request[13..17].copy_from_slice(&(want as u32).to_le_bytes());
         let mut reply = [0u8; 1 + VFS_READ_MAX];
-        let n = vfs_call(&request, &mut reply)?;
+        let n = vfs_call_on(vfs_channel_for_flags(flags), &request, &mut reply)?;
 
         if reply[0] != VFS_OK {
             return Err(vfs_errno(reply[0]));
@@ -5027,7 +5341,7 @@ impl Pal for Sys {
         if matches!(fd_slot(fildes).map(|slot| *slot), Some(FdSlot::Null)) {
             return Ok(0); // j897
         }
-        let Some(FdSlot::File { handle, size, .. }) = fd_slot(fildes).map(|slot| *slot) else {
+        let Some(FdSlot::File { handle, size, flags, .. }) = fd_slot(fildes).map(|slot| *slot) else {
             return Err(Errno(EBADF));
         };
         if buf.is_empty() || offset >= size {
@@ -5043,7 +5357,7 @@ impl Pal for Sys {
         request[5..13].copy_from_slice(&offset.to_le_bytes());
         request[13..17].copy_from_slice(&(want as u32).to_le_bytes());
         let mut reply = [0u8; 1 + VFS_READ_MAX];
-        let n = vfs_call(&request, &mut reply)?;
+        let n = vfs_call_on(vfs_channel_for_flags(flags), &request, &mut reply)?;
         if reply[0] != VFS_OK {
             return Err(vfs_errno(reply[0]));
         }
@@ -5268,10 +5582,14 @@ impl Pal for Sys {
         }
         initial.extend(actions);
         if initial.len() > REDIRECT_MAX { return Err(Errno(E2BIG)); }
+        // J972_r38_002: derive legacy `STARTUP_TAG_STDIN/STDOUT/STDERR` from `planned`
+        // (post-`fac` state) so `kumo-rt` tools (`ls`, `cat`, `args`, `persona-linux-shim`)
+        // honor pipe `Dup2` actions and command substitutions while `relibc` children still
+        // replay `STARTUP_TAG_FD` + `STARTUP_TAG_REDIRECT` identically.
         let mut stdio = [None; 3];
         for fd in 0..3usize {
-            if fd_cloexec(fd as c_int) && !needed[fd] { continue; }
-            if let Some(FdSlot::Input(handle) | FdSlot::Output(handle)) = original.iter().find(|(n, _)| *n == fd).map(|(_, slot)| *slot) {
+            if !touched[fd] && fd_cloexec(fd as c_int) && !needed[fd] { continue; }
+            if let Some(FdSlot::Input(handle) | FdSlot::Output(handle)) = planned.iter().find(|(n, _)| *n == fd).map(|(_, slot)| *slot) {
                 stdio[fd] = Some(([STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_STDERR][fd], handle));
             }
         }
@@ -5460,6 +5778,9 @@ impl Pal for Sys {
                 path_len,
                 access,
             }) => {
+                if flags & FD_FILE_BIN_FS != 0 {
+                    return Err(Errno(crate::header::errno::EROFS));
+                }
                 let mut total = 0usize;
                 while total < buf.len() {
                     // O_APPEND (SH3-d2d): every chunk starts at the recorded end, so a

@@ -1,8 +1,8 @@
-//j922
 //j924
 //J943_r09_001
 //J947_r13_001
 //J971_r37_019
+//J972_r38_002
 
 use kumo_abi::{Handle, Rights, Status, Syscall};
 
@@ -705,6 +705,12 @@ pub const STARTUP_TAG_ENV: u8 = b'v';
 /// Asynchronous signals (`[b'S', sig, group]`) travel down it and caught/ignored masks
 /// (`[b'M', caught_le64, ignored_le64]`) travel up it. — PEREGRINE
 pub const STARTUP_TAG_SIGNAL: u8 = b's';
+/// J972_r38_002 (PLAN/028 NS4): optional read-only `kumo-vfs` session and read-only mount-control
+/// channel backing `/initrd/bin` (unprivileged userland executables only; never `etc/shadow` or
+/// system drivers), so shells running over a persistent RedoxFS root still find initrd `bin/`
+/// tools on `PATH`. — PEREGRINE
+pub const STARTUP_TAG_BIN_FS: u8 = b'b';
+pub const STARTUP_TAG_BIN_FS_MOUNT: u8 = b'B';
 
 /// Explicit capabilities supplied to a newly started program. Each present field came
 /// from one transferred handle on the bootstrap channel; absent fields grant no authority.

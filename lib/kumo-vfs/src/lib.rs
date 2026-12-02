@@ -1,9 +1,9 @@
 #![no_std]
-//j869
 //j891
 //j924
 //j929
 //J944_r10_001
+//J972_r38_002
 
 //! `kumo-vfs` — the wire protocol for KUMO's filesystem servers.
 //!
@@ -150,8 +150,14 @@ pub const MAX_PATH: usize = 255;
 /// the session-control channel: each `[b'S'][access]` message on it carries the server end of
 /// one more client session over the same volume.
 pub const IMAGE_MOUNT_FLAG: u64 = 1 << 63;
+/// J972_r38_002 (PLAN/028 NS4): set alongside [`IMAGE_MOUNT_FLAG`] to force the mount-scoped
+/// image server read-only: windows map without `VmarFlags::WRITE` and every granted session is
+/// unconditionally read-only regardless of the caller's requested access byte. — PEREGRINE
+pub const IMAGE_READ_ONLY_FLAG: u64 = 1 << 62;
 /// j924: the session-control grant byte that opens one session; its second byte is the access.
 pub const SESSION_GRANT: u8 = b'S';
+/// J972_r38_002: the grant's access byte for a read-only session.
+pub const SESSION_ACCESS_READ_ONLY: u8 = 0;
 /// j924: the grant's access byte for a session that may mutate the volume (fatfs's
 /// `SESSION_READ_WRITE`); 0 is read-only.
 pub const SESSION_ACCESS_READ_WRITE: u8 = 1;
