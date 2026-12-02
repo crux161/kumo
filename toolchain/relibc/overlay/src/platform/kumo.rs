@@ -1,8 +1,8 @@
-//J971_r37_013
 //J971_r37_014
 //J971_r37_019
 //J971_r37_020
 //J972_r38_002
+//J972_r38_003
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -1742,14 +1742,25 @@ fn spawn_elf(
             let mut pwd_pair: alloc::vec::Vec<u8> = alloc::vec::Vec::with_capacity(4 + cwd.len());
             pwd_pair.extend_from_slice(b"PWD=");
             pwd_pair.extend_from_slice(cwd);
+            let mut has_armcap = false;
             let mut shim_envs: alloc::vec::Vec<&[u8]> =
-                alloc::vec::Vec::with_capacity(envs.len() + 1);
+                alloc::vec::Vec::with_capacity(envs.len() + 2);
             for &pair in envs {
-                if !pair.starts_with(b"PWD=") {
-                    shim_envs.push(pair);
+                if pair.starts_with(b"PWD=") {
+                    continue;
                 }
+                if pair.starts_with(b"OPENSSL_armcap=") {
+                    has_armcap = true;
+                }
+                shim_envs.push(pair);
             }
             shim_envs.push(&pwd_pair);
+            // J972_r38_003: OpenSSL's aarch64 constructor probes crypto extensions with
+            // SIGILL unless `OPENSSL_armcap` is set (matching SH7-g's CARGO_ENV). Default it
+            // to 0 for shimmed Linux binaries unless the caller specified a value.
+            if !has_armcap {
+                shim_envs.push(b"OPENSSL_armcap=0");
+            }
             let Some(env_vmo) = startup_image(&shim_envs) else {
                 return Err(Errno(E2BIG));
             };

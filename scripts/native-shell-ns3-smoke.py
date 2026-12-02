@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J971_r37_020
+#J972_r38_003
 """PLAN/028 NS3: interactive native brush proof over ttyd on QEMU and Orange Pi 5 Plus.
 
 Proves the ratified NS3 contract end to end against a real booted KUMO image:
@@ -217,7 +218,7 @@ def patch_disposable_esp(esp_dir, fat_img=None, manifest_extra="", use_zstd=Fals
 class QemuConsole:
     """Interactive QEMU UEFI serial console backed by a host pty."""
 
-    def __init__(self, esp, log_path, disk=None):
+    def __init__(self, esp, log_path, disk=None, memory_mib=2048):
         self.log_path = Path(log_path)
         self.raw_path = Path(str(log_path) + ".raw")
         self.raw = bytearray()
@@ -239,7 +240,7 @@ class QemuConsole:
             "-cpu",
             "cortex-a72",
             "-m",
-            "2048",
+            str(memory_mib),
             "-display",
             "none",
             "-monitor",
@@ -259,6 +260,8 @@ class QemuConsole:
         ]
         if disk is not None:
             cmd += [
+                "-global",
+                "virtio-mmio.force-legacy=false",
                 "-drive",
                 f"file={disk},format=raw,if=none,id=rootblk",
                 "-device",
@@ -626,6 +629,7 @@ def run_qemu_persist_history(out_dir, image_dir):
     patch_disposable_esp(esp, fat_img=None, manifest_extra=f"root = uuid:{root_uuid}\n")
     console = QemuConsole(esp, pdir / "serial.log", disk=disk)
     try:
+        console.wait_for(f"root: redoxfs uuid:{root_uuid} mounted at /", timeout=120.0)
         console.wait_for("INDRA login:", timeout=120.0)
         login_and_start_brush(console, is_metal=False)
         # First brush session: run a distinctive command and exit via Ctrl-D (EOF) so
