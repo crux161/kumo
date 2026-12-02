@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 
-//J954_r20_001
 //J966_r33_001
 //J971_r37_018
 //J971_r37_019
 //J971_r37_020
+//J972_r38_001
 
 extern crate alloc;
 
@@ -12580,7 +12580,19 @@ fn login_line(tty: Handle, line: &[u8], initrd: Handle, cwd: &mut WorkingDirecto
                     LOGIN.set(sora::Login::default());
                     forget_console_history(tty);
                     start_session(user, initrd, cwd);
-                    write_shell_prompt(cwd);
+                    match sora::login_shell_action(session()) {
+                        sora::LoginShellAction::NativeBrush => {
+                            if initrd_find(initrd, BRUSH_PATH.as_bytes()).is_none()
+                                || !start_brush_login_session(initrd)
+                            {
+                                log(b"login: /bin/brush unavailable; starting kumoza recovery shell\n");
+                                write_shell_prompt(cwd);
+                            }
+                        }
+                        sora::LoginShellAction::RecoveryKumoza => {
+                            write_shell_prompt(cwd);
+                        }
+                    }
                 }
                 None => {
                     diag(b"login: failed on the console\n");
@@ -15326,11 +15338,12 @@ fn start_kilo_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
 /// grant (effective rootfs when RedoxFS is mounted, RAM FAT image otherwise, none if root was
 /// lost), and a private `ttyd` control endpoint carrying the console window size. No initrd
 /// handle, no net handle, no ambient authority. — PEREGRINE
+fn start_brush_login_session(initrd: Handle) -> bool {
+    let slots: [&[u8]; 3] = [b"brush", b"-i", b"-l"];
+    start_brush_with_argv(initrd, &slots)
+}
+
 fn start_brush_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
-    if terminal_session_active() {
-        debug_write(b"brush: terminal session already active\n".as_ptr(), 39);
-        return true;
-    }
     let mut slots: [&[u8]; MAX_ARGV] = [b""; MAX_ARGV];
     let count = if cmd.args.is_empty() {
         slots[0] = b"brush";
@@ -15339,13 +15352,21 @@ fn start_brush_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
     } else {
         command_argv_slots(cmd, &mut slots)
     };
+    start_brush_with_argv(initrd, &slots[..count])
+}
+
+fn start_brush_with_argv(initrd: Handle, slots: &[&[u8]]) -> bool {
+    if terminal_session_active() {
+        debug_write(b"brush: terminal session already active\n".as_ptr(), 39);
+        return true;
+    }
     let env = sora::ShellEnv::for_session(session());
     let env_pairs = env.pairs();
     let Some(child) = run_with_startup_input_full(
         initrd,
         BRUSH_PATH.as_bytes(),
         b"brush",
-        Some(&slots[..count]),
+        Some(slots),
         false,
         FsGrant::ImageMount,
         true,

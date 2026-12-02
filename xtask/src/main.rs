@@ -1,8 +1,8 @@
-//j931
 //j933
 //j934
 //J968_r34_002
 //J971_r37_018
+//J972_r38_001
 
 use std::env;
 use std::fmt;
@@ -1416,16 +1416,27 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
             let std_smoke = build_std_smoke_image(&workspace_root()?)?;
             let sdk_smoke = build_sdk_smoke_image(&workspace_root()?)?;
             let kilo = build_kilo_image(&workspace_root()?)?;
-            let brush = load_optional_brush_elf()?;
+            let brush = load_optional_brush_elf(&workspace_root()?)?;
             let autoexec = build_autoexec();
             let shadow = identity::shadow_file()?;
             // SH7-d2: the Linux tree the persona shim reads through its filesystem grant.
+            // J972_r38_001 (PLAN/028 NS4): also expose the unprivileged userland tools under
+            // /bin so native `brush` can launch kilo/ls/cat/args and persona-linux-shim from
+            // PATH without ever receiving the raw initrd VMO (which carries etc/shadow).
             let fileprobe_txt = fileprobe_text();
             let mut linux_files: Vec<(&str, &[u8])> = persona_payloads
                 .iter()
                 .map(|(path, bytes)| (*path, bytes.as_slice()))
                 .collect();
             linux_files.push(("/bin/m10-hello", persona_linux_hello.as_slice()));
+            linux_files.push(("/bin/kilo", kilo.as_slice()));
+            linux_files.push(("/bin/ls", ls.as_slice()));
+            linux_files.push(("/bin/cat", cat.as_slice()));
+            linux_files.push(("/bin/args", args.as_slice()));
+            linux_files.push(("/bin/persona-linux-shim", persona_linux_shim.as_slice()));
+            if let Some(brush_elf) = &brush {
+                linux_files.push(("/bin/brush", brush_elf.as_slice()));
+            }
             linux_files.push(("/etc/fileprobe.txt", fileprobe_txt.as_slice()));
             // SH7-d3a: the bulk-read probe's file.
             let big = bigread_data();
@@ -2143,12 +2154,23 @@ fn build_kilo_image(root: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// PLAN/028 NS3: optionally stage a prebuilt native `brush` ELF into `bin/brush` when
-/// `KUMO_BRUSH_ELF` is set. Default images stay unchanged when unset. — PEREGRINE
-fn load_optional_brush_elf() -> Result<Option<Vec<u8>>, String> {
+/// PLAN/028 NS3/NS4: load a built native `brush` ELF for `bin/brush`.
+/// - `KUMO_BRUSH_ELF=none` or `0`: omit `bin/brush` (used by lean SDK boot images).
+/// - `KUMO_BRUSH_ELF=<path>`: validate and stage `<path>`.
+/// - Unset: automatically stage `build/brush/brush.elf` when present (built by
+///   `scripts/build-brush.sh`); otherwise omit so Sora falls back to `kumoza`. — PEREGRINE
+fn load_optional_brush_elf(root: &Path) -> Result<Option<Vec<u8>>, String> {
     let path = match env::var("KUMO_BRUSH_ELF") {
+        Ok(value) if value == "none" || value == "0" => return Ok(None),
         Ok(value) if !value.is_empty() => PathBuf::from(value),
-        Ok(_) | Err(env::VarError::NotPresent) => return Ok(None),
+        Ok(_) | Err(env::VarError::NotPresent) => {
+            let default = root.join("build/brush/brush.elf");
+            if default.is_file() {
+                default
+            } else {
+                return Ok(None);
+            }
+        }
         Err(env::VarError::NotUnicode(_)) => {
             return Err("KUMO_BRUSH_ELF is not valid UTF-8".into());
         }

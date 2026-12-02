@@ -1,11 +1,11 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j930
 //j932
 //j933
 //J971_r37_018
 //J971_r37_019
+//J972_r38_001
 
 use drv_i2c_hid::{OptionalProbeCandidates, ProbeConfig, ProbePlan};
 use kumo_abi::{Errno, Handle, Status};
@@ -1143,11 +1143,32 @@ impl ShellEnv {
         [
             &self.home_buf[..self.home_len],
             &self.user_buf[..self.user_len],
-            b"PATH=/bin:/",
+            b"PATH=/usr/bin:/bin:/opt/rust/bin:/initrd/bin:/",
             b"TERM=xterm-256color",
             b"SHELL=/bin/brush",
             b"KUMO_GRANT=fs",
         ]
+    }
+}
+
+/// Which shell Sora enters immediately after a successful `INDRA login` (PLAN/028 NS4).
+///
+/// Accounts whose `/etc/passwd` shell is `/bin/brush` launch native `brush` directly (falling back
+/// to the in-Sora `kumoza` recovery shell if `bin/brush` is absent from the initrd or exits);
+/// accounts naming `/bin/kumoza` enter `kumoza` directly. — PEREGRINE
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LoginShellAction {
+    /// Stay at Sora's built-in `kumoza` recovery shell prompt.
+    RecoveryKumoza,
+    /// Spawn native `bin/brush` as the user's login shell.
+    NativeBrush,
+}
+
+/// Decide the post-login shell from the authenticated `/etc/passwd` record.
+pub fn login_shell_action(user: Option<SessionUser>) -> LoginShellAction {
+    match user {
+        Some(u) if u.shell.as_str() == "/bin/brush" => LoginShellAction::NativeBrush,
+        _ => LoginShellAction::RecoveryKumoza,
     }
 }
 
@@ -2106,7 +2127,7 @@ mod intensity_tests {
             [
                 &b"HOME=/"[..],
                 &b"USER=root"[..],
-                &b"PATH=/bin:/"[..],
+                &b"PATH=/usr/bin:/bin:/opt/rust/bin:/initrd/bin:/"[..],
                 &b"TERM=xterm-256color"[..],
                 &b"SHELL=/bin/brush"[..],
                 &b"KUMO_GRANT=fs"[..],
@@ -2126,6 +2147,23 @@ mod intensity_tests {
         assert_eq!(env.pairs()[0], b"HOME=/home/crux");
         assert_eq!(env.pairs()[1], b"USER=crux");
         assert_eq!(env.pairs()[5], b"KUMO_GRANT=fs");
+
+        assert_eq!(
+            super::login_shell_action(None),
+            super::LoginShellAction::RecoveryKumoza
+        );
+        assert_eq!(
+            super::login_shell_action(Some(user)),
+            super::LoginShellAction::NativeBrush
+        );
+        let recovery_user = SessionUser {
+            shell: Text::new("/bin/kumoza").unwrap(),
+            ..user
+        };
+        assert_eq!(
+            super::login_shell_action(Some(recovery_user)),
+            super::LoginShellAction::RecoveryKumoza
+        );
     }
 
     #[test]

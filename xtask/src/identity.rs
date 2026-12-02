@@ -1,5 +1,6 @@
 //j562
 //j563
+//J972_r38_001
 
 //! INDRA's identity files for the initrd, and `cargo xtask passwd` (PLAN/012).
 //!
@@ -24,9 +25,10 @@ use kumo_identity::{account, lines, write_shadow_line, Account, Shadow};
 pub const HOSTNAME: &str = "INDRA\n";
 
 /// uids as PLAN/012 suggests: root 0, the first user 1000, `nobody` 65534 with a shell that
-/// refuses login.
-pub const PASSWD: &str = "root:x:0:0:root:/root:/bin/kumoza\n\
-crux:x:1000:1000:crux:/home/crux:/bin/kumoza\n\
+/// refuses login. PLAN/028 NS4 makes `/bin/brush` the default login shell (Sora falls back to
+/// the in-Sora `kumoza` recovery shell when `bin/brush` is absent from the initrd). — PEREGRINE
+pub const PASSWD: &str = "root:x:0:0:root:/root:/bin/brush\n\
+crux:x:1000:1000:crux:/home/crux:/bin/brush\n\
 nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n";
 
 pub const GROUP: &str = "root:x:0:\ncrux:x:1000:\nnogroup:x:65534:\n";
@@ -217,6 +219,8 @@ mod tests {
     fn the_shipped_files_parse() {
         let accounts: Vec<_> = lines(PASSWD).filter_map(Account::parse).collect();
         assert_eq!(accounts.len(), 3);
+        assert_eq!(accounts[0].shell, "/bin/brush");
+        assert_eq!(accounts[1].shell, "/bin/brush");
         assert!(lines(GROUP).all(|line| kumo_identity::Group::parse(line).is_some()));
         assert_eq!(HOSTNAME, "INDRA\n");
     }
