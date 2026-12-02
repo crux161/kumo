@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 #J971_r37_020
 #J972_r38_003
+#J972_r38_004
 """PLAN/028 NS3: interactive native brush proof over ttyd on QEMU and Orange Pi 5 Plus.
 
 Proves the ratified NS3 contract end to end against a real booted KUMO image:
@@ -464,6 +465,13 @@ def wait_prompt(console, since, timeout=30.0):
     time.sleep(0.15)
 
 
+def wait_prompt_after(console, text, needle, since, timeout=30.0):
+    """Wait for the `brush-` prompt following `needle` even if both arrived in one read chunk."""
+    idx = text.rfind(needle, since)
+    after = (idx + len(needle)) if idx >= 0 else len(text)
+    wait_prompt(console, since=after, timeout=timeout)
+
+
 def run_cmd(console, cmd, expect_marker, timeout=30.0, is_metal=False):
     m = console.mark()
     if is_metal:
@@ -488,7 +496,7 @@ def run_cmd(console, cmd, expect_marker, timeout=30.0, is_metal=False):
     t = wait_for_line(console, expect_marker, since=m, timeout=timeout)
     out = t[m:]
     # Wait for reedline to draw the next prompt (after ESC[6n) before sending further keys.
-    wait_prompt(console, since=len(t), timeout=timeout)
+    wait_prompt_after(console, t, expect_marker, m, timeout=timeout)
     return out
 
 
@@ -521,7 +529,7 @@ def run_interactive_suite(console, is_metal=False):
     time.sleep(0.6 if is_metal else 0.3)
     console.send(b"\r")
     t = wait_for_line(console, "/ns3-tab-target.txt", since=m, timeout=20.0)
-    wait_prompt(console, since=len(t), timeout=20.0)
+    wait_prompt_after(console, t, "/ns3-tab-target.txt", m, timeout=20.0)
     results["path_completion"] = True
     print("  [PASS] interactive path completion (Tab)", flush=True)
 
@@ -532,7 +540,7 @@ def run_interactive_suite(console, is_metal=False):
     time.sleep(0.5 if is_metal else 0.25)
     console.send(b"\r")
     t = wait_for_line(console, "NS3_HIST_LINE_42", since=m, timeout=20.0)
-    wait_prompt(console, since=len(t), timeout=20.0)
+    wait_prompt_after(console, t, "NS3_HIST_LINE_42", m, timeout=20.0)
     results["ctrl_p_history"] = True
     print("  [PASS] interactive Ctrl-P history recall", flush=True)
 
@@ -649,7 +657,7 @@ def run_qemu_persist_history(out_dir, image_dir):
         time.sleep(0.3)
         console.send(b"\r")
         t = wait_for_line(console, "NS3_PERSIST_HISTORY_TOKEN_99", since=m, timeout=20.0)
-        wait_prompt(console, since=len(t), timeout=20.0)
+        wait_prompt_after(console, t, "NS3_PERSIST_HISTORY_TOKEN_99", m, timeout=20.0)
         run_cmd(console, '[[ -s "$HOME/.brush_history" ]] && echo NS3_HISTFILE_PRESENT', "NS3_HISTFILE_PRESENT")
         m = console.mark()
         console.send(b"exit 0\r")
