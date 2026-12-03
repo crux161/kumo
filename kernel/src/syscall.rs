@@ -53,6 +53,13 @@ pub enum KernelCall<'a> {
         channel: Handle,
         message: Message<'a>,
     },
+    //J973_r39_002
+    /// `ChannelWrite` under the inbox bound (`ipc::INBOX_BOUND_*`): a full peer inbox answers
+    /// `ShouldWait`, leaving the message and its handles with the caller. — TEAL
+    ChannelWriteBounded {
+        channel: Handle,
+        message: Message<'a>,
+    },
     ChannelRead {
         channel: Handle,
     },
@@ -4203,6 +4210,68 @@ impl SyscallEngine {
         }
     }
 
+    //J973_r39_002
+    /// `ChannelWrite` and `ChannelWriteBounded` share every wake and legacy-reply rule; only
+    /// the registry write differs.
+    fn channel_write_call(
+        &mut self,
+        process: &mut Process,
+        channel: Handle,
+        message: Message<'_>,
+        bounded: bool,
+    ) -> KernelCallResult {
+        let write = if bounded {
+            IpcRegistry::channel_write_bounded
+        } else {
+            IpcRegistry::channel_write
+        };
+        let signal_koid = process
+            .handles()
+            .get(channel)
+            .ok()
+            .and_then(|e| self.ipc.peer_koid_for(e.koid).ok());
+        //j824
+        // Legacy-server interop: a plain write from the serving end completes a
+        // pending call when (and only when) exactly one is outstanding on that
+        // pair. v1 never guesses among several, never truncates, and never steals
+        // a write that transfers handles. The message stays queued; the caller's
+        // resume pops it instead of treating it as a second delivery.
+        let legacy_candidate = process
+            .handles()
+            .get(channel)
+            .ok()
+            .filter(|_| {
+                message.handles.is_empty() && message.bytes.len() <= kumo_abi::MAX_CALL_BYTES
+            })
+            .and_then(|entry| self.legacy_reply_candidate(entry.koid));
+        let legacy_bytes = legacy_candidate.map(|_| message.bytes.to_vec());
+        let status = match write(&mut self.ipc, process, channel, message) {
+            Ok(()) => {
+                let _call_wake = legacy_candidate.and_then(|index| {
+                    legacy_bytes
+                        .as_deref()
+                        .and_then(|bytes| self.complete_legacy_reply(index, bytes))
+                });
+                if let Some(koid) = signal_koid {
+                    self.signal_ports(koid, kumo_abi::Signals::READABLE);
+                    #[cfg(target_os = "none")]
+                    if _call_wake.is_some() {
+                        crate::user_thread::wake_child_waiting_on_channel_for_call(koid);
+                    } else {
+                        crate::user_thread::wake_child_waiting_on_channel(koid);
+                    }
+                }
+                #[cfg(target_os = "none")]
+                if _call_wake.is_some_and(|wake| wake.caller_is_sora) {
+                    crate::user_thread::request_user_wake();
+                }
+                Errno::Ok.status()
+            }
+            Err(error) => errno_from_ipc(error).status(),
+        };
+        KernelCallResult::Status(status)
+    }
+
     fn dispatch_inner(&mut self, process: &mut Process, call: KernelCall<'_>) -> KernelCallResult {
         match call {
             KernelCall::HandleClose { handle } => {
@@ -4238,6 +4307,10 @@ impl SyscallEngine {
                                     // instead of sleeping forever. — TIMBERDOODLE
                                     #[cfg(target_os = "none")]
                                     crate::user_thread::wake_child_waiting_on_channel(peer_koid);
+                                    //J973_r39_002: a writer parked on a full inbox whose
+                                    // reader just closed retries and sees `PeerClosed`.
+                                    #[cfg(target_os = "none")]
+                                    crate::user_thread::wake_children_waiting_to_write(peer_koid);
                                 }
                             }
                             for wake in call_wakes {
@@ -4287,52 +4360,10 @@ impl SyscallEngine {
                 }
             }
             KernelCall::ChannelWrite { channel, message } => {
-                let signal_koid = process
-                    .handles()
-                    .get(channel)
-                    .ok()
-                    .and_then(|e| self.ipc.peer_koid_for(e.koid).ok());
-                //j824
-                // Legacy-server interop: a plain write from the serving end completes a
-                // pending call when (and only when) exactly one is outstanding on that
-                // pair. v1 never guesses among several, never truncates, and never steals
-                // a write that transfers handles. The message stays queued; the caller's
-                // resume pops it instead of treating it as a second delivery.
-                let legacy_candidate = process
-                    .handles()
-                    .get(channel)
-                    .ok()
-                    .filter(|_| {
-                        message.handles.is_empty()
-                            && message.bytes.len() <= kumo_abi::MAX_CALL_BYTES
-                    })
-                    .and_then(|entry| self.legacy_reply_candidate(entry.koid));
-                let legacy_bytes = legacy_candidate.map(|_| message.bytes.to_vec());
-                let status = match self.ipc.channel_write(process, channel, message) {
-                    Ok(()) => {
-                        let _call_wake = legacy_candidate.and_then(|index| {
-                            legacy_bytes
-                                .as_deref()
-                                .and_then(|bytes| self.complete_legacy_reply(index, bytes))
-                        });
-                        if let Some(koid) = signal_koid {
-                            self.signal_ports(koid, kumo_abi::Signals::READABLE);
-                            #[cfg(target_os = "none")]
-                            if _call_wake.is_some() {
-                                crate::user_thread::wake_child_waiting_on_channel_for_call(koid);
-                            } else {
-                                crate::user_thread::wake_child_waiting_on_channel(koid);
-                            }
-                        }
-                        #[cfg(target_os = "none")]
-                        if _call_wake.is_some_and(|wake| wake.caller_is_sora) {
-                            crate::user_thread::request_user_wake();
-                        }
-                        Errno::Ok.status()
-                    }
-                    Err(error) => errno_from_ipc(error).status(),
-                };
-                KernelCallResult::Status(status)
+                self.channel_write_call(process, channel, message, false)
+            }
+            KernelCall::ChannelWriteBounded { channel, message } => {
+                self.channel_write_call(process, channel, message, true)
             }
             KernelCall::ChannelCall {
                 channel,
@@ -4383,6 +4414,11 @@ impl SyscallEngine {
                     Ok(message) => {
                         if let Some(koid) = read_koid {
                             self.rearm_port_if_channel_readable(koid);
+                            //J973_r39_002: a drained inbox releases its parked bounded writers.
+                            if let Some(_writer) = self.ipc.writers_to_wake_after_read(koid) {
+                                #[cfg(target_os = "none")]
+                                crate::user_thread::wake_children_waiting_to_write(_writer);
+                            }
                         }
                         KernelCallResult::Message(message)
                     }

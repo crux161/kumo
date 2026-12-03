@@ -14,6 +14,11 @@ descriptor's recorded path. Opening a directory with O_PATH gives a directory re
 `realpath` works. `lutimes` takes the `utimensat` path. `posix_fadvise` validates its
 arguments and then does nothing. `sethostname` answers EPERM. — TEAL, 2026-12-02 (J973_r39_001)
 
+J973_r39_002: writes to a pipe made by `pipe2` set `CHANNEL_WRITE_BOUNDED`, as do writes
+to a local socket. A pipe made by a relibc parent counts too. A full reader parks the writer,
+and O_NONBLOCK gets EAGAIN instead. Sora's capture channels stay unbounded until Sora drains
+finite children continuously. — TEAL
+
 G7m's static build-ID proof exposed upstream ELF typedefs with the wrong width:
 `Elf64_Word` and `Elf64_Sword` were 64 bits. The overlay makes them 32 bits;
 `Xword`/`Sxword` remain 64 bits. The consumer pins ELF64 header/program/note sizes

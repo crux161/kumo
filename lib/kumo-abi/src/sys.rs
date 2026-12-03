@@ -3,6 +3,7 @@
 //J971_r37_001
 //J971_r37_002
 //J971_r37_010
+//J973_r39_002
 
 pub mod clock {
     pub const MONOTONIC: u64 = 0;
@@ -437,6 +438,15 @@ pub struct ProcessRunFlags(pub u64);
 /// `Errno::ShouldWait` instead. Honoured on the resident-child read path (relibc's
 /// nonblocking pipes); Sora's multiplexed reads keep their park-once contract.
 pub const CHANNEL_READ_NONBLOCK: u64 = 1 << 0;
+
+/// `ChannelWrite` x3 carries the transferred handle in its low 32 bits; the high bits are write
+/// flags (J973_r39_002). Every existing caller zero-extends a `u32` handle there, so none can
+/// set one by accident. `BOUNDED`: respect the reader's inbox bound — a resident child parks
+/// until the reader drains it (or closes), Sora gets `Errno::ShouldWait`. relibc sets it on
+/// pipe, stdout and local-socket writes.
+pub const CHANNEL_WRITE_BOUNDED: u64 = 1 << 32;
+/// With [`CHANNEL_WRITE_BOUNDED`]: answer `Errno::ShouldWait` instead of parking (O_NONBLOCK).
+pub const CHANNEL_WRITE_NONBLOCK: u64 = 1 << 33;
 
 impl ProcessRunFlags {
     /// Admit the child without blocking the caller.

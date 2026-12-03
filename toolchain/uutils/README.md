@@ -1,5 +1,6 @@
 # uutils coreutils on KUMO (PLAN/029)
 <!-- J973_r39_001 -->
+<!-- J973_r39_002 -->
 
 `SOURCE.lock` pins upstream uutils coreutils (MIT) by tag and commit. `port.py` fetches that
 commit outside this checkout, applies the KUMO port, and builds one multicall `coreutils`
@@ -52,6 +53,8 @@ Tier 1 stays out: no exec-in-place (`nohup`, and `env CMD`), no `pre_exec` fork 
 (`nice`), the passwd database being confined to Sora (`whoami`), and no utmpx (`uptime`).
 `grep`, `find`, `diff`/`cmp`, `sed` and `awk` are separate projects, not coreutils.
 
-Known hazard: `yes | head` panics the kernel. Channel inboxes are unbounded, so a fast pipe
-writer whose reader has stopped grows kernel heap until allocation fails. This predates the
-port, and any fast producer can trigger it. It needs bounded channel queues in the kernel.
+`yes | head` used to panic the kernel: a fast pipe writer behind a reader that had stopped
+grew the kernel's channel inbox until allocation failed. Since J973_r39_002, relibc marks its
+pipe writes as bounded. The kernel holds at most 64 messages or 64 KiB in the reader's inbox
+and parks the writer until the reader drains it or exits, as a full Linux pipe does. The
+C1 harness proves this (`backpressure`).

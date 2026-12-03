@@ -105,6 +105,9 @@ pub enum UserSchedError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum WaitTarget {
     Channel(KoId),
+    /// J973_r39_002: a bounded write found its peer's inbox full. Keyed by the *writer's*
+    /// own endpoint, which every read of the peer and every close of it can name. — TEAL
+    ChannelWritable(KoId),
     Port(KoId),
     Interrupt(KoId),
     DeviceCtx(KoId),
@@ -126,6 +129,7 @@ impl WaitTarget {
     fn describe(self) -> (&'static str, u64) {
         match self {
             WaitTarget::Channel(koid) => ("channel", koid.0),
+            WaitTarget::ChannelWritable(koid) => ("channel-write", koid.0),
             WaitTarget::Port(koid) => ("port", koid.0),
             WaitTarget::Interrupt(koid) => ("interrupt", koid.0),
             WaitTarget::DeviceCtx(koid) => ("device-ctx", koid.0),
@@ -1690,6 +1694,25 @@ pub fn park_current_user() {
 /// Sora pumps the child again via ProcessWait.
 pub fn park_current_child_on_channel(channel_koid: KoId) {
     park_current_child_on(WaitTarget::Channel(channel_koid));
+}
+
+/// J973_r39_002: park the current child after a bounded write found the inbox behind its own
+/// endpoint `channel_koid` full. Returns once a read drained that inbox to its low-water mark
+/// or the reader closed; the caller retries the write.
+pub fn park_current_child_on_channel_writable(channel_koid: KoId) {
+    park_current_child_on(WaitTarget::ChannelWritable(channel_koid));
+}
+
+/// J973_r39_002: release every writer parked behind `channel_koid` (several processes can
+/// hold duplicates of one write end). Each retries its write, so a spurious wake only costs
+/// a re-park. Returns how many were woken.
+pub fn wake_children_waiting_to_write(channel_koid: KoId) -> usize {
+    let mut woken = 0;
+    while woken < MAX_FUTEX_WAKE && wake_child_waiting_on(WaitTarget::ChannelWritable(channel_koid))
+    {
+        woken += 1;
+    }
+    woken
 }
 
 /// Park the current child thread on an empty port. This is the non-Sora mirror of

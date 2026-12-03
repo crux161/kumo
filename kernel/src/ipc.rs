@@ -148,6 +148,17 @@ pub(crate) struct ChannelEndpoints {
     pub peer_kernel_retained: bool,
 }
 
+//J973_r39_002
+/// Messages a bounded write may leave queued in one inbox. A `ChannelWrite` that sets
+/// `CHANNEL_WRITE_BOUNDED` (relibc's pipes and stdout) finds the inbox full at this many and
+/// answers `ShouldWait`; a resident child then parks until the reader drains it. Plain writes
+/// are not limited: servers, Sora and the kernel keep their protocols. `yes | head` is the
+/// reason: an unbounded writer behind a reader that has stopped grew the 8 MiB kernel heap
+/// until an allocation failed. — TEAL
+pub const INBOX_BOUND_MESSAGES: usize = 64;
+/// Payload bytes a bounded write may leave queued in one inbox: Linux's default pipe size.
+pub const INBOX_BOUND_BYTES: usize = 64 * 1024;
+
 #[derive(Clone, Debug)]
 struct EndpointState {
     object: KernelObject,
@@ -161,6 +172,14 @@ struct EndpointState {
     /// Messages ever read from this endpoint's inbox (J966_r33_006): with the inbox length
     /// it tells whether a given queued message has been consumed, while writes continue.
     reads: u64,
+}
+
+impl EndpointState {
+    /// Payload bytes queued in this inbox. Linear, but the bounded path consults it only
+    /// below [`INBOX_BOUND_MESSAGES`] messages, or right after a read.
+    fn queued_bytes(&self) -> usize {
+        self.inbox.iter().map(|message| message.bytes().len()).sum()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -280,6 +299,28 @@ impl IpcRegistry {
         channel: Handle,
         message: Message<'_>,
     ) -> Result<(), IpcError> {
+        self.channel_write_with(process, channel, message, false)
+    }
+
+    //J973_r39_002
+    /// A write that respects [`INBOX_BOUND_MESSAGES`] / [`INBOX_BOUND_BYTES`]: a full peer
+    /// inbox answers `ShouldWait` and the caller keeps its message and handles.
+    pub fn channel_write_bounded(
+        &mut self,
+        process: &mut Process,
+        channel: Handle,
+        message: Message<'_>,
+    ) -> Result<(), IpcError> {
+        self.channel_write_with(process, channel, message, true)
+    }
+
+    fn channel_write_with(
+        &mut self,
+        process: &mut Process,
+        channel: Handle,
+        message: Message<'_>,
+        bounded: bool,
+    ) -> Result<(), IpcError> {
         let channel_entry =
             process
                 .handles()
@@ -301,7 +342,11 @@ impl IpcRegistry {
         let mut message = KernelMessage::from_borrowed(message)?;
         message.attach_transfers(transfers);
         let channel = self.channel_mut_by_koid(channel_entry.koid)?;
-        channel.write(end, message)?;
+        if bounded {
+            channel.write_bounded(end, message)?;
+        } else {
+            channel.write(end, message)?;
+        }
 
         for &handle in source_handles {
             process.handles_mut().close(handle)?;
@@ -444,6 +489,18 @@ impl IpcRegistry {
         } else {
             false
         }
+    }
+
+    //J973_r39_002
+    /// After a read from the endpoint `koid`: the koid of the peer end whose parked bounded
+    /// writers may resume, once the inbox has drained to half its bound. `None` above the
+    /// low-water mark, so a full pipe wakes its writer once per half-buffer, not per message.
+    pub fn writers_to_wake_after_read(&self, koid: KoId) -> Option<KoId> {
+        let endpoints = self.endpoints_for(koid).ok()?;
+        let channel = self.channels.get(endpoints.pair)?;
+        channel
+            .below_low_water(endpoints.end)
+            .then_some(endpoints.peer_koid)
     }
 
     /// Report the pending [`Signals`] on the channel endpoint identified by `koid`
@@ -717,6 +774,36 @@ impl ChannelPair {
         Ok(())
     }
 
+    //J973_r39_002
+    /// [`write`](Self::write) under the inbox bound. One message always fits an empty inbox;
+    /// a kernel-retained peer (no ownership observer) is never limited, since the kernel
+    /// drains those ends itself and would never wake a parked writer.
+    pub fn write_bounded(
+        &mut self,
+        from: ChannelEnd,
+        message: KernelMessage,
+    ) -> Result<(), IpcError> {
+        let target = self.endpoint(peer(from));
+        if !target.open {
+            return Err(IpcError::PeerClosed);
+        }
+        if target.references.is_some() && !target.inbox.is_empty() {
+            let full = target.inbox.len() >= INBOX_BOUND_MESSAGES
+                || target.queued_bytes() + message.bytes().len() > INBOX_BOUND_BYTES;
+            if full {
+                return Err(IpcError::ShouldWait);
+            }
+        }
+        self.write(from, message)
+    }
+
+    /// True when `end`'s inbox holds at most half of either bound.
+    pub fn below_low_water(&self, end: ChannelEnd) -> bool {
+        let endpoint = self.endpoint(end);
+        endpoint.inbox.len() <= INBOX_BOUND_MESSAGES / 2
+            && endpoint.queued_bytes() <= INBOX_BOUND_BYTES / 2
+    }
+
     /// The peer's read position: `reads + inbox.len()` is the count the peer will have read
     /// once everything `from` has written so far is consumed (J966_r33_006). — TEAL
     pub fn peer_drain_target(&self, from: ChannelEnd) -> u64 {
@@ -984,6 +1071,80 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pair.read(ChannelEnd::Right).unwrap().bytes(), b"after");
+    }
+
+    //J973_r39_002
+    /// `yes | head`: a bounded writer stops at the inbox bound (by count or by bytes) and keeps
+    /// its message and handle; plain writes are untouched; draining to half the bound names the
+    /// writer's end for a wake, and a closed reader turns the bound into `PeerClosed`.
+    #[test]
+    fn bounded_writes_stop_at_the_inbox_bound_and_resume_at_low_water() {
+        let mut objects = ObjectManager::new();
+        let mut process = test_process(&mut objects);
+        let mut ipc = IpcRegistry::new();
+        let (left, right) = ipc.channel_create(&mut objects, &mut process).unwrap();
+        let left_koid = process.handles().get(left).unwrap().koid;
+        let right_koid = process.handles().get(right).unwrap().koid;
+        for _ in 0..INBOX_BOUND_MESSAGES {
+            ipc.channel_write_bounded(&mut process, left, Message::new(1, b"y\n", &[]).unwrap())
+                .unwrap();
+        }
+        let (context_handle, _refs) = context(&mut objects, &mut process);
+        assert_eq!(
+            ipc.channel_write_bounded(
+                &mut process,
+                left,
+                Message::new(1, b"y\n", &[context_handle]).unwrap()
+            ),
+            Err(IpcError::ShouldWait)
+        );
+        // The refused write moved nothing: the handle is still the writer's.
+        assert!(process.handles().get(context_handle).is_ok());
+        // A plain write is not limited (servers, Sora, the kernel).
+        ipc.channel_write(&mut process, left, Message::new(1, b"plain", &[]).unwrap())
+            .unwrap();
+        // Above half the bound, a read wakes nobody; at half, it names the writer's end.
+        // 65 queued (the bound plus the plain write): 33 reads reach half.
+        for _ in 0..(INBOX_BOUND_MESSAGES / 2 + 1) {
+            assert_eq!(ipc.writers_to_wake_after_read(right_koid), None);
+            ipc.channel_read(&mut process, right).unwrap();
+        }
+        assert_eq!(ipc.writers_to_wake_after_read(right_koid), Some(left_koid));
+        while ipc.channel_read(&mut process, right).is_ok() {}
+
+        // The byte bound: sixteen full 4 KiB messages fill 64 KiB; one more byte waits.
+        let page = [0u8; 4096];
+        for _ in 0..(INBOX_BOUND_BYTES / page.len()) {
+            ipc.channel_write_bounded(&mut process, left, Message::new(1, &page, &[]).unwrap())
+                .unwrap();
+        }
+        assert_eq!(
+            ipc.channel_write_bounded(&mut process, left, Message::new(1, b"x", &[]).unwrap()),
+            Err(IpcError::ShouldWait)
+        );
+        // The reader exits: the parked writer's retry sees the closed pipe, not a full one.
+        process.handles_mut().remove(right).unwrap();
+        ipc.close_by_koid(right_koid).unwrap();
+        assert_eq!(
+            ipc.channel_write_bounded(&mut process, left, Message::new(1, b"x", &[]).unwrap()),
+            Err(IpcError::PeerClosed)
+        );
+    }
+
+    /// One message always fits an empty inbox, and a kernel-retained end is never bounded:
+    /// the kernel drains those itself and would never wake a parked writer.
+    #[test]
+    fn bounded_writes_never_refuse_an_empty_inbox_or_a_kernel_end() {
+        let mut objects = ObjectManager::new();
+        let mut pair = ChannelPair::new(&mut objects);
+        for _ in 0..(INBOX_BOUND_MESSAGES * 2) {
+            let message = KernelMessage::new(1, b"k", &[]).unwrap();
+            pair.write_bounded(ChannelEnd::Left, message).unwrap();
+        }
+        assert_eq!(
+            pair.endpoint(ChannelEnd::Right).inbox.len(),
+            INBOX_BOUND_MESSAGES * 2
+        );
     }
 
     #[test]

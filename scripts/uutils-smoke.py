@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J973_r39_001
+#J973_r39_002
 """PLAN/029 C1: uutils coreutils run natively from the login brush (QEMU or Orange Pi 5 Plus).
 
 Builds an image with `build/brush/brush.elf` and `build/uutils/` (scripts/build-brush.sh,
@@ -13,8 +14,9 @@ disposable NS4 fixture account, and proves from the brush prompt:
      install, du, rm -r (fdopendir traversal), rmdir.
   4. Path canonicalization with no symlinks: readlink -f, realpath (relibc fpath/O_PATH).
   5. User `#!` scripts: a brush script and a `#!` line with an argument.
-`yes | head` is deliberately absent: an unbounded kernel channel inbox (pre-existing) lets a
-fast pipe writer exhaust the kernel heap.
+  6. Pipe backpressure (J973_r39_002): `yes | head` ends, and 100k lines cross a bounded pipe
+     intact (the checksum is the host's `seq 100000 | shasum -a 256`). Before the bound, a fast
+     writer behind a stopped reader grew the kernel heap to a TOWER.
 """
 import argparse
 import importlib.util
@@ -77,6 +79,11 @@ CASES = [
      '&& [ "$(readlink -f /etc/fileprobe.txt)" = /etc/fileprobe.txt ] '
      '&& ! realpath -e /nonexistent 2>/dev/null && echo C1_PATHS_OK',
      "C1_PATHS_OK"),
+    ("backpressure",
+     '[ "$(yes | head -n 2 | tr "\\n" " ")" = "y y " ] && [ "$(yes | head -c 300000 | wc -c)" = 300000 ] '
+     '&& [ "$(seq 100000 | sha256sum)" = '
+     '"b2bc7d3f8b652d2ec96865b68ad8f80e22cca174abe1aed7889e242a747d590f  -" ] && echo C1_BACKPRESSURE_OK',
+     "C1_BACKPRESSURE_OK"),
     ("scripts",
      'printf "#!/initrd/bin/brush\\necho \\"S:\\$1\\"\\n" > /tmp/c1s && chmod +x /tmp/c1s '
      '&& [ "$(/tmp/c1s arg)" = S:arg ] && printf "#!/initrd/bin/coreutils echo\\n" > /tmp/c1e '

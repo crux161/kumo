@@ -4,6 +4,7 @@
 //J974_r41_001
 //J975_r42_001
 //J973_r39_001
+//J973_r39_002
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -1951,6 +1952,26 @@ fn vmo_read(vmo: u32, offset: u64, dest: *mut u8, len: usize) -> u64 {
     )
 }
 
+/// J973_r39_002: `ChannelWrite` x3 flag bits above the handle (kumo-abi): respect the reader's
+/// inbox bound, and answer ShouldWait instead of parking.
+const CHANNEL_WRITE_BOUNDED: u64 = 1 << 32;
+const CHANNEL_WRITE_NONBLOCK: u64 = 1 << 33;
+
+/// J973_r39_002: a byte-stream write (pipe, stdout, local socket). The kernel bounds the
+/// reader's inbox: a full one parks this thread until the reader drains it (backpressure, as
+/// a full pipe blocks on Linux), or answers ShouldWait for a nonblocking descriptor. A fast
+/// writer behind a stopped reader (`yes | head`) can no longer grow the kernel heap. — TEAL
+fn channel_write_stream(channel: u32, bytes: &[u8], nonblock: bool) -> u64 {
+    let flags = CHANNEL_WRITE_BOUNDED | if nonblock { CHANNEL_WRITE_NONBLOCK } else { 0 };
+    syscall4(
+        SYSCALL_CHANNEL_WRITE,
+        u64::from(channel),
+        bytes.as_ptr() as u64,
+        bytes.len() as u64,
+        flags,
+    )
+}
+
 fn channel_write_bytes(channel: u32, bytes: &[u8]) -> u64 {
     syscall4(
         SYSCALL_CHANNEL_WRITE,
@@ -2631,11 +2652,11 @@ unsafe fn local_name(address: *mut sockaddr, length: *mut socklen_t) -> Result<(
     Ok(())
 }
 
-fn local_send(handle: u32, bytes: &[u8], no_signal: bool) -> Result<usize> {
+fn local_send(handle: u32, bytes: &[u8], no_signal: bool, nonblock: bool) -> Result<usize> {
     use crate::header::errno::{EAGAIN, EIO, EPIPE};
     let mut written = 0;
     for chunk in bytes.chunks(CHANNEL_MESSAGE_MAX) {
-        let status = channel_write_bytes(handle, chunk);
+        let status = channel_write_stream(handle, chunk, nonblock);
         if status != 0 {
             if written != 0 { return Ok(written); }
             return Err(if status as u32 as i32 == STATUS_PEER_CLOSED {
@@ -5779,18 +5800,35 @@ impl Pal for Sys {
             return Ok(0);
         }
         match fd_slot(fildes).map(|slot| *slot) {
-            Some(FdSlot::LocalSocket(handle)) => local_send(handle, buf, false),
+            Some(FdSlot::LocalSocket(handle)) => {
+                local_send(handle, buf, false, fd_nonblock(fildes))
+            }
             Some(FdSlot::Output(handle)) if handle != 0 => {
+                use crate::header::errno::EAGAIN;
+                let nonblock = fd_nonblock(fildes);
+                // J973_r39_002: only a real pipe (pipe2, here or in a relibc parent) is
+                // bounded. Sora's capture channels are not: Sora drains a finite child's
+                // stdout only until the child first parks, so a bounded writer there would
+                // stall with nobody left to drain it. — TEAL
+                let bounded = fd_pipe(fildes);
                 // A full-screen repaint can exceed ChannelWrite's 4096-byte
                 // bound. A successful message does not acknowledge the whole
                 // POSIX buffer; report only committed progress. — KESTREL
                 let mut written = 0;
                 for chunk in buf.chunks(4096) {
-                    let status = channel_write_bytes(handle, chunk);
+                    let status = if bounded {
+                        channel_write_stream(handle, chunk, nonblock)
+                    } else {
+                        channel_write_bytes(handle, chunk)
+                    };
                     if status != 0 {
                         // SH6-a: the reader is gone — SIGPIPE's disposition, then EPIPE.
                         if written == 0 && status as u32 as i32 == STATUS_PEER_CLOSED {
                             return Err(broken_pipe());
+                        }
+                        // J973_r39_002: O_NONBLOCK on a full pipe.
+                        if written == 0 && status as u32 as i32 == KUMO_SHOULD_WAIT {
+                            return Err(Errno(EAGAIN));
                         }
                         return if written == 0 { Err(Errno(EIO)) } else { Ok(written) };
                     }
@@ -6774,7 +6812,8 @@ impl PalSocket for Sys {
             if !dest_addr.is_null() && dest_len != 0 { return Err(Errno(EISCONN)); }
             if len != 0 && buf.is_null() { return Err(Errno(EFAULT)); }
             let bytes = if len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(buf.cast::<u8>(), len) } };
-            return local_send(handle, bytes, flags & MSG_NOSIGNAL != 0);
+            let nonblock = fd_nonblock(socket) || flags & MSG_DONTWAIT != 0;
+            return local_send(handle, bytes, flags & MSG_NOSIGNAL != 0, nonblock);
         }
         let _ = flags;
         let info = socket_info(socket)?;

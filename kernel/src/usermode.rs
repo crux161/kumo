@@ -988,21 +988,68 @@ fn write_channel_message(
     r: &[u64],
     bytes: &[u8],
 ) -> u64 {
-    let handles = [Handle(r[3] as u32)];
-    let transfer = if r[3] == 0 { &[][..] } else { &handles[..] };
+    //J973_r39_002: x3's low half is the transfer handle, its high half the write flags.
+    let handle = r[3] as u32;
+    let handles = [Handle(handle)];
+    let transfer = if handle == 0 { &[][..] } else { &handles[..] };
     let message = match Message::new(1, bytes, transfer) {
         Ok(message) => message,
         Err(_) => return u64::MAX,
     };
-    match engine.dispatch(
-        process,
-        KernelCall::ChannelWrite {
-            channel: Handle(r[0] as u32),
-            message,
-        },
-    ) {
+    let channel = Handle(r[0] as u32);
+    let call = if r[3] & kumo_abi::sys::CHANNEL_WRITE_BOUNDED != 0 {
+        KernelCall::ChannelWriteBounded { channel, message }
+    } else {
+        KernelCall::ChannelWrite { channel, message }
+    };
+    match engine.dispatch(process, call) {
         KernelCallResult::Status(status) => status as u32 as u64,
         _ => u64::MAX,
+    }
+}
+
+//J973_r39_002
+/// A resident child's bounded write: `ShouldWait` from a full inbox parks the thread on its own
+/// endpoint until a read drains the peer's inbox or the peer closes, then the write is tried
+/// again with the same bytes and handle (a refused write moves nothing). — TEAL
+fn write_child_channel_parking(process_koid: KoId, r: &[u64]) -> u64 {
+    enum Outcome {
+        Done(u64),
+        Park(KoId),
+    }
+    loop {
+        let outcome = with_sora_mut(|sora| {
+            let Some(child_ptr) = sora
+                .engine
+                .process_by_koid_mut(process_koid)
+                .map(|p| p as *mut Process)
+            else {
+                return Outcome::Done(u64::MAX);
+            };
+            let child = unsafe { &mut *child_ptr };
+            let user_ptr = r[1];
+            let len = (r[2] as usize).min(MAX_CHANNEL_BYTES);
+            if !user_range_ok(child, user_ptr, len as u64) {
+                return Outcome::Done(u64::MAX);
+            }
+            let own_end = match child.handles().get(Handle(r[0] as u32)) {
+                Ok(entry) => entry.koid,
+                Err(_) => return Outcome::Done(Errno::BadHandle.status() as u32 as u64),
+            };
+            let bytes = unsafe { core::slice::from_raw_parts(user_ptr as *const u8, len) };
+            let status = write_channel_message(&mut sora.engine, child, r, bytes);
+            if status == Errno::ShouldWait.status() as u32 as u64 {
+                Outcome::Park(own_end)
+            } else {
+                Outcome::Done(status)
+            }
+        });
+        match outcome {
+            Outcome::Done(status) => return status,
+            Outcome::Park(own_end) => {
+                crate::user_thread::park_current_child_on_channel_writable(own_end)
+            }
+        }
     }
 }
 
@@ -1619,6 +1666,8 @@ fn teardown_process_and_signal(koid: KoId) {
     // — TIMBERDOODLE
     for peer in closed_peers {
         crate::user_thread::wake_child_waiting_on_channel(peer);
+        //J973_r39_002: and a bounded writer parked behind the dead reader's full inbox.
+        crate::user_thread::wake_children_waiting_to_write(peer);
     }
     for peer in call_peers {
         crate::user_thread::wake_child_waiting_on_channel_for_call(peer);
@@ -2900,6 +2949,22 @@ extern "C" fn svc_hook(regs: *mut u64) {
         r[0] = wait_sora_port_without_borrow(port);
         crate::user_thread::reschedule_if_pending_after_svc();
         return;
+    }
+
+    //J973_r39_002: a resident child's bounded, blocking write parks outside Sora's borrow
+    // while the reader's inbox is full, then retries — the mirror of a blocking read.
+    if num == Syscall::ChannelWrite as u64
+        && r[3] & kumo_abi::sys::CHANNEL_WRITE_BOUNDED != 0
+        && r[3] & kumo_abi::sys::CHANNEL_WRITE_NONBLOCK == 0
+    {
+        if let Some(cp_koid) = crate::user_thread::current_process_koid() {
+            let sora_koid = with_sora(|sora| sora.process.koid());
+            if cp_koid != sora_koid {
+                r[0] = write_child_channel_parking(cp_koid, r);
+                crate::user_thread::reschedule_if_pending_after_svc();
+                return;
+            }
+        }
     }
 
     if num == Syscall::ChannelRead as u64 {
