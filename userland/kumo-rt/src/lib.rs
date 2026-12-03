@@ -3,6 +3,7 @@
 //j894
 //j913
 //J966_r33_001
+//J974_r41_001
 
 extern crate alloc;
 
@@ -12,6 +13,7 @@ mod exit_hook;
 pub use exit_hook::set_exit_hook;
 
 pub mod heap;
+pub mod process;
 pub mod sys;
 
 /// Where a native process's address-space window starts (j913, PLAN/026 U3a). arm64 programs

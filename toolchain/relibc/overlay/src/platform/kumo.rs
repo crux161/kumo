@@ -1,8 +1,8 @@
-//J971_r37_014
 //J971_r37_019
 //J971_r37_020
 //J972_r38_002
 //J972_r38_003
+//J974_r41_001
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -12,7 +12,7 @@
 
 use core::{
     num::NonZeroU64,
-    sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
 use super::{
@@ -45,6 +45,12 @@ use crate::{
 };
 
 pub struct Sys;
+
+// Staged verbatim from userland/kumo-rt/src by relibc-check.sh. Native libc owns the
+// instance; kumo-target kumo-rt clients resolve these same versioned runtime symbols.
+#[path = "kumo-runtime/process_state.rs"]
+mod runtime_process;
+use runtime_process::normalize_path;
 
 const SYSCALL_HANDLE_CLOSE: u64 = 0;
 const SYSCALL_CHANNEL_WRITE: u64 = 4;
@@ -862,6 +868,11 @@ fn async_masks() -> (u64, u64) {
 }
 
 pub fn init_spawn_signals() {
+    // Publish the shared native process context after environ/TLS are initialized and
+    // before application code. A STARTUP_TAG_PROC cwd wins over the PWD fallback.
+    let mut cwd = [0; VFS_MAX_PATH];
+    cwd_copy(&mut cwd);
+    self_pid();
     MAIN_SIGNAL_THREAD.store(thread_self_koid(), Ordering::Release);
     refresh_async_registration();
 }
@@ -2087,108 +2098,31 @@ fn tty_call(request: &[u8], reply: &mut [u8]) -> Result<usize> {
 // `PWD` from the environment (Sora's launcher sets it), else `/`. `chdir` checks that the
 // target is a directory; every relative path resolves against it. A pid is the process koid
 // (D3a): ThreadSelf returns it in x3, and a parent names a child by the same koid. — TEAL
-static mut CWD: [u8; VFS_MAX_PATH] = [0; VFS_MAX_PATH];
-/// Length of CWD; 0 means not yet seeded.
-static CWD_LEN: AtomicUsize = AtomicUsize::new(0);
-static CWD_LOCK: AtomicU32 = AtomicU32::new(0);
-static SELF_PID: AtomicU64 = AtomicU64::new(0);
-static PARENT_PID: AtomicU64 = AtomicU64::new(0);
-
-fn with_cwd<R>(f: impl FnOnce(&mut [u8; VFS_MAX_PATH], &AtomicUsize) -> R) -> R {
-    while CWD_LOCK
-        .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        core::hint::spin_loop();
-    }
-    let result = f(unsafe { &mut *core::ptr::addr_of_mut!(CWD) }, &CWD_LEN);
-    CWD_LOCK.store(0, Ordering::Release);
-    result
-}
-
-/// Join `path` onto the absolute `base` (ignored when `path` is absolute), resolving `.`
-/// and `..` (clamped at the root) into `out`. Returns the length, or None when too long.
-fn normalize_path(base: &[u8], path: &[u8], out: &mut [u8; VFS_MAX_PATH]) -> Option<usize> {
-    let mut len = 0usize;
-    let mut push = |component: &[u8], len: &mut usize| -> Option<()> {
-        match component {
-            b"" | b"." => Some(()),
-            b".." => {
-                while *len > 0 && out[*len - 1] != b'/' {
-                    *len -= 1;
-                }
-                if *len > 0 {
-                    *len -= 1;
-                }
-                Some(())
-            }
-            name => {
-                let end = *len + 1 + name.len();
-                if end > out.len() {
-                    return None;
-                }
-                out[*len] = b'/';
-                out[*len + 1..end].copy_from_slice(name);
-                *len = end;
-                Some(())
-            }
-        }
-    };
-    if path.first() != Some(&b'/') {
-        for component in base.split(|byte| *byte == b'/') {
-            push(component, &mut len)?;
-        }
-    }
-    for component in path.split(|byte| *byte == b'/') {
-        push(component, &mut len)?;
-    }
-    if len == 0 {
-        out[0] = b'/';
-        len = 1;
-    }
-    Some(len)
-}
+// The wire's cwd bound and the shared runtime state must evolve together.
+const _: [(); VFS_MAX_PATH] = [(); runtime_process::CWD_CAPACITY];
 
 fn cwd_seed(path: &[u8]) {
-    let mut seeded = [0u8; VFS_MAX_PATH];
-    let len = if path.first() == Some(&b'/') {
-        normalize_path(b"/", path, &mut seeded).unwrap_or(0)
-    } else {
-        0
-    };
-    let (path, len) = if len == 0 { (&b"/"[..], 1) } else { (&seeded[..len], len) };
-    with_cwd(|cwd, cwd_len| {
-        cwd[..len].copy_from_slice(path);
-        cwd_len.store(len, Ordering::Relaxed);
-    });
+    let result = unsafe { runtime_process::__kumo_rt_cwd_set_v1(path.as_ptr(), path.len(), 0) };
+    if result != 0 {
+        // Preserve startup's existing invalid/missing-PWD fallback.
+        unsafe { runtime_process::__kumo_rt_cwd_set_v1(b"/".as_ptr(), 1, 0); }
+    }
 }
 
-/// Copy the working directory into `out`, seeding it from `PWD` on first use.
+/// Copy shared cwd, lazily seeding PWD only when no process record/chdir initialized it.
 fn cwd_copy(out: &mut [u8; VFS_MAX_PATH]) -> usize {
-    if CWD_LEN.load(Ordering::Relaxed) == 0 {
-        let pwd = unsafe { crate::header::stdlib::getenv(c"PWD".as_ptr().cast()) };
-        let bytes = if pwd.is_null() {
-            &b""[..]
-        } else {
-            unsafe { core::ffi::CStr::from_ptr(pwd.cast()) }.to_bytes()
-        };
-        let path = if bytes.first() == Some(&b'/') { bytes } else { b"/" };
-        with_cwd(|cwd, cwd_len| {
-            // A concurrent chdir must win over lazy environment initialization. — KESTREL
-            if cwd_len.load(Ordering::Relaxed) == 0 {
-                let len = normalize_path(b"/", path, cwd).unwrap_or_else(|| {
-                    cwd[0] = b'/';
-                    1
-                });
-                cwd_len.store(len, Ordering::Relaxed);
-            }
-        });
+    let copied = unsafe { runtime_process::__kumo_rt_cwd_copy_v1(out.as_mut_ptr(), out.len()) };
+    if copied >= 0 { return copied as usize; }
+    let pwd = unsafe { crate::header::stdlib::getenv(c"PWD".as_ptr().cast()) };
+    let bytes = if pwd.is_null() { &b""[..] } else {
+        unsafe { core::ffi::CStr::from_ptr(pwd.cast()) }.to_bytes()
+    };
+    let seeded = unsafe { runtime_process::__kumo_rt_cwd_set_v1(bytes.as_ptr(), bytes.len(), 1) };
+    if seeded != 0 {
+        unsafe { runtime_process::__kumo_rt_cwd_set_v1(b"/".as_ptr(), 1, 1); }
     }
-    with_cwd(|cwd, cwd_len| {
-        let len = cwd_len.load(Ordering::Relaxed);
-        out[..len].copy_from_slice(&cwd[..len]);
-        len
-    })
+    let copied = unsafe { runtime_process::__kumo_rt_cwd_copy_v1(out.as_mut_ptr(), out.len()) };
+    usize::try_from(copied).expect("native runtime cwd initialized within VFS_MAX_PATH")
 }
 
 /// ThreadSelf's x3 (J971_r37_001): the caller's process koid, 0 on a kernel that predates it.
@@ -2210,14 +2144,9 @@ fn thread_self_process_koid() -> u64 {
 }
 
 fn self_pid() -> pid_t {
-    let cached = SELF_PID.load(Ordering::Relaxed);
-    if cached != 0 {
-        return cached as pid_t;
-    }
-    let koid = thread_self_process_koid();
-    let pid = if koid != 0 && koid <= i32::MAX as u64 { koid } else { 1 };
-    SELF_PID.store(pid, Ordering::Relaxed);
-    pid as pid_t
+    let cached = runtime_process::__kumo_rt_process_id_v1(0);
+    if cached != 0 { return cached as pid_t; }
+    runtime_process::__kumo_rt_process_id_v1(thread_self_process_koid().max(1)) as pid_t
 }
 
 /// The record a spawned child takes as STARTUP_TAG_PROC: our pid and the child's cwd.
@@ -2257,7 +2186,7 @@ fn take_proc_record(vmo: u32) {
     }
     close_handle(vmo);
     if read >= 8 {
-        PARENT_PID.store(u64::from_le_bytes(wire[..8].try_into().unwrap()), Ordering::Relaxed);
+        runtime_process::__kumo_rt_set_parent_id_v1(u64::from_le_bytes(wire[..8].try_into().unwrap()));
         if read > 8 {
             let path = &wire[8..8 + VFS_MAX_PATH];
             let len = path.iter().position(|byte| *byte == 0).unwrap_or(path.len());
@@ -4634,10 +4563,7 @@ impl Pal for Sys {
     /// J971_r37_001: the spawning process's pid from STARTUP_TAG_PROC; 1 (the supervisor)
     /// for a process Sora launched directly.
     fn getppid() -> pid_t {
-        match PARENT_PID.load(Ordering::Relaxed) {
-            0 => 1,
-            pid => pid as pid_t,
-        }
+        runtime_process::__kumo_rt_parent_id_v1() as pid_t
     }
 
     fn getpriority(which: c_int, who: id_t) -> Result<c_int> {

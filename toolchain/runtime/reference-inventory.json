@@ -1,0 +1,4843 @@
+{
+  "configurations": [
+    {
+      "attribute": "#[cfg(target_arch = \"aarch64\")]",
+      "line": 27,
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86\")]",
+      "line": 42,
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86_64\")]",
+      "line": 58,
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"riscv64\")]",
+      "line": 74,
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"aarch64\")]",
+      "line": 1,
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"aarch64\")]",
+      "line": 3,
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86\")]",
+      "line": 6,
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86\")]",
+      "line": 8,
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86_64\")]",
+      "line": 11,
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86_64\")]",
+      "line": 13,
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"riscv64\")]",
+      "line": 16,
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"riscv64\")]",
+      "line": 18,
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"aarch64\")]",
+      "line": 76,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86\")]",
+      "line": 90,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86_64\")]",
+      "line": 110,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"riscv64\")]",
+      "line": 130,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(not(feature = \"proc\"))]",
+      "line": 146,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(not(any(target_arch = \"aarch64\", target_arch = \"riscv64\")))]",
+      "line": 185,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"aarch64\")]",
+      "line": 190,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"riscv64\")]",
+      "line": 195,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(feature = \"proc\")]",
+      "line": 212,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(feature = \"proc\")]",
+      "line": 213,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(feature = \"proc\")]",
+      "line": 215,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(not(feature = \"proc\"))]",
+      "line": 218,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(feature = \"proc\")]",
+      "line": 222,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(feature = \"proc\")]",
+      "line": 231,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(not(feature = \"proc\"))]",
+      "line": 234,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(feature = \"proc\")]",
+      "line": 239,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(feature = \"proc\")]",
+      "line": 329,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(not(feature = \"proc\"))]",
+      "line": 337,
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "attribute": "#[cfg(target_pointer_width = \"32\")]",
+      "line": 16,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(target_pointer_width = \"64\")]",
+      "line": 21,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(target_pointer_width = \"32\")]",
+      "line": 400,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(target_pointer_width = \"32\")]",
+      "line": 407,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(any(\n            target_arch = \"x86_64\",\n            target_arch = \"aarch64\",\n            target_arch = \"riscv64\"\n        ))]",
+      "line": 1021,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86\")]",
+      "line": 1030,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(target_pointer_width = \"64\")]",
+      "line": 1070,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(target_pointer_width = \"32\")]",
+      "line": 1077,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(any(\n                target_arch = \"x86_64\",\n                target_arch = \"aarch64\",\n                target_arch = \"riscv64\"\n            ))]",
+      "line": 1102,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86\")]",
+      "line": 1113,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(feature = \"proc\")]",
+      "line": 1195,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(not(feature = \"proc\"))]",
+      "line": 1198,
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86_64\")]",
+      "line": 21,
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "attribute": "#[cfg(any(\n        target_arch = \"x86_64\",\n        target_arch = \"aarch64\",\n        target_arch = \"riscv64\"\n    ))]",
+      "line": 33,
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86\")]",
+      "line": 40,
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "attribute": "#[cfg(not(target_arch = \"x86\"))]",
+      "line": 284,
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86\")]",
+      "line": 288,
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "attribute": "#[cfg(any(target_arch = \"aarch64\", target_arch = \"riscv64\"))]",
+      "line": 656,
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "attribute": "#[cfg(target_arch = \"x86_64\")]",
+      "line": 662,
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    }
+  ],
+  "items": [
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "struct",
+      "line": 12,
+      "name": "GenericTcb",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 14,
+      "name": "tls_end",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 16,
+      "name": "tls_len",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 18,
+      "name": "tcb_ptr",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 20,
+      "name": "tcb_len",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 21,
+      "name": "os_specific",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<Os> GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 28,
+      "name": "arch_read",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<Os> GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 43,
+      "name": "arch_read",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<Os> GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 59,
+      "name": "arch_read",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<Os> GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 87,
+      "name": "current_ptr",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<Os> GenericTcb<Os>",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 96,
+      "name": "current",
+      "path": "vendor/relibc/generic-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "const",
+      "line": 15,
+      "name": "STACK_TOP:",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "const",
+      "line": 16,
+      "name": "STACK_SIZE:",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "struct",
+      "line": 20,
+      "name": "SigArea",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 21,
+      "name": "altstack_top",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 22,
+      "name": "altstack_bottom",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 23,
+      "name": "tmp_x1_x2",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 24,
+      "name": "tmp_x3_x4",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 25,
+      "name": "tmp_x5_x6",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 26,
+      "name": "tmp_x7_x8",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 27,
+      "name": "tmp_sp",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 28,
+      "name": "onstack",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 29,
+      "name": "disable_signals_depth",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 30,
+      "name": "pctl",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 31,
+      "name": "last_sig_was_restart",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 32,
+      "name": "last_sigstack",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 33,
+      "name": "tmp_rt_inf",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 34,
+      "name": "tmp_id_inf",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "struct",
+      "line": 38,
+      "name": "ArchIntRegs",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 39,
+      "name": "x30",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 40,
+      "name": "x29",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 41,
+      "name": "x28",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 42,
+      "name": "x27",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 43,
+      "name": "x26",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 44,
+      "name": "x25",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 45,
+      "name": "x24",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 46,
+      "name": "x23",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 47,
+      "name": "x22",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 48,
+      "name": "x21",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 49,
+      "name": "x20",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 50,
+      "name": "x19",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 51,
+      "name": "x18",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 52,
+      "name": "x17",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 53,
+      "name": "x16",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 54,
+      "name": "x15",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 55,
+      "name": "x14",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 56,
+      "name": "x13",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 57,
+      "name": "x12",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 58,
+      "name": "x11",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 59,
+      "name": "x10",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 60,
+      "name": "x9",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 61,
+      "name": "x8",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 62,
+      "name": "x7",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 63,
+      "name": "x6",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 64,
+      "name": "x5",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 65,
+      "name": "x4",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 66,
+      "name": "x3",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 67,
+      "name": "x2",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 68,
+      "name": "x1",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 70,
+      "name": "sp",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 71,
+      "name": "nzcv",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 73,
+      "name": "pc",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 74,
+      "name": "x0",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 79,
+      "name": "deactivate_tcb",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 449,
+      "name": "current_sp",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 457,
+      "name": "manually_enter_trampoline",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 476,
+      "name": "arch_pre",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 483,
+      "name": "arch_ret_to_sig",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "static",
+      "line": 491,
+      "name": "PROC_FD:",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 113,
+      "name": "__relibc_internal_fork_wrapper",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 136,
+      "name": "__relibc_internal_fork_ret",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 157,
+      "name": "__relibc_internal_sigentry",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 437,
+      "name": "__relibc_internal_rlct_clone_ret",
+      "path": "vendor/relibc/redox-rt/src/arch/aarch64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "const",
+      "line": 14,
+      "name": "STACK_TOP:",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "const",
+      "line": 15,
+      "name": "STACK_SIZE:",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "struct",
+      "line": 19,
+      "name": "SigArea",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 20,
+      "name": "altstack_top",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 21,
+      "name": "altstack_bottom",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 22,
+      "name": "tmp_eip",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 23,
+      "name": "tmp_esp",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 24,
+      "name": "tmp_eax",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 25,
+      "name": "tmp_ebx",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 26,
+      "name": "tmp_ecx",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 27,
+      "name": "tmp_edx",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 28,
+      "name": "tmp_edi",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 29,
+      "name": "tmp_esi",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 30,
+      "name": "tmp_rt_inf",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 31,
+      "name": "tmp_signo",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 32,
+      "name": "tmp_id_inf",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 33,
+      "name": "tmp_mm0",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 34,
+      "name": "disable_signals_depth",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 35,
+      "name": "last_sig_was_restart",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 36,
+      "name": "last_sigstack",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "struct",
+      "line": 40,
+      "name": "ArchIntRegs",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 41,
+      "name": "fxsave",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 44,
+      "name": "_pad",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 46,
+      "name": "ebp",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 47,
+      "name": "esi",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 48,
+      "name": "edi",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 49,
+      "name": "ebx",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 50,
+      "name": "eax",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 51,
+      "name": "ecx",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 52,
+      "name": "edx",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 54,
+      "name": "eflags",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 55,
+      "name": "eip",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 56,
+      "name": "esp",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 61,
+      "name": "deactivate_tcb",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 361,
+      "name": "arch_pre",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 377,
+      "name": "arch_ret_to_sig",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 386,
+      "name": "manually_enter_trampoline",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 409,
+      "name": "current_sp",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "static",
+      "line": 417,
+      "name": "PROC_FD:",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 96,
+      "name": "__relibc_internal_fork_wrapper",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 119,
+      "name": "__relibc_internal_fork_ret",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 142,
+      "name": "__relibc_internal_sigentry",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 338,
+      "name": "__relibc_internal_rlct_clone_ret",
+      "path": "vendor/relibc/redox-rt/src/arch/i686.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "use",
+      "line": 2,
+      "name": "self::aarch64::*",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "mod",
+      "line": 4,
+      "name": "aarch64",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "use",
+      "line": 7,
+      "name": "self::i686::*",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "mod",
+      "line": 9,
+      "name": "i686",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "use",
+      "line": 12,
+      "name": "self::x86_64::*",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "mod",
+      "line": 14,
+      "name": "x86_64",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "use",
+      "line": 17,
+      "name": "self::riscv64::*",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "mod",
+      "line": 19,
+      "name": "riscv64",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "struct",
+      "line": 23,
+      "name": "ForkScratchpad",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ForkScratchpad",
+      "family": "architecture",
+      "kind": "field",
+      "line": 24,
+      "name": "cur_filetable_fd",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ForkScratchpad",
+      "family": "architecture",
+      "kind": "field",
+      "line": 25,
+      "name": "new_filetable_fd",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ForkScratchpad",
+      "family": "architecture",
+      "kind": "field",
+      "line": 26,
+      "name": "new_proc_fd",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ForkScratchpad",
+      "family": "architecture",
+      "kind": "field",
+      "line": 27,
+      "name": "new_thr_fd",
+      "path": "vendor/relibc/redox-rt/src/arch/mod.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "const",
+      "line": 15,
+      "name": "STACK_TOP:",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "const",
+      "line": 16,
+      "name": "STACK_SIZE:",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "struct",
+      "line": 20,
+      "name": "SigArea",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 21,
+      "name": "tmp_sp",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 22,
+      "name": "tmp_t1",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 23,
+      "name": "tmp_t2",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 24,
+      "name": "tmp_t3",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 25,
+      "name": "tmp_t4",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 26,
+      "name": "tmp_a0",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 27,
+      "name": "tmp_a1",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 28,
+      "name": "tmp_a2",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 29,
+      "name": "tmp_a3",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 30,
+      "name": "tmp_a4",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 31,
+      "name": "tmp_a7",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 33,
+      "name": "pctl",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 34,
+      "name": "tmp_ip",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 35,
+      "name": "tmp_rt_inf",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 36,
+      "name": "tmp_id_inf",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 37,
+      "name": "altstack_top",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 38,
+      "name": "altstack_bottom",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 39,
+      "name": "disable_signals_depth",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 40,
+      "name": "last_sig_was_restart",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 41,
+      "name": "last_sigstack",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "struct",
+      "line": 45,
+      "name": "ArchIntRegs",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 46,
+      "name": "int_regs",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 47,
+      "name": "pc",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 48,
+      "name": "fp_regs",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 49,
+      "name": "fcsr",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 55,
+      "name": "deactivate_tcb",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 575,
+      "name": "current_sp",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 586,
+      "name": "manually_enter_trampoline",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 617,
+      "name": "arch_pre",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 650,
+      "name": "arch_ret_to_sig",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "static",
+      "line": 660,
+      "name": "PROC_FD:",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 88,
+      "name": "__relibc_internal_fork_wrapper",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 153,
+      "name": "__relibc_internal_fork_ret",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 194,
+      "name": "__relibc_internal_sigentry",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 561,
+      "name": "__relibc_internal_rlct_clone_ret",
+      "path": "vendor/relibc/redox-rt/src/arch/riscv64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "const",
+      "line": 23,
+      "name": "STACK_TOP:",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "const",
+      "line": 24,
+      "name": "STACK_SIZE:",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "struct",
+      "line": 28,
+      "name": "SigArea",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 29,
+      "name": "tmp_rip",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 30,
+      "name": "tmp_rsp",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 31,
+      "name": "tmp_rax",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 32,
+      "name": "tmp_rdx",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 33,
+      "name": "tmp_rdi",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 34,
+      "name": "tmp_rsi",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 35,
+      "name": "tmp_r8",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 36,
+      "name": "tmp_r10",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 37,
+      "name": "tmp_r12",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 38,
+      "name": "tmp_rt_inf",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 39,
+      "name": "tmp_id_inf",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 41,
+      "name": "altstack_top",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 42,
+      "name": "altstack_bottom",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 43,
+      "name": "disable_signals_depth",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 44,
+      "name": "last_sig_was_restart",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigArea",
+      "family": "architecture",
+      "kind": "field",
+      "line": 45,
+      "name": "last_sigstack",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "struct",
+      "line": 50,
+      "name": "ArchIntRegs",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 51,
+      "name": "ymm_upper",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 52,
+      "name": "fxsave",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 53,
+      "name": "r15",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 54,
+      "name": "r14",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 55,
+      "name": "r13",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 56,
+      "name": "r12",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 57,
+      "name": "rbp",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 58,
+      "name": "rbx",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 59,
+      "name": "r11",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 60,
+      "name": "r10",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 61,
+      "name": "r9",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 62,
+      "name": "r8",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 63,
+      "name": "rax",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 64,
+      "name": "rcx",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 65,
+      "name": "rdx",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 66,
+      "name": "rsi",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 67,
+      "name": "rdi",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 68,
+      "name": "rflags",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 69,
+      "name": "rip",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ArchIntRegs",
+      "family": "architecture",
+      "kind": "field",
+      "line": 70,
+      "name": "rsp",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 75,
+      "name": "deactivate_tcb",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 464,
+      "name": "arch_pre",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 491,
+      "name": "arch_ret_to_sig",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "static",
+      "line": 500,
+      "name": "SUPPORTS_AVX:",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 505,
+      "name": "manually_enter_trampoline",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "fn",
+      "line": 526,
+      "name": "current_sp",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "architecture",
+      "kind": "static",
+      "line": 535,
+      "name": "PROC_FD:",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 108,
+      "name": "__relibc_internal_fork_wrapper",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 135,
+      "name": "__relibc_internal_fork_ret",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 157,
+      "name": "__relibc_internal_rlct_clone_ret",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "context": "asmfunction",
+      "family": "architecture",
+      "kind": "assembly-export",
+      "line": 178,
+      "name": "__relibc_internal_sigentry",
+      "path": "vendor/relibc/redox-rt/src/arch/x86_64.rs"
+    },
+    {
+      "column": 13,
+      "context": "",
+      "family": "architecture",
+      "kind": "macro-template",
+      "line": 35,
+      "name": "$name",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "mod",
+      "line": 40,
+      "name": "arch",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "mod",
+      "line": 41,
+      "name": "proc",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "mod",
+      "line": 45,
+      "name": "auxv_defs",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "mod",
+      "line": 47,
+      "name": "signal",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "mod",
+      "line": 48,
+      "name": "sync",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "mod",
+      "line": 49,
+      "name": "sys",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "mod",
+      "line": 50,
+      "name": "thread",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "struct",
+      "line": 53,
+      "name": "RtTcb",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct RtTcb",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 54,
+      "name": "control",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct RtTcb",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 55,
+      "name": "arch",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct RtTcb",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 56,
+      "name": "thr_fd",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl RtTcb",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 59,
+      "name": "current",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl RtTcb",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 62,
+      "name": "thread_fd",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "type",
+      "line": 67,
+      "name": "Tcb",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "static",
+      "line": 71,
+      "name": "TLS_ACTIVATED:",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 77,
+      "name": "tcb_activate",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 91,
+      "name": "tcb_activate",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 111,
+      "name": "tcb_activate",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 131,
+      "name": "tcb_activate",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 147,
+      "name": "initialize_freestanding",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 206,
+      "name": "read_proc_meta",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 211,
+      "name": "initialize",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "struct",
+      "line": 254,
+      "name": "StaticProcInfo",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "struct",
+      "line": 258,
+      "name": "DynamicProcInfo",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct DynamicProcInfo",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 259,
+      "name": "pgid",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct DynamicProcInfo",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 260,
+      "name": "euid",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct DynamicProcInfo",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 261,
+      "name": "suid",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct DynamicProcInfo",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 262,
+      "name": "ruid",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct DynamicProcInfo",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 263,
+      "name": "egid",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct DynamicProcInfo",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 264,
+      "name": "rgid",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct DynamicProcInfo",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 265,
+      "name": "sgid",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct DynamicProcInfo",
+      "family": "startup_tls",
+      "kind": "field",
+      "line": 266,
+      "name": "ns_fd",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 281,
+      "name": "static_proc_info",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 285,
+      "name": "current_proc_fd",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 290,
+      "name": "current_namespace_fd",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "startup_tls",
+      "kind": "fn",
+      "line": 364,
+      "name": "current_filetable",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "context": "",
+      "family": "architecture",
+      "kind": "macro-export",
+      "line": 21,
+      "name": "asmfunction",
+      "path": "vendor/relibc/redox-rt/src/lib.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "exec",
+      "kind": "enum",
+      "line": 34,
+      "name": "FexecResult",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "exec",
+      "kind": "struct",
+      "line": 40,
+      "name": "InterpOverride",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "exec",
+      "kind": "struct",
+      "line": 50,
+      "name": "ExtraInfo",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 51,
+      "name": "cwd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 53,
+      "name": "sigignmask",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 55,
+      "name": "sigprocmask",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 57,
+      "name": "umask",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 59,
+      "name": "thr_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 61,
+      "name": "proc_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 63,
+      "name": "ns_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 65,
+      "name": "cwd_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 67,
+      "name": "filetable_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct ExtraInfo<'a>",
+      "family": "exec",
+      "kind": "field",
+      "line": 69,
+      "name": "same_process",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "exec",
+      "kind": "fn",
+      "line": 73,
+      "name": "fexec_impl",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "memory",
+      "kind": "fn",
+      "line": 557,
+      "name": "mmap_remote",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "memory",
+      "kind": "fn",
+      "line": 583,
+      "name": "mmap_anon_remote",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "memory",
+      "kind": "fn",
+      "line": 608,
+      "name": "mprotect_remote",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "memory",
+      "kind": "fn",
+      "line": 629,
+      "name": "munmap_remote",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "memory",
+      "kind": "fn",
+      "line": 643,
+      "name": "munmap_transfer",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "memory",
+      "kind": "struct",
+      "line": 684,
+      "name": "MmapGuard",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<'a> MmapGuard<'a>",
+      "family": "memory",
+      "kind": "fn",
+      "line": 690,
+      "name": "map",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<'a> MmapGuard<'a>",
+      "family": "memory",
+      "kind": "fn",
+      "line": 698,
+      "name": "remap",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<'a> MmapGuard<'a>",
+      "family": "memory",
+      "kind": "fn",
+      "line": 717,
+      "name": "map_mut_anywhere",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<'a> MmapGuard<'a>",
+      "family": "memory",
+      "kind": "fn",
+      "line": 735,
+      "name": "addr",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<'a> MmapGuard<'a>",
+      "family": "memory",
+      "kind": "fn",
+      "line": 739,
+      "name": "len",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<'a> MmapGuard<'a>",
+      "family": "memory",
+      "kind": "fn",
+      "line": 742,
+      "name": "as_mut_ptr_slice",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<'a> MmapGuard<'a>",
+      "family": "memory",
+      "kind": "fn",
+      "line": 745,
+      "name": "take",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "exec",
+      "kind": "struct",
+      "line": 757,
+      "name": "FileBufReader",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FileBufReader",
+      "family": "exec",
+      "kind": "fn",
+      "line": 765,
+      "name": "from_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FileBufReader",
+      "family": "exec",
+      "kind": "fn",
+      "line": 776,
+      "name": "read_le_u64",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "struct",
+      "line": 799,
+      "name": "FdGuard",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "type",
+      "line": 802,
+      "name": "FdGuardUpper",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdGuard<false>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 805,
+      "name": "new",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdGuard<false>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 809,
+      "name": "open",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdGuard<false>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 814,
+      "name": "open_into_upper",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdGuard<false>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 821,
+      "name": "to_upper",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdGuard<false>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 836,
+      "name": "as_c_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 842,
+      "name": "openat",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 851,
+      "name": "openat_into_upper",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 863,
+      "name": "dup",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 868,
+      "name": "dup_into_upper",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 875,
+      "name": "fcntl",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 880,
+      "name": "fstat",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 885,
+      "name": "lseek",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 890,
+      "name": "read",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 895,
+      "name": "write",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 900,
+      "name": "call_ro",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 905,
+      "name": "call_wo",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 910,
+      "name": "call_rw",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 915,
+      "name": "as_raw_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<const UPPER: bool> FdGuard<UPPER>",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 920,
+      "name": "take",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "process",
+      "kind": "fn",
+      "line": 942,
+      "name": "create_set_addr_space_buf",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "fork",
+      "kind": "fn",
+      "line": 951,
+      "name": "create_set_addr_space_buf_for_fork",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "fork",
+      "kind": "fn",
+      "line": 965,
+      "name": "fork_impl",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "fork",
+      "kind": "enum",
+      "line": 979,
+      "name": "ForkArgs",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "fork",
+      "kind": "fn",
+      "line": 987,
+      "name": "fork_inner",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "fork",
+      "kind": "struct",
+      "line": 1171,
+      "name": "NewChildProc",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct NewChildProc",
+      "family": "fork",
+      "kind": "field",
+      "line": 1172,
+      "name": "proc_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct NewChildProc",
+      "family": "fork",
+      "kind": "field",
+      "line": 1174,
+      "name": "thr_fd",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct NewChildProc",
+      "family": "fork",
+      "kind": "field",
+      "line": 1175,
+      "name": "pid",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "fork",
+      "kind": "fn",
+      "line": 1178,
+      "name": "new_child_process",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "process",
+      "kind": "fn",
+      "line": 1225,
+      "name": "make_init",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "process",
+      "kind": "static",
+      "line": 1272,
+      "name": "STATIC_PROC_INFO:",
+      "path": "vendor/relibc/redox-rt/src/proc.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 24,
+      "name": "sighandler_function",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "struct",
+      "line": 32,
+      "name": "SigStack",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigStack",
+      "family": "signals",
+      "kind": "field",
+      "line": 43,
+      "name": "link",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigStack",
+      "family": "signals",
+      "kind": "field",
+      "line": 45,
+      "name": "old_stack",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigStack",
+      "family": "signals",
+      "kind": "field",
+      "line": 46,
+      "name": "old_mask",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigStack",
+      "family": "signals",
+      "kind": "field",
+      "line": 47,
+      "name": "sival",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigStack",
+      "family": "signals",
+      "kind": "field",
+      "line": 48,
+      "name": "sig_code",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigStack",
+      "family": "signals",
+      "kind": "field",
+      "line": 49,
+      "name": "sig_num",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SigStack",
+      "family": "signals",
+      "kind": "field",
+      "line": 55,
+      "name": "regs",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "struct",
+      "line": 58,
+      "name": "PosixStackt",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct PosixStackt",
+      "family": "signals",
+      "kind": "field",
+      "line": 59,
+      "name": "sp",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct PosixStackt",
+      "family": "signals",
+      "kind": "field",
+      "line": 60,
+      "name": "flags",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct PosixStackt",
+      "family": "signals",
+      "kind": "field",
+      "line": 61,
+      "name": "size",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "const",
+      "line": 64,
+      "name": "SS_ONSTACK:",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "const",
+      "line": 65,
+      "name": "SS_DISABLE:",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "struct",
+      "line": 95,
+      "name": "SiginfoAbi",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SiginfoAbi",
+      "family": "signals",
+      "kind": "field",
+      "line": 96,
+      "name": "si_signo",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SiginfoAbi",
+      "family": "signals",
+      "kind": "field",
+      "line": 97,
+      "name": "si_errno",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SiginfoAbi",
+      "family": "signals",
+      "kind": "field",
+      "line": 98,
+      "name": "si_code",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SiginfoAbi",
+      "family": "signals",
+      "kind": "field",
+      "line": 99,
+      "name": "si_pid",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SiginfoAbi",
+      "family": "signals",
+      "kind": "field",
+      "line": 100,
+      "name": "si_uid",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SiginfoAbi",
+      "family": "signals",
+      "kind": "field",
+      "line": 101,
+      "name": "si_addr",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SiginfoAbi",
+      "family": "signals",
+      "kind": "field",
+      "line": 102,
+      "name": "si_status",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct SiginfoAbi",
+      "family": "signals",
+      "kind": "field",
+      "line": 103,
+      "name": "si_value",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 285,
+      "name": "inner_c",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 289,
+      "name": "inner_fastcall",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 293,
+      "name": "get_sigmask",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 298,
+      "name": "set_sigmask",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 301,
+      "name": "or_sigmask",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 308,
+      "name": "andn_sigmask",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "enum",
+      "line": 367,
+      "name": "SigactionKind",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "struct",
+      "line": 378,
+      "name": "Sigaction",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Sigaction",
+      "family": "signals",
+      "kind": "field",
+      "line": 379,
+      "name": "kind",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Sigaction",
+      "family": "signals",
+      "kind": "field",
+      "line": 380,
+      "name": "mask",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Sigaction",
+      "family": "signals",
+      "kind": "field",
+      "line": 381,
+      "name": "flags",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 427,
+      "name": "sigaction",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "struct",
+      "line": 538,
+      "name": "TmpDisableSignalsGuard",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 543,
+      "name": "tmp_disable_signals",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "",
+      "family": "signals",
+      "kind": "struct",
+      "line": 587,
+      "name": "SigactionFlags:",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "union",
+      "line": 607,
+      "name": "SignalHandler",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "",
+      "family": "signals",
+      "kind": "field",
+      "line": 608,
+      "name": "handler",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 5,
+      "context": "",
+      "family": "signals",
+      "kind": "field",
+      "line": 609,
+      "name": "sigaction",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "static",
+      "line": 614,
+      "name": "PROC_CONTROL_STRUCT:",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 631,
+      "name": "setup_sighandler",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "type",
+      "line": 689,
+      "name": "RtSigarea",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 690,
+      "name": "current_setsighandler_struct",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "enum",
+      "line": 702,
+      "name": "Sigaltstack",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 713,
+      "name": "get_sigaltstack",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 725,
+      "name": "sigaltstack",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "const",
+      "line": 767,
+      "name": "MIN_SIGALTSTACK_SIZE:",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 769,
+      "name": "currently_pending_blocked",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "enum",
+      "line": 781,
+      "name": "Unreachable",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 783,
+      "name": "await_signal_async",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 812,
+      "name": "callback_or_signal_async",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 845,
+      "name": "await_signal_sync",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 979,
+      "name": "apply_inherited_sigignmask",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 1003,
+      "name": "get_sigignmask_to_inherit",
+      "path": "vendor/relibc/redox-rt/src/signal.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "synchronization",
+      "kind": "struct",
+      "line": 9,
+      "name": "Mutex",
+      "path": "vendor/relibc/redox-rt/src/sync.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Mutex<T>",
+      "family": "synchronization",
+      "kind": "field",
+      "line": 10,
+      "name": "lockword",
+      "path": "vendor/relibc/redox-rt/src/sync.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Mutex<T>",
+      "family": "synchronization",
+      "kind": "field",
+      "line": 11,
+      "name": "inner",
+      "path": "vendor/relibc/redox-rt/src/sync.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<T> Mutex<T>",
+      "family": "synchronization",
+      "kind": "const",
+      "line": 19,
+      "name": "UNLOCKED:",
+      "path": "vendor/relibc/redox-rt/src/sync.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<T> Mutex<T>",
+      "family": "synchronization",
+      "kind": "const",
+      "line": 21,
+      "name": "LOCKED:",
+      "path": "vendor/relibc/redox-rt/src/sync.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<T> Mutex<T>",
+      "family": "synchronization",
+      "kind": "const",
+      "line": 23,
+      "name": "WAITING:",
+      "path": "vendor/relibc/redox-rt/src/sync.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<T> Mutex<T>",
+      "family": "synchronization",
+      "kind": "fn",
+      "line": 25,
+      "name": "new",
+      "path": "vendor/relibc/redox-rt/src/sync.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl<T> Mutex<T>",
+      "family": "synchronization",
+      "kind": "fn",
+      "line": 31,
+      "name": "lock",
+      "path": "vendor/relibc/redox-rt/src/sync.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "synchronization",
+      "kind": "struct",
+      "line": 47,
+      "name": "MutexGuard",
+      "path": "vendor/relibc/redox-rt/src/sync.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "use",
+      "line": 14,
+      "name": "redox_path::RedoxPath",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 52,
+      "name": "posix_read",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 56,
+      "name": "posix_write",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "process",
+      "kind": "fn",
+      "line": 60,
+      "name": "posix_kill",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 77,
+      "name": "posix_sigqueue",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "process",
+      "kind": "fn",
+      "line": 106,
+      "name": "posix_getpid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "process",
+      "kind": "fn",
+      "line": 111,
+      "name": "posix_getppid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "time_priority",
+      "kind": "fn",
+      "line": 117,
+      "name": "posix_setpriority",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "time_priority",
+      "kind": "fn",
+      "line": 136,
+      "name": "posix_getpriority",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "synchronization",
+      "kind": "fn",
+      "line": 151,
+      "name": "sys_futex_wait",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "synchronization",
+      "kind": "fn",
+      "line": 167,
+      "name": "sys_futex_wake",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 180,
+      "name": "sys_call_ro",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 258,
+      "name": "sys_call_wo",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 304,
+      "name": "sys_call_rw",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 319,
+      "name": "sys_call",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 328,
+      "name": "this_proc_call",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 336,
+      "name": "proc_call",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 344,
+      "name": "thread_call",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 352,
+      "name": "this_thread_call",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "process",
+      "kind": "enum",
+      "line": 362,
+      "name": "WaitpidTarget",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl WaitpidTarget",
+      "family": "process",
+      "kind": "fn",
+      "line": 369,
+      "name": "from_posix_arg",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "process",
+      "kind": "fn",
+      "line": 381,
+      "name": "sys_waitpid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "signals",
+      "kind": "fn",
+      "line": 396,
+      "name": "posix_kill_thread",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 423,
+      "name": "swap_umask",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 428,
+      "name": "get_umask",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "struct",
+      "line": 433,
+      "name": "Resugid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Resugid<T>",
+      "family": "namespace_credentials",
+      "kind": "field",
+      "line": 434,
+      "name": "ruid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Resugid<T>",
+      "family": "namespace_credentials",
+      "kind": "field",
+      "line": 435,
+      "name": "euid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Resugid<T>",
+      "family": "namespace_credentials",
+      "kind": "field",
+      "line": 436,
+      "name": "suid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Resugid<T>",
+      "family": "namespace_credentials",
+      "kind": "field",
+      "line": 437,
+      "name": "rgid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Resugid<T>",
+      "family": "namespace_credentials",
+      "kind": "field",
+      "line": 438,
+      "name": "egid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "struct Resugid<T>",
+      "family": "namespace_credentials",
+      "kind": "field",
+      "line": 439,
+      "name": "sgid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 443,
+      "name": "posix_setresugid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 492,
+      "name": "posix_getresugid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 512,
+      "name": "getens",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 515,
+      "name": "get_proc_credentials",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "process",
+      "kind": "fn",
+      "line": 526,
+      "name": "posix_exit",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "groups_sessions",
+      "kind": "fn",
+      "line": 543,
+      "name": "posix_getpgid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "groups_sessions",
+      "kind": "fn",
+      "line": 550,
+      "name": "posix_setpgid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "groups_sessions",
+      "kind": "fn",
+      "line": 561,
+      "name": "posix_getsid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "groups_sessions",
+      "kind": "fn",
+      "line": 568,
+      "name": "posix_setsid",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "time_priority",
+      "kind": "fn",
+      "line": 572,
+      "name": "posix_nanosleep",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 576,
+      "name": "setns",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 581,
+      "name": "getns",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 590,
+      "name": "open",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 603,
+      "name": "openat",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 645,
+      "name": "open_into_upper",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 658,
+      "name": "dup",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 685,
+      "name": "dup2",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 712,
+      "name": "unlink",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 735,
+      "name": "mkns",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "namespace_credentials",
+      "kind": "fn",
+      "line": 746,
+      "name": "register_scheme_to_ns",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 754,
+      "name": "std_fs_call_ro",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 761,
+      "name": "std_fs_call_wo",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "service_calls",
+      "kind": "fn",
+      "line": 764,
+      "name": "std_fs_call_rw",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 771,
+      "name": "fstat",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 775,
+      "name": "fcntl",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 829,
+      "name": "openat_into_upper",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 865,
+      "name": "dup_into_upper",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 893,
+      "name": "dup_into_upper_raw",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 919,
+      "name": "close",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 934,
+      "name": "close_raw",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "struct",
+      "line": 945,
+      "name": "FdTbl",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "const",
+      "line": 953,
+      "name": "CONTEXT_MAX_FILES:",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "const",
+      "line": 954,
+      "name": "DEFAULT_CAPACITY:",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 960,
+      "name": "new",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 969,
+      "name": "from_binary_fd",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 996,
+      "name": "with_capacity",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1005,
+      "name": "fd",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1009,
+      "name": "take",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1013,
+      "name": "set_fd",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1017,
+      "name": "resize",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1022,
+      "name": "upper_capacity",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1026,
+      "name": "upper_len",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1038,
+      "name": "populate",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1046,
+      "name": "get_fd_flags",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1064,
+      "name": "set_fd_flags",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1104,
+      "name": "override_at",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1125,
+      "name": "add_posix",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1138,
+      "name": "insert_upper",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1153,
+      "name": "insert_at_upper",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1174,
+      "name": "bulk_add",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1216,
+      "name": "bulk_insert",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1256,
+      "name": "remove",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "struct",
+      "line": 1276,
+      "name": "PosixFdTbl",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "",
+      "family": "descriptors",
+      "kind": "struct",
+      "line": 1283,
+      "name": "FdFlags:",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1296,
+      "name": "new",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1303,
+      "name": "with_capacity",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1310,
+      "name": "get_flags",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1318,
+      "name": "set_flags",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1327,
+      "name": "flags_into_entry",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1352,
+      "name": "resize",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1356,
+      "name": "capacity",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1360,
+      "name": "len",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1367,
+      "name": "is_empty",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1371,
+      "name": "with_transaction",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1424,
+      "name": "find_free_posix_slots",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1444,
+      "name": "add",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1464,
+      "name": "bulk_add_posix",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1508,
+      "name": "insert_at",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1539,
+      "name": "bulk_insert_manual",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1579,
+      "name": "remove",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl PosixFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1593,
+      "name": "bulk_remove",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "enum",
+      "line": 1606,
+      "name": "FdTblEntry",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTblEntry",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1612,
+      "name": "new_occupied",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "struct",
+      "line": 1617,
+      "name": "UpperFdTbl",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1628,
+      "name": "new",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1636,
+      "name": "with_capacity",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1644,
+      "name": "get_flags",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1652,
+      "name": "set_flags",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1663,
+      "name": "flags_into_entry",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1671,
+      "name": "resize",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1681,
+      "name": "capacity",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1685,
+      "name": "len",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1689,
+      "name": "is_empty",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1693,
+      "name": "with_transaction",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1761,
+      "name": "insert",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1785,
+      "name": "bulk_insert",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1830,
+      "name": "insert_at",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1863,
+      "name": "bulk_insert_manual",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1912,
+      "name": "remove",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl UpperFdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 1929,
+      "name": "bulk_remove",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "descriptors",
+      "kind": "struct",
+      "line": 1952,
+      "name": "FdTblIter",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 5,
+      "context": "impl FdTbl",
+      "family": "descriptors",
+      "kind": "fn",
+      "line": 2021,
+      "name": "iter",
+      "path": "vendor/relibc/redox-rt/src/sys.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "threads",
+      "kind": "fn",
+      "line": 8,
+      "name": "rlct_clone_impl",
+      "path": "vendor/relibc/redox-rt/src/thread.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "threads",
+      "kind": "fn",
+      "line": 54,
+      "name": "exit_this_thread",
+      "path": "vendor/relibc/redox-rt/src/thread.rs"
+    },
+    {
+      "column": 1,
+      "context": "",
+      "family": "threads",
+      "kind": "fn",
+      "line": 64,
+      "name": "exit_this_thread_inner",
+      "path": "vendor/relibc/redox-rt/src/thread.rs"
+    }
+  ],
+  "schema": 1
+}

@@ -1,0 +1,110 @@
+{
+  "families": {
+    "architecture": {
+      "acceptance": "Architecture-specific register/FP/SIMD, TLS, signal return, child trampolines and fault-context tests.",
+      "gaps": "Reference covers aarch64/x86/x86_64/riscv64; NIMBUS requires its supported arm64/x86_64 gates, including FP/SIMD and signal/fork frames.",
+      "owner": "runtime architecture modules on KUMO mechanisms",
+      "status": "partial"
+    },
+    "crash": {
+      "acceptance": "NR6 deliberate faults/abort/bad stack produce inspectable artifacts; missing/full sinks still terminate, reap and reclaim.",
+      "gaps": "Panic/TOWER logs exist; debugger-consumable dump format, capture protocol and sink-failure behavior need design and implementation.",
+      "owner": "runtime fault support / dump collector service",
+      "status": "open"
+    },
+    "descriptors": {
+      "acceptance": "Duplicate/close and shared-offset tests, cross-process locks, pipes/sockets, unlinked files and narrowed delegation.",
+      "gaps": "Existing libc FD table not yet shared runtime ownership; fork requires shared open descriptions and unlink/rename survival across processes.",
+      "owner": "descriptor runtime / VFS and IPC services",
+      "status": "partial"
+    },
+    "exec": {
+      "acceptance": "NR3 stable-pid self-exec, CLOEXEC/state transitions, fexecve, interpreter fixtures and failed-image rollback.",
+      "gaps": "Native execve/fexecve unsupported; stable identity, transactional replacement and interpreter/loader handoff open.",
+      "owner": "process.rs / executable loader",
+      "status": "open"
+    },
+    "fork": {
+      "acceptance": "NR2 parent/child returns, private/shared mappings, shared offsets, multithreaded parent and flat-census failure tests.",
+      "gaps": "Native fork unsupported; must repair calling context, memory semantics, descriptors, locks/TLS and parent/child state.",
+      "owner": "process.rs / architecture backends",
+      "status": "open"
+    },
+    "groups_sessions": {
+      "acceptance": "NR4 group/session identity, group-directed signals, stop/continue, job-control and isolation tests.",
+      "gaps": "Some spawn group attributes are accepted/ignored; spawn-tree signal fanout is not POSIX process groups/sessions.",
+      "owner": "native process-control service",
+      "status": "open"
+    },
+    "memory": {
+      "acceptance": "Private/shared/file mapping and protection/unmap/transfer tests across fork and exec.",
+      "gaps": "Generic mapping/snapshot mechanisms exist; complete private/shared/file-backed and transfer semantics need native ownership/proofs.",
+      "owner": "memory runtime / VMAR and VMO mechanisms",
+      "status": "partial"
+    },
+    "namespace_credentials": {
+      "acceptance": "Namespace/cwd/umask inheritance, credential permission/refusal and non-widening delegation tests.",
+      "gaps": "Cwd ownership is shared; umask, credential and namespace operations require capability-preserving native equivalents.",
+      "owner": "runtime context / identity and namespace services",
+      "status": "partial"
+    },
+    "process": {
+      "acceptance": "Native C/Rust/no_std shared-context proof; parent/child identity, wait-any/reap-once and cleanup proofs.",
+      "gaps": "NR1a shares pid/parent/cwd only; child records, reaping and identity-overflow behavior remain to consolidate.",
+      "owner": "process.rs / native process service",
+      "status": "partial"
+    },
+    "service_calls": {
+      "acceptance": "Typed request/reply integrity, concurrent callers, restart/peer loss and resource reclamation tests.",
+      "gaps": "Existing clients span libc/runtime/persona; typed call validation, service lifetime and error behavior require ownership audit.",
+      "owner": "native runtime IPC clients",
+      "status": "partial"
+    },
+    "signals": {
+      "acceptance": "NR4 per-thread masks, pending sets, SA flags, alternate stack, synchronous waits, SIGCHLD and fork/exec transitions.",
+      "gaps": "Native helper-thread and synchronous-fault paths are partial; thread context/return, pending queues and reference flags need completion.",
+      "owner": "signal runtime / process service / architecture backends",
+      "status": "partial"
+    },
+    "startup_tls": {
+      "acceptance": "Native std/no_std startup and same-state proofs, TLS isolation, initial context, malformed/missing startup record tests.",
+      "gaps": "Existing startup/TLS mostly in libc; common process record decoding, auxv and freestanding initialization remain to consolidate.",
+      "owner": "startup/thread runtime with relibc/std adapters",
+      "status": "partial"
+    },
+    "synchronization": {
+      "acceptance": "Contention, signal interruption, bounded failure and fork with foreign/runtime locks held tests.",
+      "gaps": "Futex and locks exist; fork-child lock repair, cancellation/interruption and shared-runtime ownership remain open.",
+      "owner": "runtime synchronization / futex mechanisms",
+      "status": "partial"
+    },
+    "threads": {
+      "acceptance": "NR5 native thread/TLS lifecycle, per-thread errno, caller-provided stacks, join/detach/exit and multithreaded fork tests.",
+      "gaps": "Native thread creation/TLS exist in the overlay; shared ownership, complete reference lifecycle and fork-child repair remain open.",
+      "owner": "kumo-rt thread runtime / relibc pthread adapter",
+      "status": "partial"
+    },
+    "time_priority": {
+      "acceptance": "Clock/sleep signal interruption plus priority queries/updates and rejected unauthorized process changes.",
+      "gaps": "Clock/sleep paths exist; complete reference priority/control behavior and interruption semantics remain open.",
+      "owner": "runtime time/process-control adapters",
+      "status": "partial"
+    }
+  },
+  "native_architectures": [
+    "aarch64",
+    "x86_64"
+  ],
+  "reference_architectures": [
+    "aarch64",
+    "x86",
+    "x86_64",
+    "riscv64"
+  ],
+  "reference_configurations": [
+    "proc enabled",
+    "proc disabled"
+  ],
+  "schema": 1,
+  "scope": "Full runtime parity remains required. Source inventory is complete only for the pinned roots; behavior/protocol closure and all open operations still need their own gates."
+}

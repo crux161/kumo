@@ -1,8 +1,8 @@
-//j924
 //J943_r09_001
 //J947_r13_001
 //J971_r37_019
 //J972_r38_002
+//J974_r41_001
 
 use kumo_abi::{Handle, Rights, Status, Syscall};
 
@@ -1496,6 +1496,38 @@ pub fn thread_self() -> (u64, u64, u64) {
 )))]
 pub fn thread_self() -> (u64, u64, u64) {
     (0, 0, 0)
+}
+
+/// The caller's process koid, returned in ThreadSelf's fourth result register (ABI 5).
+#[cfg(all(target_arch = "aarch64", any(target_os = "none", target_os = "kumo")))]
+pub fn process_self_koid() -> u64 {
+    let koid: u64;
+    unsafe {
+        core::arch::asm!(
+            "svc #0",
+            in("x8") Syscall::ThreadSelf as u64,
+            inlateout("x0") 0_u64 => _,
+            inlateout("x1") 0_u64 => _,
+            inlateout("x2") 0_u64 => _,
+            inlateout("x3") 0_u64 => koid,
+            clobber_abi("C"),
+            options(nostack),
+        );
+    }
+    koid
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+pub fn process_self_koid() -> u64 {
+    syscall_full(Syscall::ThreadSelf, [0; 8])[3]
+}
+
+#[cfg(not(any(
+    all(target_arch = "aarch64", any(target_os = "none", target_os = "kumo")),
+    all(target_arch = "x86_64", target_os = "none")
+)))]
+pub fn process_self_koid() -> u64 {
+    0
 }
 
 /// j881: give up the CPU to the next ready thread at this priority (`ThreadYield`). For poll

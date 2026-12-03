@@ -1,0 +1,22 @@
+{
+  "files": {
+    "vendor/relibc/generic-rt/Cargo.toml": "3e80ffac172fc505ab198f583c990b6c92a9dae1b2991f116b4b8ae67a993e13",
+    "vendor/relibc/generic-rt/src/lib.rs": "c41443b690ffd1e272199e7ac028e19e60fc4fd322201326ce9a93e8ffa1e0c6",
+    "vendor/relibc/redox-rt/Cargo.toml": "c03392d440c605478be703db237644e060813ba64825888c12cbbc8398d2251d",
+    "vendor/relibc/redox-rt/src/arch/aarch64.rs": "10f04853fb83748fd20ed8bde56fb3c2e9ad7b097c04e1771477b5831c8118d2",
+    "vendor/relibc/redox-rt/src/arch/i686.rs": "36d7cb03391541c9849abd92f82850d600a22a71fc2f6be1172874e697c66a9c",
+    "vendor/relibc/redox-rt/src/arch/mod.rs": "d523ecbc5c6b9625789e0625eb45767917f4f64c478469096ca0dbd04cbb9e0d",
+    "vendor/relibc/redox-rt/src/arch/riscv64.rs": "81fe8fca526e9e33fbba63317caa0e4c6714f787e2c38e132df48cef9e66bab8",
+    "vendor/relibc/redox-rt/src/arch/x86_64.rs": "0c9a72837c90c8ab679568347a5d588b012681d4ef04f5881fcd704c0169c1bc",
+    "vendor/relibc/redox-rt/src/lib.rs": "6edfec4f283c904f9c0023081919d34483cd940af66cabed5c6fee5f95341299",
+    "vendor/relibc/redox-rt/src/proc.rs": "8813bf4cc60d09f3dc85d0dc6dbe2a1ea818ed9505d3ff17334f14c4adb8d125",
+    "vendor/relibc/redox-rt/src/signal.rs": "347e07330a76cc928234f80f2eeffc5cf3f83ebb73ce1b768c4673541f8fc549",
+    "vendor/relibc/redox-rt/src/sync.rs": "181d698e64b0c108135fca800a4005ac7391153f74f7262bb0c4f8655a2362ca",
+    "vendor/relibc/redox-rt/src/sys.rs": "131b305ff4574072b2381feb0df684b932e8bd30f103b9a0b758352075b1f7c1",
+    "vendor/relibc/redox-rt/src/thread.rs": "76943c82ae106ca15002687d3e839c8473dd332b2eac41e59703b23e2aab0a7d"
+  },
+  "license": "MIT",
+  "repository": "https://gitlab.redox-os.org/redox-os/relibc.git",
+  "revision": "5f6afb52692e62dae79154f4dbec2d0e79a07602",
+  "schema": 1
+}
