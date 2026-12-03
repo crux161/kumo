@@ -50,7 +50,7 @@
     },
     "process": {
       "acceptance": "Native C/Rust/no_std shared-context proof; parent/child identity, wait-any/reap-once and cleanup proofs.",
-      "gaps": "NR1a shares pid/parent/cwd only; child records, reaping and identity-overflow behavior remain to consolidate.",
+      "gaps": "NR1a/NR1b share pid/parent/cwd and process-record initialization; child records, reaping and identity-overflow behavior remain to consolidate.",
       "owner": "process.rs / native process service",
       "status": "partial"
     },
@@ -68,7 +68,7 @@
     },
     "startup_tls": {
       "acceptance": "Native std/no_std startup and same-state proofs, TLS isolation, initial context, malformed/missing startup record tests.",
-      "gaps": "Existing startup/TLS mostly in libc; common process record decoding, auxv and freestanding initialization remain to consolidate.",
+      "gaps": "Process-record codec/intake and context initialization are shared. Argv/env/FD startup, auxv, TLS and thread initialization still require common ownership and proofs.",
       "owner": "startup/thread runtime with relibc/std adapters",
       "status": "partial"
     },

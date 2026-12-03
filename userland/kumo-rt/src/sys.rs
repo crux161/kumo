@@ -1,8 +1,8 @@
-//J943_r09_001
 //J947_r13_001
 //J971_r37_019
 //J972_r38_002
 //J974_r41_001
+//J975_r42_001
 
 use kumo_abi::{Handle, Rights, Status, Syscall};
 
@@ -711,6 +711,7 @@ pub const STARTUP_TAG_SIGNAL: u8 = b's';
 /// tools on `PATH`. — PEREGRINE
 pub const STARTUP_TAG_BIN_FS: u8 = b'b';
 pub const STARTUP_TAG_BIN_FS_MOUNT: u8 = b'B';
+pub use crate::process::STARTUP_TAG_PROC;
 
 /// Explicit capabilities supplied to a newly started program. Each present field came
 /// from one transferred handle on the bootstrap channel; absent fields grant no authority.
@@ -726,6 +727,12 @@ pub struct Startup {
     pub tty: Option<Handle>,
     pub net: Option<Handle>,
     pub env: Option<Handle>,
+    /// Raw initial signal bits from the last valid process record; no signal engine implied.
+    pub process_signals: Option<crate::process::InitialSignals>,
+    /// Unsupported multibyte messages or unreadable/invalid process records consumed.
+    pub rejected: usize,
+    /// Intake ended on a transport error; the bootstrap and remaining queued grants close.
+    pub read_failed: bool,
 }
 
 impl Startup {
@@ -755,13 +762,30 @@ impl Startup {
 /// closed rather than becoming ambient authority.
 pub fn startup(bootstrap: Handle) -> Startup {
     let mut startup = Startup::default();
-    let mut tag = [0u8; 1];
+    // FD/alias startup messages have four bytes. Reading only one leaves those records
+    // queued on BufferTooSmall and previously made bare intake spin forever.
+    let mut tag = [0u8; 8];
     loop {
         let (n, raw_handle) = channel_read_with_handle(bootstrap, tag.as_mut_ptr(), tag.len());
-        if n == 0 {
+        if n == 0 || (n as i64) < 0 {
+            startup.read_failed = (n as i64) < 0;
+            // A failed/EOF read transfers no handle. Close the bootstrap below;
+            // dropping its queue releases grants that were never received.
             break;
         }
         if raw_handle == 0 {
+            continue;
+        }
+        if n != 1 {
+            startup.rejected += 1;
+            let _ = handle_close(Handle(raw_handle as u32));
+            continue;
+        }
+        if tag[0] == STARTUP_TAG_PROC {
+            match crate::process::take_startup_record(Handle(raw_handle as u32)) {
+                Ok(signals) => startup.process_signals = Some(signals),
+                Err(_) => startup.rejected += 1,
+            }
             continue;
         }
         if let Some(unused) = startup.install(tag[0], Handle(raw_handle as u32)) {
@@ -769,6 +793,10 @@ pub fn startup(bootstrap: Handle) -> Startup {
         }
     }
     let _ = handle_close(bootstrap);
+    // Explicit process-record cwd wins; bare programs without one start at the
+    // namespace root. Environment/argv decoding and signal delivery remain adapters.
+    let _ = crate::process::seed_working_directory_state(b"/");
+    crate::process::id();
     startup
 }
 

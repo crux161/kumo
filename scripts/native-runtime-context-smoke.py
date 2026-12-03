@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J974_r41_001
+#J975_r42_001
 """NR1a: one native process context across C, Rust std and bare kumo-rt.
 
 Build only against the supplied SDK. QEMU is the default; --target opi5 uses
@@ -18,11 +19,12 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 SYMBOLS = ["__kumo_rt_" + name + "_v1" for name in
-           ("process_id", "parent_id", "set_parent_id", "cwd_copy", "cwd_set")]
+           ("process_id", "parent_id", "set_parent_id", "cwd_copy", "cwd_set", "process_record_apply")]
 
 C_SOURCE = r'''#include <assert.h>
 #include <errno.h>
 #include <stdint.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +36,7 @@ extern uint64_t __kumo_rt_process_id_v1(uint64_t);
 extern uint64_t __kumo_rt_parent_id_v1(void);
 extern intptr_t __kumo_rt_cwd_copy_v1(unsigned char *,size_t);
 extern intptr_t __kumo_rt_cwd_set_v1(const unsigned char *,size_t,uint32_t);
+extern intptr_t __kumo_rt_process_record_apply_v1(const unsigned char *,size_t,uint64_t *);
 static uint64_t early_pid;
 static unsigned char early_cwd[255];
 static intptr_t early_len;
@@ -49,6 +52,8 @@ static void cwd_is(const char *want){
 int main(int argc,char **argv){
  assert(early_pid>1 && early_pid==(uint64_t)getpid());assert(early_len>0 && early_cwd[0]=='/');
  assert(__kumo_rt_parent_id_v1()==(uint64_t)getppid());
+ uint64_t invalid_signals[2]={77,88};assert(__kumo_rt_process_record_apply_v1(NULL,0,invalid_signals)==-4);
+ assert(invalid_signals[0]==77 && invalid_signals[1]==88);
  if(argc>1){
   assert(getppid()==atoi(argv[1]));cwd_is("/nr1/left");
   assert(early_len==9 && memcmp(early_cwd,"/nr1/left",9)==0);
@@ -69,6 +74,14 @@ int main(int argc,char **argv){
  assert(posix_spawn(&child,"/SMOKE.ELF",NULL,NULL,args,env)==0);
  assert(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==43);
  cwd_is("/nr1/left");assert(getpid()==(pid_t)early_pid);assert(access("/nr1/right/c-child",F_OK)==0);
+ sigset_t mask;sigemptyset(&mask);sigaddset(&mask,SIGUSR1);assert(signal(SIGUSR2,SIG_IGN)!=SIG_ERR);
+ posix_spawnattr_t attr;assert(posix_spawnattr_init(&attr)==0);assert(posix_spawnattr_setsigmask(&attr,&mask)==0);
+ assert(posix_spawnattr_setflags(&attr,POSIX_SPAWN_SETSIGMASK)==0);
+ char*bareargs[]={"/BARE.ELF",parent,NULL};
+ assert(posix_spawn(&child,"/BARE.ELF",NULL,&attr,bareargs,env)==0);posix_spawnattr_destroy(&attr);
+ assert(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==45);
+ cwd_is("/nr1/left");assert(getpid()==(pid_t)early_pid);
+ puts("NR1B C TO BARE STARTUP OK");
  puts("NR1A C CONTEXT OK");return 0;
 }
 '''
@@ -89,6 +102,8 @@ fn main(){
   fs::write("rust-child",b"child").unwrap();std::process::exit(44);
  }
  let pid=rt::id();let parent=rt::parent_id();
+ assert_eq!(rt::apply_process_record(&[0;rt::PROCESS_RECORD_BYTES]),Err(ContextError::InvalidRecord));
+ assert_eq!(rt::parent_id(),parent);assert_eq!(cwd(),early);
  fs::create_dir_all("/nr1/left").unwrap();fs::create_dir_all("/nr1/right").unwrap();
  env::set_current_dir("/nr1/left").unwrap();assert_eq!(cwd(),b"/nr1/left");
  rt::set_working_directory_state(b"/nr1/left/../right/.").unwrap();
@@ -117,19 +132,47 @@ fn main(){
 BARE_SOURCE = r'''#![no_std]
 #![no_main]
 use kumo_abi::Handle;
-use kumo_rt::{process as rt,process_exit,startup,channel_write,debug_write};
+use kumo_rt::{self as k,process as rt,process_exit,startup,channel_write,debug_write};
 kumo_rt::entry!(main);
+fn cwd_is(want:&[u8]){let mut b=[0;255];let n=rt::copy_working_directory(&mut b).unwrap();assert_eq!(&b[..n],want);}
+fn pair()->(Handle,Handle){let(a,b)=k::channel_create_pair();assert!(a!=u64::MAX&&b!=u64::MAX);(Handle(a as u32),Handle(b as u32))}
+fn post(to:Handle,tag:&[u8],handle:Handle){assert_eq!(k::channel_write_with_handle(to,tag.as_ptr(),tag.len(),handle),0);}
+fn record(parent:u64,path:&[u8])->[u8;rt::PROCESS_RECORD_BYTES]{let mut w=[0;rt::PROCESS_RECORD_BYTES];rt::encode_process_record(parent,path,rt::InitialSignals{mask:512,ignored:2048},&mut w).unwrap();w}
+fn post_record(to:Handle,wire:&[u8]){let h=k::vmo_create(wire.len() as u64);assert_ne!(h,u64::MAX);let h=Handle(h as u32);for(i,c)in wire.chunks(256).enumerate(){assert_eq!(k::vmo_write(h,(i*256)as u64,c.as_ptr(),c.len()),0);}post(to,&[k::STARTUP_TAG_PROC],h);}
+fn inject(){
+ let(send,receive)=pair();let(old_peer,old_out)=pair();let(new_peer,new_out)=pair();let(unknown_peer,unknown)=pair();let(bad_peer,bad)=pair();
+ post(send,b"o",old_out);post(send,b"o",new_out);post(send,&[b'?',1,2,3],unknown);
+ post_record(send,&record(123,b"/first"));let mut invalid=record(999,b"/invalid");invalid[8]=b'x';post_record(send,&invalid);
+ post(send,b"p",bad);post_record(send,&record(456,b"/last/./place/.."));assert_eq!(k::handle_close(send),0);
+ let got=startup(receive);assert!(!got.read_failed);assert_eq!(got.rejected,3);assert_eq!(rt::parent_id(),456);cwd_is(b"/last");
+ assert_eq!(got.process_signals,Some(rt::InitialSignals{mask:512,ignored:2048}));assert!(got.fs.is_none()&&got.cap0.is_none());
+ // Closed unknown, replaced and unreadable-record handles must release their peers.
+ for h in [old_peer,unknown_peer,bad_peer]{assert_ne!(k::channel_write(h,b"x".as_ptr(),1),0);assert_eq!(k::handle_close(h),0);}
+ assert_eq!(k::channel_write(new_peer,b"x".as_ptr(),1),0);assert_eq!(k::handle_close(got.stdout.unwrap()),0);assert_eq!(k::handle_close(new_peer),0);
+ // Oversized messages fail the read without transferring their attached handle.
+ // Closing the bootstrap must drop that queued grant and terminate intake.
+ let(send,receive)=pair();let(peer,queued)=pair();post(send,&[b'?';9],queued);assert_eq!(k::handle_close(send),0);
+ let failed=startup(receive);assert!(failed.read_failed);assert!(failed.process_signals.is_none());assert_eq!(rt::parent_id(),456);cwd_is(b"/last");
+ assert_ne!(k::channel_write(peer,b"x".as_ptr(),1),0);assert_eq!(k::handle_close(peer),0);
+}
 #[unsafe(no_mangle)]
 extern "C" fn main(h:u64,_a:u64,_b:u64,_c:u64,_d:u64,_e:u64,_f:u64,_g:u64)->!{
- let startup=startup(Handle(h as u32));assert!(rt::id()>1);let pid=rt::id();assert_eq!(rt::parent_id(),1);
- let mut buf=[0;255];assert_eq!(rt::copy_working_directory(&mut buf),Err(rt::ContextError::Uninitialized));
- rt::seed_working_directory_state(b"/bare/./initial").unwrap();rt::set_working_directory_state(b"/bare/initial/../final").unwrap();
- rt::seed_working_directory_state(b"/stale").unwrap();let n=rt::copy_working_directory(&mut buf).unwrap();assert_eq!(&buf[..n],b"/bare/final");
+ let launch=startup(Handle(h as u32));assert!(!launch.read_failed);assert!(rt::id()>1);let pid=rt::id();
+ if let Some(signals)=launch.process_signals{
+  assert_eq!(signals,rt::InitialSignals{mask:512,ignored:2048});cwd_is(b"/nr1/left");
+  let mut args=[0;256];let argv=launch.argv.unwrap();assert_eq!(k::vmo_read(argv,0,args.as_mut_ptr(),args.len()),0);assert_eq!(k::handle_close(argv),0);
+  let value=kumo_abi::unpack_argv(&args).nth(1).unwrap();let mut parent=0_u32;for b in value{assert!(b.is_ascii_digit());parent=parent*10+u32::from(*b-b'0');}assert_eq!(rt::parent_id(),parent);assert_ne!(parent,pid);
+  rt::set_working_directory_state(b"/bare-child-local").unwrap();
+  let msg=b"NR1B BARE SPAWN RECORD OK\n";if let Some(out)=launch.stdout{let _=channel_write(out,msg.as_ptr(),msg.len());}process_exit(45)
+ }
+ assert_eq!(rt::parent_id(),1);cwd_is(b"/");rt::seed_working_directory_state(b"/stale").unwrap();cwd_is(b"/");
+ for _ in 0..8{inject();assert_eq!(rt::id(),pid);}
+ let msg=b"NR1B BARE RECORD VALIDATION AND CAPABILITY CLEANUP OK\n";if let Some(out)=launch.stdout{let _=channel_write(out,msg.as_ptr(),msg.len());}else{debug_write(msg.as_ptr(),msg.len());}
+ rt::set_working_directory_state(b"/bare/initial/../final").unwrap();rt::seed_working_directory_state(b"/stale").unwrap();cwd_is(b"/bare/final");
  assert_eq!(rt::set_working_directory_state(b"relative"),Err(rt::ContextError::InvalidPath));
  let mut short=[b'!';1];assert_eq!(rt::copy_working_directory(&mut short),Err(rt::ContextError::BufferTooSmall));assert_eq!(short,[b'!';1]);
  rt::set_parent_id(27);assert_eq!(rt::parent_id(),27);assert_eq!(rt::id(),pid);
- let msg=b"NR1A BARE RUNTIME CONTEXT OK\n";
- if let Some(out)=startup.stdout{let _=channel_write(out,msg.as_ptr(),msg.len());}else{debug_write(msg.as_ptr(),msg.len());}
+ let msg=b"NR1A BARE RUNTIME CONTEXT OK\n";if let Some(out)=launch.stdout{let _=channel_write(out,msg.as_ptr(),msg.len());}else{debug_write(msg.as_ptr(),msg.len());}
  process_exit(0)
 }
 '''
@@ -203,7 +246,7 @@ def metal(sdk, programs, out, pxehost, timeout):
         raise RuntimeError("OPI5 proof requires tio and pxehost-kumo")
     for name, elf, _ in programs:
         run([sdk / "bin/nimbus-deploy", "--board", "opi5", "--netboot", out / (name + "-netboot"),
-             "--fs", elf], out / (name + "-deploy.log"))
+             "--fs", "--file", str(programs[2][1]) + ":/BARE.ELF", elf], out / (name + "-deploy.log"))
     log = out / "serial.log"
     pid = master = None
     results = {}
@@ -292,7 +335,7 @@ def main():
         for name, elf, marker in programs:
             log = out / (name + "-serial.log")
             with log.open("w") as output:
-                status = subprocess.run([str(sdk / "bin/nimbus-run"), "--fs", "--timeout", str(int(args.timeout)), str(elf)],
+                status = subprocess.run([str(sdk / "bin/nimbus-run"), "--fs", "--file", str(programs[2][1]) + ":/BARE.ELF", "--timeout", str(int(args.timeout)), str(elf)],
                                         stdout=output, stderr=subprocess.STDOUT)
             text = log.read_text(errors="replace")
             results[name] = {"status": status.returncode, "passed": status.returncode == 0 and marker in text and "TOWER" not in text}

@@ -1,7 +1,8 @@
 //J974_r41_001
+//J975_r42_001
 //! The process context owner. Compiled into native libc, or directly into bare runtime apps.
 //!
-//! This file and process_path.rs are staged verbatim by relibc-check.sh. A kumo-target
+//! This file, process_path.rs and process_record.rs are staged verbatim by relibc-check.sh. A kumo-target
 //! kumo-rt consumer imports the versioned C entry points instead of compiling a second owner.
 
 use core::cell::UnsafeCell;
@@ -10,6 +11,16 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[path = "process_path.rs"]
 mod path;
 pub use path::{normalize_path, CWD_CAPACITY};
+
+#[path = "process_record.rs"]
+// The PAL uses the full codec surface; bare owners only need decode/apply.
+#[allow(dead_code)]
+mod record;
+#[allow(unused_imports)]
+pub use record::{
+    decode_process_record, encode_process_record, take_process_record, InitialSignals,
+    PROCESS_RECORD_BYTES, STARTUP_TAG_PROC,
+};
 
 struct WorkingDirectory {
     bytes: [u8; CWD_CAPACITY],
@@ -111,9 +122,50 @@ impl ProcessContext {
         });
         0
     }
+
+    fn apply_record(&self, wire: &[u8]) -> Option<InitialSignals> {
+        let record = decode_process_record(wire)?;
+        let mut normalized = [0; CWD_CAPACITY];
+        let len = normalize_path(b"/", record.cwd, &mut normalized)?;
+        // Validate before publishing any state. Startup runs before application threads;
+        // the cwd lock also preserves the existing reader/writer memory-safety contract.
+        self.with_cwd(|cwd| {
+            cwd.bytes[..len].copy_from_slice(&normalized[..len]);
+            cwd.len = len;
+            self.parent.store(record.parent, Ordering::Release);
+        });
+        Some(record.signals)
+    }
 }
 
 static CONTEXT: ProcessContext = ProcessContext::new();
+
+/// Decode and commit a complete process record; invalid input changes no state/output.
+///
+/// # Safety
+/// wire denotes len readable bytes; signals denotes two writable, aligned u64s.
+/// Both ranges must be valid for this call and disjoint.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __kumo_rt_process_record_apply_v1(
+    wire: *const u8,
+    len: usize,
+    signals: *mut u64,
+) -> isize {
+    if len != PROCESS_RECORD_BYTES || wire.is_null() || signals.is_null() {
+        return record::INVALID_RECORD;
+    }
+    // SAFETY: the caller supplies the readable range required above.
+    let wire = unsafe { core::slice::from_raw_parts(wire, len) };
+    let Some(initial) = CONTEXT.apply_record(wire) else {
+        return record::INVALID_RECORD;
+    };
+    // SAFETY: the caller supplies two aligned, exclusively writable words.
+    unsafe {
+        signals.write(initial.mask);
+        signals.add(1).write(initial.ignored);
+    }
+    0
+}
 
 /// Query the cached POSIX pid, or initialize it from a nonzero process koid. Zero only queries.
 #[unsafe(no_mangle)]
@@ -178,6 +230,30 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::thread;
+
+    #[test]
+    fn startup_record_validation_precedes_parent_and_cwd_publication() {
+        let context = ProcessContext::new();
+        assert_eq!(context.id(42), 42);
+        let mut wire = [0; PROCESS_RECORD_BYTES];
+        let signals = InitialSignals {
+            mask: 0x1234,
+            ignored: 0x5678,
+        };
+        encode_process_record(123, b"/launch/./dir/..", signals, &mut wire).unwrap();
+        assert_eq!(context.apply_record(&wire), Some(signals));
+        assert_eq!(context.parent.load(Ordering::Acquire), 123);
+        let mut cwd = [0; CWD_CAPACITY];
+        let len = context.copy_cwd(&mut cwd) as usize;
+        assert_eq!(&cwd[..len], b"/launch");
+        wire[..8].copy_from_slice(&999_u64.to_le_bytes());
+        wire[8] = b'x';
+        assert_eq!(context.apply_record(&wire), None);
+        assert_eq!(context.parent.load(Ordering::Acquire), 123);
+        let len = context.copy_cwd(&mut cwd) as usize;
+        assert_eq!(&cwd[..len], b"/launch");
+        assert_eq!(context.id(77), 42);
+    }
 
     #[test]
     fn lazy_seed_cannot_overwrite_a_committed_directory() {

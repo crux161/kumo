@@ -1,8 +1,8 @@
-//J971_r37_019
 //J971_r37_020
 //J972_r38_002
 //J972_r38_003
 //J974_r41_001
+//J975_r42_001
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -170,7 +170,7 @@ const STARTUP_TAG_REDIRECT: u8 = b'r';
 /// J971_r37_001 (PLAN/028 NS1): relibc's process record, a read-only VMO holding
 /// `[parent pid u64 LE][cwd bytes]`. Only relibc's spawn sends it; any other child closes it
 /// as an unknown tag, and a process without it seeds its cwd from `PWD`. — TEAL
-const STARTUP_TAG_PROC: u8 = b'p';
+const STARTUP_TAG_PROC: u8 = runtime_process::STARTUP_TAG_PROC;
 const REDIRECT_OPEN: u8 = 1;
 const REDIRECT_DUP: u8 = 2;
 const REDIRECT_CLOSE: u8 = 3;
@@ -2155,11 +2155,10 @@ fn signal_mask() -> u64 {
 }
 
 fn proc_record(cwd: &[u8], mask: u64, ignored: u64) -> Option<u32> {
-    let mut wire = [0u8; 8 + VFS_MAX_PATH + 16];
-    wire[..8].copy_from_slice(&(self_pid() as u64).to_le_bytes());
-    wire[8..8 + cwd.len()].copy_from_slice(cwd);
-    wire[8 + VFS_MAX_PATH..16 + VFS_MAX_PATH].copy_from_slice(&mask.to_le_bytes());
-    wire[16 + VFS_MAX_PATH..].copy_from_slice(&ignored.to_le_bytes());
+    let mut wire = [0; runtime_process::PROCESS_RECORD_BYTES];
+    runtime_process::encode_process_record(
+        self_pid() as u64, cwd, runtime_process::InitialSignals { mask, ignored }, &mut wire,
+    )?;
     let vmo = vmo_create_raw(wire.len() as u64)?;
     for (index, chunk) in wire.chunks(256).enumerate() {
         if vmo_write(vmo, (index * 256) as u64, chunk.as_ptr(), chunk.len()) != 0 {
@@ -2172,28 +2171,20 @@ fn proc_record(cwd: &[u8], mask: u64, ignored: u64) -> Option<u32> {
 
 /// Take a STARTUP_TAG_PROC record: the parent's pid and our initial cwd.
 fn take_proc_record(vmo: u32) {
-    let mut wire = [0u8; 8 + VFS_MAX_PATH + 16];
-    let mut read = 0usize;
-    while read < wire.len() {
-        let take = (wire.len() - read).min(256);
-        // VmoRead returns a status, not a byte count, and caps each transfer at 256.
-        // The fixed zero-padded record also carries a 255-byte cwd in two reads. — KESTREL
-        if vmo_read(vmo, read as u64, wire[read..].as_mut_ptr(), take) != 0 {
-            close_handle(vmo);
-            return;
-        }
-        read += take;
-    }
-    close_handle(vmo);
-    if read >= 8 {
-        runtime_process::__kumo_rt_set_parent_id_v1(u64::from_le_bytes(wire[..8].try_into().unwrap()));
-        if read > 8 {
-            let path = &wire[8..8 + VFS_MAX_PATH];
-            let len = path.iter().position(|byte| *byte == 0).unwrap_or(path.len());
-            cwd_seed(&path[..len]);
-        }
-        let mask = u64::from_le_bytes(wire[8 + VFS_MAX_PATH..16 + VFS_MAX_PATH].try_into().unwrap());
-        let ignored = u64::from_le_bytes(wire[16 + VFS_MAX_PATH..].try_into().unwrap());
+    let Some(wire) = runtime_process::take_process_record(
+        vmo,
+        |vmo, offset, out| vmo_read(vmo, offset, out.as_mut_ptr(), out.len()) == 0,
+        close_handle,
+    ) else { return; };
+    let mut signals = [0; 2];
+    let status = unsafe {
+        runtime_process::__kumo_rt_process_record_apply_v1(wire.as_ptr(), wire.len(), signals.as_mut_ptr())
+    };
+    // A failed read or malformed record is ignored as a whole; it never publishes a
+    // partial parent/cwd/signal state, and its transferred VMO has already been closed.
+    if status == 0 {
+        let mask = signals[0];
+        let ignored = signals[1];
         let unblockable = (1 << (SIGKILL_NO - 1)) | (1 << (SIGSTOP_NO - 1));
         INITIAL_SIGNAL_MASK.store(mask & !unblockable, Ordering::Relaxed);
         ACTIVE_SIGNAL_MASK.store(mask & !unblockable, Ordering::Release);

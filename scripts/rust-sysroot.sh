@@ -3,6 +3,7 @@
 #J967_r32_001
 #J968_r34_005
 #J974_r41_001
+#J975_r42_001
 # SH0 (PLAN/022): build and install the pinned prebuilt sysroot for
 # aarch64-unknown-kumo from the same staged std build the image uses, and stamp it.
 #
@@ -141,6 +142,7 @@ for rel in (
     "scripts/relibc-check.sh",
     "userland/kumo-rt/src/process_state.rs",
     "userland/kumo-rt/src/process_path.rs",
+    "userland/kumo-rt/src/process_record.rs",
     "targets/aarch64-unknown-kumo.json",
     "toolchain/relibc/SOURCE.lock",
     "toolchain/relibc/kumo.patch",

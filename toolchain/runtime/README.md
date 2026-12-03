@@ -1,4 +1,4 @@
-# Native runtime: NR0 reference and NR1a process context
+# Native runtime: NR0 reference, NR1a context and NR1b launch records
 
 PLAN/030 and DESIGN/008 §1.3 require full native runtime parity with the role of
 redox-rt. The source pin and inventory here keep all reference configurations and
@@ -43,6 +43,29 @@ path/range. Cwd bytes exclude the trailing NUL. C adapters add their normal C AB
 behavior and errno mapping. Source/SDK pins bind the v1 bridge and consumers.
 No kernel ABI or startup wire format changes in NR1a.
 
+NR1b adds `process_record.rs`: the unchanged 279-byte process record (parent
+u64 LE, 255 cwd bytes, mask u64 LE, ignored u64 LE), its encoder/decoder, and
+bounded 256+23-byte reads with one close on success or read failure. Libc and
+bare runtime intake use that source. The v1 `process_record_apply` bridge
+validates before publishing parent/cwd or signal outputs; invalid records leave
+prior state intact and return -4. Empty/relative cwd and wrong byte lengths are
+invalid. Existing launchers emit valid absolute cwd; the maximum 255-byte path
+without a terminator remains accepted. Padding after a terminator stays ignored.
+
+Bare `startup` now consumes process records and exposes raw initial signal bits
+as `Startup.process_signals`. A missing record gives parent 1 and root cwd after
+startup. Environment/PWD decoding remains with libc; bare applications retain
+their env/argv capability ownership. Duplicate valid records use the last value;
+invalid records cannot overwrite a prior valid record. Signal filtering/delivery
+remains the adapter's responsibility. No bare signal engine is claimed.
+
+Bare intake reads up to eight bytes so unsupported four-byte FD records can be
+consumed and closed, rather than spinning on BufferTooSmall. `rejected` counts
+unsupported multibyte/invalid process records; `read_failed` marks a transport
+error. Known simple tags require exactly one byte. Unknown/replaced handles and
+the bootstrap close as before; a failed read transfers no handle, and closing the
+bootstrap drops remaining queued grants. FD installation is still a libc adapter.
+
 Libc startup publishes the process context after environment/TLS setup and
 before application code. An explicit startup cwd wins over the PWD fallback.
 State commits normalize absolute paths, reject invalid/oversized input without
@@ -69,6 +92,9 @@ and a bare no_std program from SDK sources. It checks state visibility in both
 directions, constructor-time initialization, normalized paths and relative I/O,
 invalid/short-buffer operations, concurrent readers/writers, child inheritance
 and isolation. The child deliberately receives a conflicting PWD fallback.
+The C parent also launches a bare child, checking parent/cwd/initial signal bits.
+Bare fixtures exercise invalid/duplicate records, unreadable record handles,
+replaced/unknown capabilities, oversized messages and eight rounds of cleanup.
 Symbol checks require one libc owner, no owner definitions in the kumo-target
 runtime archive, and a direct owner in the bare runtime archive. QEMU/metal
 results and failures remain in separate evidence directories.
@@ -80,8 +106,8 @@ crate or libc. OPI5 proof additionally needs the existing serial/PXE setup from
 
 ## Next ownership boundary
 
-Move the native startup/process record decoding and resource ownership into the
-shared runtime, then the coherent child-record/wait/signal-state boundary. Preserve
+Move the remaining argv/env/FD startup adapters and the coherent child-record/
+wait/signal-state boundary into the shared runtime. Preserve
 the existing hereditary grant, one-heap, descriptor alias and signal behaviors.
 Use the inventory to close each required operation with native evidence. Full
 NR0 contract closure also needs the concrete FD/delegation, exec commit and dump
