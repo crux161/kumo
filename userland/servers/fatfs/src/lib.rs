@@ -5,6 +5,7 @@
 //j929
 //J957_r23_001
 //J964_r30_001
+//J973_r39_001
 
 //! `fatfs` — the FAT-backed vfs handler core.
 //!
@@ -298,8 +299,10 @@ pub const SESSION_READ_WRITE: u8 = 1;
 /// Advisory locks the shared registry tracks at once.
 pub const MAX_LOCKS: usize = 8;
 /// Recorded synthetic permission modes the shared server tracks (SH3-d). FAT stores
-/// no modes; this soft state is what stat reports until a restart drops it.
-pub const MAX_MODES: usize = 8;
+/// no modes; this soft state is what stat reports until a restart drops it. J973_r39_001:
+/// 8 ran out under `install`/`chmod` in one uutils session; a record now dies with its
+/// file, so the table holds only live overrides. — TEAL
+pub const MAX_MODES: usize = 256;
 
 /// One advisory lock held through an open entry (SH3-c). The key is the entry's
 /// on-disk location: FAT has no stable inode, so a rename gives the file a new
@@ -633,9 +636,38 @@ pub fn dispatch_shared_bulk<R: SectorReader + SectorWriter, W: BulkWindow>(
         }
         Some(Request::ReadDir { path, start }) => read_dir(volume, io, path, start, reply),
         Some(Request::Mkdir { path }) => mkdir(volume, io, path, reply),
-        Some(Request::Unlink { path }) => unlink(volume, io, path, reply),
-        Some(Request::Rmdir { path }) => rmdir(volume, io, path, reply),
-        Some(Request::Rename { from, to }) => rename(volume, io, from, to, reply),
+        // J973_r39_001: a recorded mode is keyed by the entry's directory slot, which FAT
+        // reuses for the next name created there. It goes with its file, and moves with it.
+        Some(Request::Unlink { path }) => {
+            let location = entry_location(volume, io, path);
+            let n = unlink(volume, io, path, reply);
+            if reply[0] == VFS_OK {
+                location.map(|location| server.modes.clear(location));
+            }
+            n
+        }
+        Some(Request::Rmdir { path }) => {
+            let location = entry_location(volume, io, path);
+            let n = rmdir(volume, io, path, reply);
+            if reply[0] == VFS_OK {
+                location.map(|location| server.modes.clear(location));
+            }
+            n
+        }
+        Some(Request::Rename { from, to }) => {
+            let old = entry_location(volume, io, from);
+            let replaced = entry_location(volume, io, to);
+            let mode = old.and_then(|location| server.modes.get(location));
+            let n = rename(volume, io, from, to, reply);
+            if reply[0] == VFS_OK {
+                old.map(|location| server.modes.clear(location));
+                replaced.map(|location| server.modes.clear(location));
+                if let (Some(mode), Some(new)) = (mode, entry_location(volume, io, to)) {
+                    server.modes.set(new, mode);
+                }
+            }
+            n
+        }
         Some(Request::Stat { path }) => stat_with_modes(volume, io, &server.modes, path, reply),
         Some(Request::Lock { handle, operation }) => {
             lock_session(server, session, handle, operation, reply)
@@ -1231,6 +1263,17 @@ fn stat_with_modes<R: SectorReader + SectorWriter>(
             )
         }
     }
+}
+
+/// The directory slot naming `path`, the key synthetic modes and locks are kept under.
+fn entry_location<R: SectorReader + SectorWriter>(
+    volume: &FatVolume,
+    io: &mut R,
+    path: &[u8],
+) -> Option<DirLocation> {
+    volume
+        .resolve_path(io, path)
+        .and_then(|entry| entry.location)
 }
 
 /// Record a synthetic mode for `path` (SH3-d). The permissions bits are kept; the
@@ -2886,6 +2929,51 @@ mod tests {
             ),
             alloc::vec![VFS_ACCESS_DENIED]
         );
+    }
+
+    /// J973_r39_001: a recorded mode follows its file through a rename and is dropped with
+    /// it, so a reused directory slot never inherits it; more than eight files keep modes.
+    #[test]
+    fn chmod_records_move_with_rename_and_die_with_their_file() {
+        let (volume, mut disk) = writable();
+        let mut server = SharedServer::new();
+        let mut reply = [0u8; REPLY_BUF_BYTES];
+        let mut call = |server: &mut SharedServer, request: Request<'_>| {
+            shared_call(&volume, &mut disk, server, 0, &mut reply, request)
+        };
+        let live = |server: &SharedServer| server.modes.entries.iter().flatten().count();
+        assert_eq!(
+            call(&mut server, Request::chmod(b"/HELLO.TXT", 0o600)),
+            alloc::vec![VFS_OK]
+        );
+        assert_eq!(
+            call(&mut server, Request::rename(b"/HELLO.TXT", b"/MOVED.TXT")),
+            alloc::vec![VFS_OK]
+        );
+        let stat = call(&mut server, Request::stat(b"/MOVED.TXT"));
+        assert_eq!(kumo_vfs::parse_stat_reply(&stat).expect("stat").mode, 0o600);
+        assert_eq!(live(&server), 1);
+        assert_eq!(
+            call(&mut server, Request::unlink(b"/MOVED.TXT")),
+            alloc::vec![VFS_OK]
+        );
+        assert_eq!(live(&server), 0);
+        let names: [&[u8]; 12] = [
+            b"/D0", b"/D1", b"/D2", b"/D3", b"/D4", b"/D5", b"/D6", b"/D7", b"/D8", b"/D9", b"/DA",
+            b"/DB",
+        ];
+        for name in names {
+            assert_eq!(call(&mut server, Request::mkdir(name)), alloc::vec![VFS_OK]);
+            assert_eq!(
+                call(&mut server, Request::chmod(name, 0o700)),
+                alloc::vec![VFS_OK]
+            );
+        }
+        assert_eq!(live(&server), names.len());
+        for name in names {
+            assert_eq!(call(&mut server, Request::rmdir(name)), alloc::vec![VFS_OK]);
+        }
+        assert_eq!(live(&server), 0);
     }
 
     #[test]

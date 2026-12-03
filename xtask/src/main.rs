@@ -3,6 +3,7 @@
 //J968_r34_002
 //J971_r37_018
 //J972_r38_001
+//J973_r39_001
 
 use std::env;
 use std::fmt;
@@ -1417,6 +1418,16 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
             let sdk_smoke = build_sdk_smoke_image(&workspace_root()?)?;
             let kilo = build_kilo_image(&workspace_root()?)?;
             let brush = load_optional_brush_elf(&workspace_root()?)?;
+            let coreutils = load_optional_coreutils(&workspace_root()?)?;
+            let coreutils_paths: Vec<(String, &str)> = coreutils
+                .as_ref()
+                .map(|c| {
+                    c.utils
+                        .iter()
+                        .map(|u| (format!("/bin/{u}"), u.as_str()))
+                        .collect()
+                })
+                .unwrap_or_default();
             let autoexec = build_autoexec();
             let shadow = identity::shadow_file()?;
             // SH7-d2: the Linux tree the persona shim reads through its filesystem grant.
@@ -1430,12 +1441,25 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
                 .collect();
             linux_files.push(("/bin/m10-hello", persona_linux_hello.as_slice()));
             linux_files.push(("/bin/kilo", kilo.as_slice()));
-            linux_files.push(("/bin/ls", ls.as_slice()));
-            linux_files.push(("/bin/cat", cat.as_slice()));
+            // J973_r39_001 (PLAN/029): uutils, when built, owns the names it provides; the
+            // kumo-rt `ls`/`cat` stay only where it does not.
+            let from_uutils = |name: &str| coreutils_paths.iter().any(|(_, u)| *u == name);
+            if !from_uutils("ls") {
+                linux_files.push(("/bin/ls", ls.as_slice()));
+            }
+            if !from_uutils("cat") {
+                linux_files.push(("/bin/cat", cat.as_slice()));
+            }
             linux_files.push(("/bin/args", args.as_slice()));
             linux_files.push(("/bin/persona-linux-shim", persona_linux_shim.as_slice()));
             if let Some(brush_elf) = &brush {
                 linux_files.push(("/bin/brush", brush_elf.as_slice()));
+            }
+            if let Some(coreutils) = &coreutils {
+                linux_files.push((COREUTILS_PATH, coreutils.elf.as_slice()));
+                for (path, _) in &coreutils_paths {
+                    linux_files.push((path.as_str(), COREUTILS_STUB));
+                }
             }
             linux_files.push(("/etc/fileprobe.txt", fileprobe_txt.as_slice()));
             // SH7-d3a: the bulk-read probe's file.
@@ -2180,6 +2204,81 @@ fn load_optional_brush_elf(root: &Path) -> Result<Option<Vec<u8>>, String> {
     validate_aarch64_kernel_elf(&bytes)
         .map_err(|err| format!("validate KUMO_BRUSH_ELF {}: {err}", path.display()))?;
     Ok(Some(bytes))
+}
+
+/// J973_r39_001 (PLAN/029): where the uutils multicall binary lives in the RAM FAT image.
+/// `/initrd/bin` is the read-only mount every brush session (and its children) receives,
+/// whether `/` is that image or a RedoxFS root.
+const COREUTILS_PATH: &str = "/bin/coreutils";
+/// Each utility is a `#!` stub: relibc's spawn runs `/initrd/bin/coreutils /bin/<name> ...`
+/// and the multicall dispatches on the stub's file name. FAT has no symlinks.
+const COREUTILS_STUB: &[u8] = b"#!/initrd/bin/coreutils\n";
+
+/// The uutils multicall binary and the utility names compiled into it.
+struct Coreutils {
+    elf: Vec<u8>,
+    utils: Vec<String>,
+}
+
+/// PLAN/029: load `scripts/build-uutils.sh`'s output (`coreutils.elf` + `utils.txt`).
+/// - `KUMO_UUTILS_DIR=none` or `0`: omit (lean SDK boot images).
+/// - `KUMO_UUTILS_DIR=<dir>`: stage that directory's build; it must be complete.
+/// - Unset: stage `build/uutils/` when present; otherwise omit. — TEAL
+fn load_optional_coreutils(root: &Path) -> Result<Option<Coreutils>, String> {
+    let dir = match env::var("KUMO_UUTILS_DIR") {
+        Ok(value) if value == "none" || value == "0" => return Ok(None),
+        Ok(value) if !value.is_empty() => PathBuf::from(value),
+        Ok(_) | Err(env::VarError::NotPresent) => {
+            let default = root.join("build/uutils");
+            if default.join("coreutils.elf").is_file() {
+                default
+            } else {
+                return Ok(None);
+            }
+        }
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err("KUMO_UUTILS_DIR is not valid UTF-8".into());
+        }
+    };
+    let elf_path = dir.join("coreutils.elf");
+    let elf = fs::read(&elf_path)
+        .map_err(|err| format!("read KUMO_UUTILS_DIR {}: {err}", elf_path.display()))?;
+    validate_aarch64_kernel_elf(&elf)
+        .map_err(|err| format!("validate {}: {err}", elf_path.display()))?;
+    let list_path = dir.join("utils.txt");
+    let list = fs::read_to_string(&list_path)
+        .map_err(|err| format!("read {}: {err}", list_path.display()))?;
+    let utils =
+        parse_coreutils_list(&list).map_err(|err| format!("{}: {err}", list_path.display()))?;
+    Ok(Some(Coreutils { elf, utils }))
+}
+
+/// One utility name per line; each must be a plain file name.
+fn parse_coreutils_list(list: &str) -> Result<Vec<String>, String> {
+    let mut utils = Vec::new();
+    for name in list.lines() {
+        let plain = !name.is_empty()
+            && name.len() <= 64
+            && name != "."
+            && name != ".."
+            && name != "coreutils"
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && b != b'/' && b != b'\\');
+        if !plain {
+            return Err(format!("bad utility name {name:?}"));
+        }
+        if utils.iter().any(|u: &String| u.eq_ignore_ascii_case(name)) {
+            return Err(format!(
+                "duplicate utility name {name:?} (FAT is case-insensitive)"
+            ));
+        }
+        utils.push(name.to_owned());
+    }
+    if utils.is_empty() {
+        return Err("no utilities".into());
+    }
+    Ok(utils)
 }
 
 fn build_relibc_smoke_image(root: &Path) -> Result<Vec<u8>, String> {
@@ -4663,6 +4762,49 @@ mod fat32_image_tests {
             let want = format!("a-long-program-name-{i:02}");
             assert_eq!(names.iter().filter(|n| **n == want).count(), 1, "{want}");
         }
+    }
+
+    /// J973_r39_001 (PLAN/029): every uutils name, `[` and the 8.3-shaped ones included,
+    /// reads back as its `#!` stub beside the multicall binary.
+    #[test]
+    fn coreutils_stubs_read_back_by_name() {
+        let utils = super::parse_coreutils_list("[\nb2sum\nls\ntest\nwc\nsha512sum\n").unwrap();
+        let paths: Vec<String> = utils.iter().map(|u| format!("/bin/{u}")).collect();
+        let mut refs: Vec<(&str, &[u8])> = vec![(super::COREUTILS_PATH, b"\x7fELF-multicall")];
+        refs.extend(paths.iter().map(|p| (p.as_str(), super::COREUTILS_STUB)));
+        let mut disk = ImageDisk(build_fat32_image(&[], &refs));
+        let vol = FatVolume::mount(&mut disk).expect("mount");
+        for path in paths
+            .iter()
+            .map(String::as_str)
+            .chain([super::COREUTILS_PATH])
+        {
+            let entry = vol
+                .resolve_path(&mut disk, path.as_bytes())
+                .unwrap_or_else(|| panic!("resolve {path}"));
+            let mut out = vec![0u8; entry.size as usize];
+            assert_eq!(vol.read_file(&mut disk, &entry, &mut out), out.len());
+            let want: &[u8] = if path == super::COREUTILS_PATH {
+                b"\x7fELF-multicall"
+            } else {
+                super::COREUTILS_STUB
+            };
+            assert_eq!(out, want, "{path}");
+        }
+    }
+
+    #[test]
+    fn coreutils_list_rejects_unsafe_and_colliding_names() {
+        assert!(super::parse_coreutils_list("").is_err());
+        assert!(super::parse_coreutils_list("ls\n../x\n").is_err());
+        assert!(super::parse_coreutils_list("ls\n.\n").is_err());
+        assert!(super::parse_coreutils_list("ls\ncoreutils\n").is_err());
+        assert!(super::parse_coreutils_list("ls\nLS\n").is_err());
+        assert!(super::parse_coreutils_list("ls\nbad name\n").is_err());
+        assert_eq!(
+            super::parse_coreutils_list("ls\ncat").unwrap(),
+            ["ls", "cat"]
+        );
     }
 }
 

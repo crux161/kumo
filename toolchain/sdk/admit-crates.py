@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J971_r37_009
+#J973_r39_001
 """Package the fixed, checksum-pinned Linux/KUMO admissions; never alter consumers."""
 import hashlib
 import io
@@ -95,6 +96,12 @@ for pin in policy["crates"]:
             anchor = 'let os = var("CARGO_CFG_TARGET_OS").unwrap();'
             assert after.count(anchor) == 1
             after = after.replace(anchor, anchor + '\n    let os = if os == "kumo" { "linux".to_owned() } else { os };')
+        if name == "getrandom" and version.startswith("0.2.") and path == destination / "src/lib.rs":
+            # 0.2's Linux arm calls libc::syscall(SYS_getrandom), which relibc does not
+            # export. KUMO joins the getrandom(2) libc-function arm, selected first. — TEAL
+            anchor = '        target_os = "hurd",\n'
+            assert after.count(anchor) == 1
+            after = after.replace(anchor, anchor + '        target_os = "kumo",\n')
         if after != before:
             path.write_text(after)
             changes[path.relative_to(destination).as_posix()] = {

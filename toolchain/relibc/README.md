@@ -3,7 +3,16 @@
 <!-- j736 -->
 <!-- j738 -->
 <!-- j740 -->
+<!-- J973_r39_001 -->
 # KUMO relibc overlay
+
+PLAN/029 (uutils) adds the following. Spawn runs `#!` scripts: the interpreter is run as
+`interpreter [arg] script args...`, a `#!` line is read up to 256 bytes, and at most 4
+interpreters may be nested, as on Linux. `readlinkat` answers EINVAL ("not a link") for a
+path that exists, because KUMO has no symbolic links. `fpath` returns a file or directory
+descriptor's recorded path. Opening a directory with O_PATH gives a directory record, so
+`realpath` works. `lutimes` takes the `utimensat` path. `posix_fadvise` validates its
+arguments and then does nothing. `sethostname` answers EPERM. — TEAL, 2026-12-02 (J973_r39_001)
 
 G7m's static build-ID proof exposed upstream ELF typedefs with the wrong width:
 `Elf64_Word` and `Elf64_Sword` were 64 bits. The overlay makes them 32 bits;

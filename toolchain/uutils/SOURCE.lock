@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "journal": "J973_r39_001",
+  "repository": "https://github.com/uutils/coreutils",
+  "tag": "0.13.0",
+  "revision": "07b76df463390fd56856725201ae52df5df0a063",
+  "license": "MIT",
+  "features": [
+    "feat_common_core",
+    "chmod",
+    "du",
+    "env",
+    "hostname",
+    "install",
+    "kill",
+    "nproc",
+    "stat",
+    "sync"
+  ],
+  "binary": "coreutils",
+  "lock_pins": [
+    [
+      "nix@0.31.3",
+      "0.31.4"
+    ],
+    [
+      "errno",
+      "0.3.15"
+    ],
+    [
+      "mio",
+      "1.2.5"
+    ]
+  ],
+  "excluded": {
+    "df": "no mount table and no statfs over the VFS",
+    "more": "opens /dev/tty, which KUMO does not provide",
+    "nice": "getpriority/setpriority are not implemented",
+    "nohup": "execs in place; KUMO has no exec",
+    "timeout": "pre_exec hook (prctl) needs a native fork",
+    "uptime": "utmpx and getloadavg",
+    "whoami": "the passwd database is confined to Sora (F2)"
+  }
+}

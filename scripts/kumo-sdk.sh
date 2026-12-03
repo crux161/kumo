@@ -4,6 +4,7 @@
 #J972_r38_001
 #J973_r40_001
 #J974_r41_001
+#J973_r39_001
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -56,10 +57,10 @@ python3 "$ROOT/toolchain/cxx/build-libcxx.py" --sysroot "$RELIBC_SYSROOT" --out 
 # The runner is the program's only window: the payloads are always built at
 # KUMO_CONSOLE_LOGLEVEL=6 so the transcript carries the autoexec and program records.
 # A quiet image hid them once (J858) and cost a whole diagnostic cycle.
-# Force KUMO_BRUSH_ELF=none so an ambient build/brush/brush.elf never leaks into SDK payloads. — PEREGRINE
-( cd "$ROOT" && KUMO_BRUSH_ELF=none KUMO_CONSOLE_LOGLEVEL=6 cargo xtask image --arch aarch64 --hardware qemu-virt-aarch64 ) \
+# Force KUMO_BRUSH_ELF=none and KUMO_UUTILS_DIR=none so ambient build/brush and build/uutils outputs never leak into SDK payloads. — PEREGRINE, TEAL (J973_r39_001)
+( cd "$ROOT" && KUMO_BRUSH_ELF=none KUMO_UUTILS_DIR=none KUMO_CONSOLE_LOGLEVEL=6 cargo xtask image --arch aarch64 --hardware qemu-virt-aarch64 ) \
     || fail "qemu-virt image build failed"
-( cd "$ROOT" && KUMO_BRUSH_ELF=none KUMO_CONSOLE_LOGLEVEL=6 cargo xtask image --arch aarch64 --hardware orange-pi-5-plus ) \
+( cd "$ROOT" && KUMO_BRUSH_ELF=none KUMO_UUTILS_DIR=none KUMO_CONSOLE_LOGLEVEL=6 cargo xtask image --arch aarch64 --hardware orange-pi-5-plus ) \
     || fail "orange-pi-5-plus image build failed"
 
 rm -rf "$OUT"

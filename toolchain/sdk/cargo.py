@@ -2,6 +2,7 @@
 #J968_r34_005
 #J971_r37_009
 #J971_r37_016
+#J973_r39_001
 """Cargo integration for both `cargo ... --target ...` and `nimbus-cargo ...`."""
 import ast
 import json
@@ -49,6 +50,16 @@ def field(body, name):
     return string_value(match[1]) if match else None
 
 
+def workspace_members(root, pattern):
+    """Expand one `members` entry. `"."` (uutils) names the root itself; pathlib refuses it as a glob."""
+    parts = [part for part in pattern.split("/") if part not in ("", ".")]
+    if not parts:
+        return [root]
+    if not any(char in pattern for char in "*?["):
+        return [root.joinpath(*parts)]
+    return root.glob("/".join(parts))
+
+
 def consumer_manifests(cargo_args):
     manifest = None
     for index, arg in enumerate(cargo_args):
@@ -86,7 +97,7 @@ def consumer_manifests(cargo_args):
             if header == "[workspace]":
                 for array in re.findall(r"(?ms)^\s*(?:members|default-members)\s*=\s*\[(.*?)\]", body):
                     for token in re.findall(TOML_STRING, array):
-                        todo.extend(member / "Cargo.toml" for member in path.parent.glob(string_value(token)))
+                        todo.extend(member / "Cargo.toml" for member in workspace_members(path.parent, string_value(token)))
     return found
 
 

@@ -4,6 +4,7 @@
 <!-- J971_r37_010 -->
 <!-- J971_r37_016 -->
 <!-- J973_r40_001 -->
+<!-- J973_r39_001 -->
 
 The SDK targets `aarch64-unknown-kumo` on an Apple Silicon Mac. Install Python 3,
 Homebrew `llvm@22` and `lld@22` (`brew install llvm@22 lld@22`), and QEMU to run programs.
@@ -127,7 +128,8 @@ then lets lld apply the original strip/discard/retain options after verification
 Crates.io is available by default. `ADMISSIONS.json` lists the fixed source pins,
 checksums and cfg edits shipped as Cargo path patches: libc 0.2.191, nix 0.31.4/0.32.0
 and git 90c3b73 (0.31.3), rustix 1.1.6, mio 1.2.5, tokio 1.54.1, socket2 0.6.5,
-getrandom 0.4.2/0.4.3, errno 0.3.15, uzers 0.12.2 and rlimit 0.11.0.
+getrandom 0.2.17/0.4.2/0.4.3, errno 0.3.15, uzers 0.12.2 and rlimit 0.11.0.
+getrandom 0.2.17 calls relibc's `getrandom` function rather than a raw syscall.
 The admissions include Cargo target tables and build-script platform decisions.
 Other versions need a future SDK release; registry caches and consumer sources are
 never rewritten. The prebuilt std retains its internal libc 0.2.185 pin.
@@ -140,6 +142,7 @@ URL and revision, or a resolved package in Cargo.lock records that source. Unuse
 patch records do not activate it. Registry-only consumers can repeat `--locked`
 builds without an unrelated Git patch changing their lockfile. The wrapper also
 forwards SDK configuration after the `clippy` subcommand, before any `--` arguments.
+Workspace `members` may name the root itself (`"."`), as uutils does.
 
 For KUMO target compilations the SDK supplies `rustix_use_libc`,
 `mio_unsupported_force_waker_pipe` and `getrandom_backend="linux_getrandom"`.

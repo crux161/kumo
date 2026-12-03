@@ -76,6 +76,12 @@
       "sha256": "f35ee2729c56bb610f6dba436bf78135f728b7373bdffae2ec815b2d3eb98cc3"
     },
     {
+      "name": "getrandom",
+      "version": "0.2.17",
+      "source": "registry",
+      "sha256": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
+    },
+    {
       "name": "nix",
       "version": "0.31.3",
       "source": "git",

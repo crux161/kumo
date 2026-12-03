@@ -3,6 +3,7 @@
 //J972_r38_003
 //J974_r41_001
 //J975_r42_001
+//J973_r39_001
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -1350,6 +1351,37 @@ fn open_persona_linux_shim() -> Option<c_int> {
     None
 }
 
+/// J973_r39_001: the longest `#!` line read, as Linux's BINPRM_BUF_SIZE.
+const SHEBANG_MAX: usize = 256;
+/// J973_r39_001: interpreter hops allowed before ELOOP, as Linux's BINPRM_MAX_RECURSION.
+const SHEBANG_MAX_DEPTH: u8 = 4;
+
+/// J973_r39_001: split a `#!` line (the bytes after `#!`) into the interpreter path and its
+/// optional single argument, with Linux's rules: blanks around both are dropped, and the
+/// argument is everything after the interpreter, inner blanks included. `None` when the line
+/// has no newline inside `SHEBANG_MAX` or names no interpreter. Returned paths are owned and
+/// NUL-terminated for `CStr`.
+fn parse_shebang(line: &[u8]) -> Option<(alloc::vec::Vec<u8>, Option<alloc::vec::Vec<u8>>)> {
+    let blank = |b: &u8| *b == b' ' || *b == b'\t';
+    let end = line.iter().position(|&b| b == b'\n')?;
+    let line = &line[..end];
+    let start = line.iter().position(|b| !blank(b))?;
+    let line = &line[start..];
+    let split = line.iter().position(blank).unwrap_or(line.len());
+    let mut interpreter = line[..split].to_vec();
+    if interpreter.is_empty() || interpreter.contains(&0) {
+        return None;
+    }
+    interpreter.push(0);
+    let rest = &line[split..];
+    let argument = match (rest.iter().position(|b| !blank(b)), rest.iter().rposition(|b| !blank(b))) {
+        (Some(first), Some(last)) if !rest[first..=last].contains(&0) => Some(rest[first..=last].to_vec()),
+        (Some(_), Some(_)) => return None,
+        _ => None,
+    };
+    Some((interpreter, argument))
+}
+
 /// The kernel spawn pipeline, ported from Sora's loader (SH4): the ELF is read through
 /// THIS process's filesystem grant, staged into a child VMO, mapped into a fresh process,
 /// given a stack, and run asynchronously with one transferred bootstrap channel carrying
@@ -1366,8 +1398,27 @@ fn spawn_elf(
     mask: u64,
     ignored: u64,
 ) -> Result<pid_t> {
+    spawn_image(program, args, envs, stdio, redirects, inherited, cwd, mask, ignored, 0)
+}
+
+/// J973_r39_001: what `execve` does for a `#!` script on Linux, here because relibc's spawn
+/// is KUMO's exec. The interpreter runs as `interpreter [argument] program args[1..]`, read
+/// through the same filesystem grant; the script's own `argv[0]` is dropped. A script naming
+/// a script nests up to `SHEBANG_MAX_DEPTH` times. — TEAL
+fn spawn_image(
+    program: CStr,
+    args: &[&[u8]],
+    envs: &[&[u8]],
+    stdio: &[Option<(u8, u32)>; 3],
+    redirects: &[Redirect],
+    inherited: &[(u8, FdSlot, bool, bool)],
+    cwd: &[u8],
+    mask: u64,
+    ignored: u64,
+    depth: u8,
+) -> Result<pid_t> {
     use crate::header::{
-        errno::{E2BIG, EAGAIN, EINVAL, EIO, ENOEXEC, ENOMEM},
+        errno::{E2BIG, EAGAIN, EINVAL, EIO, ELOOP, ENOEXEC, ENOMEM},
         fcntl::{AT_FDCWD, O_RDONLY},
     };
 
@@ -1381,6 +1432,33 @@ fn spawn_elf(
     }
 
     let mut fd = Sys::openat(AT_FDCWD, program, O_RDONLY, 0)?;
+
+    let mut line = [0u8; SHEBANG_MAX];
+    let read = Sys::pread(fd, &mut line, 0);
+    if let Ok(n) = read
+        && n >= 2
+        && line[..2] == *b"#!"
+    {
+        let _ = Sys::close(fd);
+        if depth >= SHEBANG_MAX_DEPTH {
+            return Err(Errno(ELOOP));
+        }
+        let (interpreter, argument) = parse_shebang(&line[2..n]).ok_or(Errno(ENOEXEC))?;
+        let mut script_args: alloc::vec::Vec<&[u8]> = alloc::vec::Vec::with_capacity(args.len() + 2);
+        script_args.push(&interpreter[..interpreter.len() - 1]);
+        if let Some(argument) = argument.as_deref() {
+            script_args.push(argument);
+        }
+        script_args.push(program.to_bytes());
+        if args.len() > 1 {
+            script_args.extend_from_slice(&args[1..]);
+        }
+        let interpreter = CStr::from_bytes_with_nul(&interpreter).map_err(|_| Errno(ENOEXEC))?;
+        return spawn_image(
+            interpreter, &script_args, envs, stdio, redirects, inherited, cwd, mask, ignored,
+            depth + 1,
+        );
+    }
 
     let mut vmo = 0u32;
     let mut process = 0u32;
@@ -4345,8 +4423,20 @@ impl Pal for Sys {
         Err(unsupported())
     }
 
+    /// J973_r39_001: the normalized absolute path a file or directory descriptor was opened
+    /// at. With no symbolic links anywhere in KUMO's namespace that path is canonical, which
+    /// is all relibc's `realpath` (open O_PATH, then fpath) needs. — TEAL
     fn fpath(fildes: c_int, out: &mut [u8]) -> Result<usize> {
-        Err(unsupported())
+        use crate::header::errno::{EBADF, ENAMETOOLONG};
+        let (path, path_len) = match fd_slot(fildes).map(|slot| *slot) {
+            Some(FdSlot::File { path, path_len, .. }) | Some(FdSlot::Dir { path, path_len, .. }) => {
+                (path, usize::from(path_len))
+            }
+            _ => return Err(Errno(EBADF)),
+        };
+        let out = out.get_mut(..path_len).ok_or(Errno(ENAMETOOLONG))?;
+        out.copy_from_slice(&path[..path_len]);
+        Ok(path_len)
     }
 
     fn fsync(fildes: c_int) -> Result<()> {
@@ -4976,7 +5066,11 @@ impl Pal for Sys {
         // remove_dir_all passes — says 0x4000, so both are honored; 0x4000 is O_DIRECT
         // in relibc's numbering, which this volume cannot honor anyway (SH3-d2d).
         const O_DIRECTORY_COMPAT: c_int = 0x4000;
-        if oflag & (O_DIRECTORY | O_DIRECTORY_COMPAT) != 0 {
+        // J973_r39_001: O_PATH (`realpath`) opens a directory as the same path record; on a
+        // file it falls through to an ordinary read open below. — TEAL
+        const O_PATH: c_int = 0x20_0000;
+        let want_dir = oflag & (O_DIRECTORY | O_DIRECTORY_COMPAT) != 0;
+        if want_dir || oflag & O_PATH != 0 {
             if options != VFS_OPEN_READ {
                 return Err(Errno(EINVAL));
             }
@@ -5008,22 +5102,24 @@ impl Pal for Sys {
             if n < VFS_STAT_REPLY_LEN_V1 {
                 return Err(Errno(EIO));
             }
-            if stat_reply[1] != VFS_STAT_KIND_DIRECTORY {
+            if stat_reply[1] == VFS_STAT_KIND_DIRECTORY {
+                let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
+                let mut dir_path = [0u8; VFS_MAX_PATH];
+                dir_path[..path.len()].copy_from_slice(path);
+                if let Some(slot) = fd_slot(fildes) {
+                    *slot = FdSlot::Dir {
+                        path: dir_path,
+                        path_len: path.len() as u16,
+                        cursor: 0,
+                        ino: reply_id(&stat_reply, n, VFS_STAT_REPLY_LEN_V1),
+                    };
+                }
+                set_fd_cloexec(fildes, oflag & 0x80000 != 0);
+                return Ok(fildes);
+            }
+            if want_dir {
                 return Err(Errno(ENOTDIR));
             }
-            let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
-            let mut dir_path = [0u8; VFS_MAX_PATH];
-            dir_path[..path.len()].copy_from_slice(path);
-            if let Some(slot) = fd_slot(fildes) {
-                *slot = FdSlot::Dir {
-                    path: dir_path,
-                    path_len: path.len() as u16,
-                    cursor: 0,
-                    ino: reply_id(&stat_reply, n, VFS_STAT_REPLY_LEN_V1),
-                };
-            }
-            set_fd_cloexec(fildes, oflag & 0x80000 != 0);
-            return Ok(fildes);
         }
         if is_bin_fs_root(path) {
             return Err(Errno(EISDIR));
@@ -5294,8 +5390,14 @@ impl Pal for Sys {
         Ok(got)
     }
 
-    fn readlinkat(dirfd: c_int, pathname: CStr, out: &mut [u8]) -> Result<usize> {
-        Err(unsupported())
+    /// J973_r39_001: KUMO's filesystems hold no symbolic links, so a path that exists is
+    /// "not a link" (EINVAL), as POSIX says, and a missing one fails as `stat` does. ENOSYS
+    /// here broke every canonicalizing walk (`readlink -f`, `realpath`). — TEAL
+    fn readlinkat(dirfd: c_int, pathname: CStr, _out: &mut [u8]) -> Result<usize> {
+        use crate::header::{errno::EINVAL, fcntl::AT_SYMLINK_NOFOLLOW};
+        let mut st = stat::default();
+        Self::fstatat(dirfd, Some(pathname), Out::from_mut(&mut st), AT_SYMLINK_NOFOLLOW)?;
+        Err(Errno(EINVAL))
     }
 
     fn renameat2(

@@ -1,6 +1,7 @@
 //J971_r37_003
 //J971_r37_005
 //J971_r37_013
+//J973_r39_001
 //! Linux-facing libc entry points used by the admitted native shell dependencies.
 
 use crate::{
@@ -151,4 +152,62 @@ pub unsafe extern "C" fn posix_spawn_file_actions_addchdir_np(
     path: *const c_char,
 ) -> c_int {
     unsafe { crate::header::spawn::posix_spawn_file_actions_addchdir(actions, path) }
+}
+
+// J973_r39_001: uutils links these BSD/POSIX entry points. `lutimes` is `utimes` that does
+// not follow a final symlink; it takes the same `utimensat` path, so it fails exactly where
+// `utimes` does (today: ENOSYS, the VFS carries no timestamp write). — TEAL
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lutimes(
+    path: *const c_char,
+    times: *const crate::header::sys_select::timeval,
+) -> c_int {
+    use crate::{
+        c_str::CStr,
+        error::ResultExt,
+        header::{
+            fcntl::{AT_FDCWD, AT_SYMLINK_NOFOLLOW},
+            time::timespec,
+        },
+    };
+    if path.is_null() {
+        ERRNO.set(EFAULT);
+        return -1;
+    }
+    let path = unsafe { CStr::from_ptr(path) };
+    let spec = unsafe { times.as_ref() }.map(|_| unsafe {
+        [
+            timespec { tv_sec: (*times).tv_sec, tv_nsec: c_long::from((*times).tv_usec) * 1000 },
+            timespec {
+                tv_sec: (*times.add(1)).tv_sec,
+                tv_nsec: c_long::from((*times.add(1)).tv_usec) * 1000,
+            },
+        ]
+    });
+    let ptr = spec.as_ref().map_or(core::ptr::null(), |spec| spec.as_ptr());
+    unsafe { Sys::utimensat(AT_FDCWD, path, ptr, AT_SYMLINK_NOFOLLOW) }
+        .map(|()| 0)
+        .or_minus_one_errno()
+}
+
+/// POSIX lets `posix_fadvise` be advice only. KUMO keeps no page cache to steer, so a valid
+/// descriptor and advice succeed with no effect. Errors are returned, not stored in errno.
+#[unsafe(no_mangle)]
+pub extern "C" fn posix_fadvise(fd: c_int, _offset: off_t, len: off_t, advice: c_int) -> c_int {
+    use crate::header::{errno::EBADF, fcntl::F_GETFD};
+    if len < 0 || !(0..=5).contains(&advice) {
+        return EINVAL;
+    }
+    if Sys::fcntl(fd, F_GETFD, 0).is_err() {
+        return EBADF;
+    }
+    0
+}
+
+/// `hostname(1)` links the setter. Naming the machine is not a right any process holds on
+/// KUMO, so it is refused; reading the name (`gethostname`, `uname`) is unchanged. — TEAL
+#[unsafe(no_mangle)]
+pub extern "C" fn sethostname(_name: *const c_char, _len: size_t) -> c_int {
+    ERRNO.set(crate::header::errno::EPERM);
+    -1
 }
