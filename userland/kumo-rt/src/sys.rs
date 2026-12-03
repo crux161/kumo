@@ -731,7 +731,7 @@ pub struct Startup {
     pub process_signals: Option<crate::process::InitialSignals>,
     /// Unsupported multibyte messages or unreadable/invalid process records consumed.
     pub rejected: usize,
-    /// Intake ended on a transport error; the bootstrap and remaining queued grants close.
+    /// Intake ended on a negative transport result; other errors may collapse to EOF.
     pub read_failed: bool,
 }
 
@@ -762,12 +762,18 @@ impl Startup {
 /// closed rather than becoming ambient authority.
 pub fn startup(bootstrap: Handle) -> Startup {
     let mut startup = Startup::default();
-    // FD/alias startup messages have four bytes. Reading only one leaves those records
-    // queued on BufferTooSmall and previously made bare intake spin forever.
+    // FD/alias startup messages have four bytes. ChannelRead consumes/truncates to
+    // capacity; one byte could mistake a malformed multibyte tag for a simple grant.
     let mut tag = [0u8; 8];
     loop {
         let (n, raw_handle) = channel_read_with_handle(bootstrap, tag.as_mut_ptr(), tag.len());
         if n == 0 || (n as i64) < 0 {
+            if n == 0 && raw_handle != 0 {
+                // A zero-byte message may still transfer a capability. It is not EOF.
+                startup.rejected += 1;
+                let _ = handle_close(Handle(raw_handle as u32));
+                continue;
+            }
             startup.read_failed = (n as i64) < 0;
             // A failed/EOF read transfers no handle. Close the bootstrap below;
             // dropping its queue releases grants that were never received.

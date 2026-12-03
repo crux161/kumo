@@ -53,18 +53,22 @@ invalid. Existing launchers emit valid absolute cwd; the maximum 255-byte path
 without a terminator remains accepted. Padding after a terminator stays ignored.
 
 Bare `startup` now consumes process records and exposes raw initial signal bits
-as `Startup.process_signals`. A missing record gives parent 1 and root cwd after
-startup. Environment/PWD decoding remains with libc; bare applications retain
+as `Startup.process_signals`. A fresh process without a record defaults to parent
+1 and root cwd; repeated intake never resets an already committed cwd/parent. Environment/PWD decoding remains with libc; bare applications retain
 their env/argv capability ownership. Duplicate valid records use the last value;
 invalid records cannot overwrite a prior valid record. Signal filtering/delivery
 remains the adapter's responsibility. No bare signal engine is claimed.
 
-Bare intake reads up to eight bytes so unsupported four-byte FD records can be
-consumed and closed, rather than spinning on BufferTooSmall. `rejected` counts
-unsupported multibyte/invalid process records; `read_failed` marks a transport
-error. Known simple tags require exactly one byte. Unknown/replaced handles and
-the bootstrap close as before; a failed read transfers no handle, and closing the
-bootstrap drops remaining queued grants. FD installation is still a libc adapter.
+Bare intake reads up to eight bytes so unsupported four-byte FD records and
+malformed simple tags are recognized as multibyte and closed. ChannelRead consumes
+and truncates to capacity; a one-byte buffer lost that framing distinction.
+`rejected` counts unsupported multibyte/invalid process records. `read_failed`
+marks a negative transport result; the current ChannelRead ABI also collapses
+some failures to EOF, which this slice does not change. Known simple tags require exactly one byte. Unknown/replaced handles and
+the bootstrap close as before; zero-byte messages with transferred handles are
+closed and consumed, while EOF has no handle. A failed read transfers no handle;
+closing the bootstrap drops remaining queued grants. FD installation remains a
+libc adapter.
 
 Libc startup publishes the process context after environment/TLS setup and
 before application code. An explicit startup cwd wins over the PWD fallback.

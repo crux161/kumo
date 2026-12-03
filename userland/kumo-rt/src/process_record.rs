@@ -131,7 +131,9 @@ mod tests {
             assert!(decode_process_record(&wire[..len]).is_none());
         }
         assert!(decode_process_record(&[0; PROCESS_RECORD_BYTES + 1]).is_none());
-        for bad in [&b"relative"[..], b"", b"/bad\0tail", &[b'x'; 256]] {
+        let mut long = [b'x'; 256];
+        long[0] = b'/';
+        for bad in [&b"relative"[..], b"", b"/bad\0tail", &long] {
             let kept = wire;
             assert_eq!(
                 encode_process_record(

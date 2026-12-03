@@ -77,7 +77,7 @@ int main(int argc,char **argv){
  sigset_t mask;sigemptyset(&mask);sigaddset(&mask,SIGUSR1);assert(signal(SIGUSR2,SIG_IGN)!=SIG_ERR);
  posix_spawnattr_t attr;assert(posix_spawnattr_init(&attr)==0);assert(posix_spawnattr_setsigmask(&attr,&mask)==0);
  assert(posix_spawnattr_setflags(&attr,POSIX_SPAWN_SETSIGMASK)==0);
- char*bareargs[]={"/BARE.ELF",parent,NULL};
+ char*bareargs[]={"/BARE.ELF","from-c",parent,NULL};
  assert(posix_spawn(&child,"/BARE.ELF",NULL,&attr,bareargs,env)==0);posix_spawnattr_destroy(&attr);
  assert(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==45);
  cwd_is("/nr1/left");assert(getpid()==(pid_t)early_pid);
@@ -140,32 +140,33 @@ fn post(to:Handle,tag:&[u8],handle:Handle){assert_eq!(k::channel_write_with_hand
 fn record(parent:u64,path:&[u8])->[u8;rt::PROCESS_RECORD_BYTES]{let mut w=[0;rt::PROCESS_RECORD_BYTES];rt::encode_process_record(parent,path,rt::InitialSignals{mask:512,ignored:2048},&mut w).unwrap();w}
 fn post_record(to:Handle,wire:&[u8]){let h=k::vmo_create(wire.len() as u64);assert_ne!(h,u64::MAX);let h=Handle(h as u32);for(i,c)in wire.chunks(256).enumerate(){assert_eq!(k::vmo_write(h,(i*256)as u64,c.as_ptr(),c.len()),0);}post(to,&[k::STARTUP_TAG_PROC],h);}
 fn inject(){
- let(send,receive)=pair();let(old_peer,old_out)=pair();let(new_peer,new_out)=pair();let(unknown_peer,unknown)=pair();let(bad_peer,bad)=pair();
- post(send,b"o",old_out);post(send,b"o",new_out);post(send,&[b'?',1,2,3],unknown);
+ let(send,receive)=pair();let(old_peer,old_out)=pair();let(new_peer,new_out)=pair();let(unknown_peer,unknown)=pair();let(bad_peer,bad)=pair();let(zero_peer,zero)=pair();
+ post(send,b"o",old_out);post(send,b"o",new_out);post(send,&[b'o',1,2,3],unknown);
  post_record(send,&record(123,b"/first"));let mut invalid=record(999,b"/invalid");invalid[8]=b'x';post_record(send,&invalid);
- post(send,b"p",bad);post_record(send,&record(456,b"/last/./place/.."));assert_eq!(k::handle_close(send),0);
- let got=startup(receive);assert!(!got.read_failed);assert_eq!(got.rejected,3);assert_eq!(rt::parent_id(),456);cwd_is(b"/last");
+ post(send,b"p",bad);post(send,&b"x"[..0],zero);post_record(send,&record(456,b"/last/./place/.."));assert_eq!(k::handle_close(send),0);
+ let got=startup(receive);assert!(!got.read_failed);assert_eq!(got.rejected,4);assert_eq!(rt::parent_id(),456);cwd_is(b"/last");
  assert_eq!(got.process_signals,Some(rt::InitialSignals{mask:512,ignored:2048}));assert!(got.fs.is_none()&&got.cap0.is_none());
  // Closed unknown, replaced and unreadable-record handles must release their peers.
- for h in [old_peer,unknown_peer,bad_peer]{assert_ne!(k::channel_write(h,b"x".as_ptr(),1),0);assert_eq!(k::handle_close(h),0);}
+ for h in [old_peer,unknown_peer,bad_peer,zero_peer]{assert_ne!(k::channel_write(h,b"x".as_ptr(),1),0);assert_eq!(k::handle_close(h),0);}
  assert_eq!(k::channel_write(new_peer,b"x".as_ptr(),1),0);assert_eq!(k::handle_close(got.stdout.unwrap()),0);assert_eq!(k::handle_close(new_peer),0);
- // Oversized messages fail the read without transferring their attached handle.
- // Closing the bootstrap must drop that queued grant and terminate intake.
+ // ChannelRead consumes/truncates an oversized message to the buffer size.
+ // Reject it as multibyte and close the transferred capability.
  let(send,receive)=pair();let(peer,queued)=pair();post(send,&[b'?';9],queued);assert_eq!(k::handle_close(send),0);
- let failed=startup(receive);assert!(failed.read_failed);assert!(failed.process_signals.is_none());assert_eq!(rt::parent_id(),456);cwd_is(b"/last");
+ let failed=startup(receive);assert!(!failed.read_failed);assert_eq!(failed.rejected,1);assert!(failed.process_signals.is_none());assert_eq!(rt::parent_id(),456);cwd_is(b"/last");
  assert_ne!(k::channel_write(peer,b"x".as_ptr(),1),0);assert_eq!(k::handle_close(peer),0);
 }
 #[unsafe(no_mangle)]
 extern "C" fn main(h:u64,_a:u64,_b:u64,_c:u64,_d:u64,_e:u64,_f:u64,_g:u64)->!{
  let launch=startup(Handle(h as u32));assert!(!launch.read_failed);assert!(rt::id()>1);let pid=rt::id();
- if let Some(signals)=launch.process_signals{
-  assert_eq!(signals,rt::InitialSignals{mask:512,ignored:2048});cwd_is(b"/nr1/left");
-  let mut args=[0;256];let argv=launch.argv.unwrap();assert_eq!(k::vmo_read(argv,0,args.as_mut_ptr(),args.len()),0);assert_eq!(k::handle_close(argv),0);
-  let value=kumo_abi::unpack_argv(&args).nth(1).unwrap();let mut parent=0_u32;for b in value{assert!(b.is_ascii_digit());parent=parent*10+u32::from(*b-b'0');}assert_eq!(rt::parent_id(),parent);assert_ne!(parent,pid);
+ let mut args=[0;256];if let Some(argv)=launch.argv{assert_eq!(k::vmo_read(argv,0,args.as_mut_ptr(),args.len()),0);assert_eq!(k::handle_close(argv),0);}
+ if kumo_abi::unpack_argv(&args).nth(1)==Some(&b"from-c"[..]){
+  assert_eq!(launch.process_signals,Some(rt::InitialSignals{mask:512,ignored:2048}));cwd_is(b"/nr1/left");
+  let value=kumo_abi::unpack_argv(&args).nth(2).unwrap();let mut parent=0_u32;for b in value{assert!(b.is_ascii_digit());parent=parent*10+u32::from(*b-b'0');}assert_eq!(rt::parent_id(),parent);assert_ne!(parent,pid);
   rt::set_working_directory_state(b"/bare-child-local").unwrap();
   let msg=b"NR1B BARE SPAWN RECORD OK\n";if let Some(out)=launch.stdout{let _=channel_write(out,msg.as_ptr(),msg.len());}process_exit(45)
  }
- assert_eq!(rt::parent_id(),1);cwd_is(b"/");rt::seed_working_directory_state(b"/stale").unwrap();cwd_is(b"/");
+ if let Some(signals)=launch.process_signals{assert_eq!(signals,rt::InitialSignals{mask:0,ignored:0});}assert_ne!(rt::parent_id(),pid);cwd_is(b"/");rt::seed_working_directory_state(b"/stale").unwrap();cwd_is(b"/");
+ let parent=rt::parent_id();let(send,receive)=pair();assert_eq!(k::handle_close(send),0);let empty=startup(receive);assert!(!empty.read_failed);assert!(empty.process_signals.is_none());assert_eq!(rt::parent_id(),parent);cwd_is(b"/");
  for _ in 0..8{inject();assert_eq!(rt::id(),pid);}
  let msg=b"NR1B BARE RECORD VALIDATION AND CAPABILITY CLEANUP OK\n";if let Some(out)=launch.stdout{let _=channel_write(out,msg.as_ptr(),msg.len());}else{debug_write(msg.as_ptr(),msg.len());}
  rt::set_working_directory_state(b"/bare/initial/../final").unwrap();rt::seed_working_directory_state(b"/stale").unwrap();cwd_is(b"/bare/final");
@@ -343,8 +344,8 @@ def main():
     report = {"target": args.target, "programs": results, "passed": len(results) == 3 and all(r["passed"] for r in results.values())}
     (out / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     if not report["passed"]:
-        raise SystemExit("NR1A CONTEXT FAIL: " + str(out))
-    print("NR1A NATIVE SHARED CONTEXT OK (" + args.target + ")")
+        raise SystemExit("NR1A/NR1B CONTEXT FAIL: " + str(out))
+    print("NR1A/NR1B NATIVE SHARED CONTEXT OK (" + args.target + ")")
 
 
 if __name__ == "__main__":
