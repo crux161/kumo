@@ -1,9 +1,9 @@
 #!/bin/sh
-#J970_r36_001
 #J971_r37_009
 #J971_r37_018
 #J972_r38_001
 #J973_r40_001
+#J974_r41_001
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -188,6 +188,9 @@ global-allocator = []
 
 [lib]
 path = "src/lib.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("kumo"))'] }
 EOF
 
 # N6: online is the default; --offline uses this pinned registry closure.

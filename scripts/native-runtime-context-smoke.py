@@ -177,9 +177,16 @@ def check_owners(sdk, programs, out):
     for name, path, count in paths:
         found = defined_symbols(path)
         counts = {symbol: found[symbol] for symbol in SYMBOLS}
-        # Bare/link GC may discard uncalled bridge entries. The owner archive proves
-        # their definitions; executable symbols must never have duplicate definitions.
-        ok = all(n <= 1 for n in counts.values()) if name == "bare" else all(n == count for n in counts.values())
+        # Link GC/inlining may discard unused bridge entries (e.g. the parent setter).
+        # Archives prove ownership for all entries. C/std executable calls must bind
+        # exactly one owner; bare code may inline its direct owner calls entirely.
+        if name in ("c", "rust"):
+            ok = all(n <= 1 if symbol == "__kumo_rt_set_parent_id_v1" else n == 1
+                     for symbol, n in counts.items())
+        elif name == "bare":
+            ok = all(n <= 1 for n in counts.values())
+        else:
+            ok = all(n == count for n in counts.values())
         reports.append({"name": name, "path": str(path), "definitions": counts, "passed": ok})
     (out / "owners.json").write_text(json.dumps(reports, indent=2) + "\n")
     assert all(report["passed"] for report in reports), "context owner symbol check failed"
@@ -241,7 +248,10 @@ def metal(sdk, programs, out, pxehost, timeout):
                 break
     finally:
         if pid:
-            os.kill(pid, 15)
+            try:
+                os.kill(pid, 15)
+            except ProcessLookupError:
+                pass
         if master is not None:
             os.close(master)
     return results

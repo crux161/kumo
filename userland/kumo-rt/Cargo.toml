@@ -20,3 +20,6 @@ global-allocator = []
 
 [lib]
 path = "src/lib.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("kumo"))'] }

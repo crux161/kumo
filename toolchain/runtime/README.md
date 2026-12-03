@@ -14,6 +14,7 @@ syntax. It is a source coverage check, not a type checker or behavioral proof.
 
 ```sh
 python3 toolchain/runtime/inventory.py
+python3 -m unittest discover -s toolchain/runtime -p test_inventory.py
 ```
 
 The reference includes both proc feature configurations and all four reference
@@ -54,6 +55,28 @@ remain explicit parity gaps. FD tables, process creation/reaping, signal state,
 thread/TLS management, fork/exec state repair and dump production have not yet
 moved. Future fork must repair the copied context lock and reset the child's
 identity; copying this state alone is not an implementation of fork.
+
+## Native context proof
+
+```sh
+python3 scripts/native-runtime-context-smoke.py --sdk /path/to/sdk --out /new/evidence
+# With the board connected, the same programs via the installed SDK deploy/status tools:
+python3 scripts/native-runtime-context-smoke.py --sdk /path/to/sdk --out /new/metal-evidence --target opi5
+```
+
+The proof builds a standalone C program, a mixed Rust std/libc/kumo-rt program,
+and a bare no_std program from SDK sources. It checks state visibility in both
+directions, constructor-time initialization, normalized paths and relative I/O,
+invalid/short-buffer operations, concurrent readers/writers, child inheritance
+and isolation. The child deliberately receives a conflicting PWD fallback.
+Symbol checks require one libc owner, no owner definitions in the kumo-target
+runtime archive, and a direct owner in the bare runtime archive. QEMU/metal
+results and failures remain in separate evidence directories.
+
+In addition to the SDK's normal prerequisites, the bare proof uses the installed
+stable Rust `aarch64-unknown-none` core/alloc target. It does not use a repository
+crate or libc. OPI5 proof additionally needs the existing serial/PXE setup from
+`scripts/metal-sh3e.py`. A missing device is not a passed metal gate.
 
 ## Next ownership boundary
 
