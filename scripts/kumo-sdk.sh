@@ -1,9 +1,9 @@
 #!/bin/sh
-#J968_r34_007
 #J970_r36_001
 #J971_r37_009
 #J971_r37_018
 #J972_r38_001
+#J973_r40_001
 # SH1 (PLAN/022): assemble kumo-sdk/ (the Athanor) from the built artifacts. The SDK is
 # self-contained and relocatable: every wrapper computes its root from its own path, the
 # runtime crates ship as sources with generated manifests, and the registry closure is
@@ -220,6 +220,15 @@ python3 "$ROOT/toolchain/sdk/admit-crates.py" "$ROOT" "$OUT"
 cp -R "$ROOT/toolchain/sdk/examples/hello-deps" "$OUT/examples/"
 
 # ---- wrappers (self-relative; never bake absolute SDK paths) ----
+cp "$ROOT/toolchain/sdk/sdk.py" "$OUT/libexec/nimbus-sdk"
+cat > "$OUT/bin/nimbus-sdk" <<'EOF'
+#!/bin/sh
+set -eu
+SDK="$(cd "$(dirname "$0")/.." && pwd)"
+exec python3 "$SDK/libexec/nimbus-sdk" "$@"
+EOF
+chmod +x "$OUT/bin/nimbus-sdk"
+ln -s nimbus-sdk "$OUT/bin/kumo-sdk"
 # J968_r34_004 (T9, N2, N7): normal compiler arguments, pinned host tools, final names.
 cp "$ROOT/toolchain/sdk/compiler.py" "$OUT/libexec/nimbus-compiler"
 mkdir -p "$OUT/share/cmake" "$OUT/share/meson" "$OUT/lib/pkgconfig"

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J968_r34_007
+#J973_r40_001
 """Record the actual pinned tools' Mach-O deployment floors; never guess a minimum OS."""
 import json
 from pathlib import Path
@@ -25,7 +26,7 @@ result = {"architecture": "arm64", "os": "macOS", "minimum_macos": minimum,
           "pinned_tool_deployment_floors": floors,
           "tested_macos": subprocess.check_output(["/usr/bin/sw_vers", "-productVersion"], text=True).strip(),
           "llvm": "Homebrew llvm@22 and lld@22 (major 22, versioned keg paths)",
-          "rust": "rustup nightly-2026-06-22", "python": ">=3.11 for assembly; Python 3 for consuming",
+          "rust": "rustup nightly-2026-06-22", "python": ">=3.11 for assembly; >=3.9 for consuming",
           "runner": "QEMU >=11 with EDK2 AArch64 firmware"}
 Path(sys.argv[1]).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
 print(f"nimbus: declared macOS minimum {minimum}, measured from pinned tool executables")

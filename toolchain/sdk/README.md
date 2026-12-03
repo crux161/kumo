@@ -3,6 +3,7 @@
 <!-- J971_r37_009 -->
 <!-- J971_r37_010 -->
 <!-- J971_r37_016 -->
+<!-- J973_r40_001 -->
 
 The SDK targets `aarch64-unknown-kumo` on an Apple Silicon Mac. Install Python 3,
 Homebrew `llvm@22` and `lld@22` (`brew install llvm@22 lld@22`), and QEMU to run programs.
@@ -24,6 +25,32 @@ macOS's own `tar` unpacks the `.tar.xz` with no extra tool, and macOS's `/usr/bi
 is enough to run the SDK's Python drivers. The SDK is relocatable: any directory works, and
 nothing outside it is written at install time. `NIMBUS-SDK.json` lists every installed
 file's size, mode and sha256.
+
+Inspect an installation and check its prerequisites before building:
+
+```sh
+"$SDK/bin/nimbus-sdk" info
+"$SDK/bin/nimbus-sdk" doctor
+"$SDK/bin/nimbus-sdk" doctor --components c       # C/C++ only; Rust and QEMU are optional
+"$SDK/bin/nimbus-sdk" doctor --components rust    # C/C++ tools plus the pinned Rust toolchain
+"$SDK/bin/nimbus-sdk" doctor --components runner  # QEMU and firmware only
+"$SDK/bin/nimbus-sdk" doctor --json
+```
+
+`kumo-sdk` is an alias for the same command. `info --json` reports the SDK version,
+ABI, target, toolchain and host requirements. `doctor` checks every file and symlink
+listed in the manifest, required component files, Apple Silicon/macOS compatibility,
+and the selected tools. Its exit status is 1 if a required check fails, otherwise 0.
+Missing optional CMake/Meson/Ninja/pkg-config integrations are warnings. Diagnostics
+include repair commands, but never install tools, fetch dependencies, build programs
+or boot QEMU. The check uses the runner's firmware lookup, including
+`KUMO_QEMU_FIRMWARE`. Python 3.9 or newer runs the diagnostics; Rust needs only the
+minimal pinned toolchain, without rust-src.
+
+Integrity checks compare the installed files with the manifest's sizes, modes,
+sha256 values and symlink targets. Extra files, such as your example build outputs,
+are allowed. This checks consistency with the manifest; detached release-signature
+verification and publication remain subsequent SDK4 work.
 
 The compiler drivers accept normal clang arguments, including separate compilation,
 dependency files, response files, objects, archives, `-I`, `-D`, and `-o`:
