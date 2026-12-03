@@ -4,6 +4,7 @@
 #J968_r34_001
 #J974_r41_001
 #J975_r42_001
+#J976_r43_001
 # Build KUMO's out-of-tree relibc platform and its I-a3 C smoke without touching the
 # pinned upstream checkout. Installed headers remain absent.
 set -eu
@@ -111,6 +112,7 @@ cp -R "$TOOL/overlay/." "$stage/"
 mkdir -p "$stage/src/platform/kumo-runtime"
 cp "$ROOT/userland/kumo-rt/src/process_state.rs" "$ROOT/userland/kumo-rt/src/process_path.rs" \
     "$ROOT/userland/kumo-rt/src/process_record.rs" \
+    "$ROOT/userland/kumo-rt/src/process_signal.rs" "$ROOT/userland/kumo-rt/src/process_child.rs" \
     "$stage/src/platform/kumo-runtime/"
 stage_rel="${stage#"$ROOT"/}"
 git -C "$ROOT" apply --directory="$stage_rel" "$TOOL/kumo.patch"

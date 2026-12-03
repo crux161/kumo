@@ -14,7 +14,7 @@
     },
     "descriptors": {
       "acceptance": "Duplicate/close and shared-offset tests, cross-process locks, pipes/sockets, unlinked files and narrowed delegation.",
-      "gaps": "Existing libc FD table not yet shared runtime ownership; fork requires shared open descriptions and unlink/rename survival across processes.",
+      "gaps": "Existing libc FD table not yet shared runtime ownership and not synchronized: concurrent descriptor calls can claim one slot (NR1c serializes posix_spawn only); fork requires shared open descriptions and unlink/rename survival across processes.",
       "owner": "descriptor runtime / VFS and IPC services",
       "status": "partial"
     },
@@ -50,7 +50,7 @@
     },
     "process": {
       "acceptance": "Native C/Rust/no_std shared-context proof; parent/child identity, wait-any/reap-once and cleanup proofs.",
-      "gaps": "NR1a/NR1b share pid/parent/cwd and process-record initialization; child records, reaping and identity-overflow behavior remain to consolidate.",
+      "gaps": "NR1a/NR1b share pid/parent/cwd and process-record initialization; NR1c shares the locked child registry, reap-once wait selection and wait-status encoding. Identity overflow, registry handle lifetime under concurrent reaping, zombie signaling and process-group waits remain open.",
       "owner": "process.rs / native process service",
       "status": "partial"
     },
@@ -62,7 +62,7 @@
     },
     "signals": {
       "acceptance": "NR4 per-thread masks, pending sets, SA flags, alternate stack, synchronous waits, SIGCHLD and fork/exec transitions.",
-      "gaps": "Native helper-thread and synchronous-fault paths are partial; thread context/return, pending queues and reference flags need completion.",
+      "gaps": "NR1c shares the process-wide disposition table, pending set and initial/gating masks (sigpending is real); native helper-thread and synchronous-fault delivery paths are partial; thread-directed pending sets, signal waits, thread context/return, queued real-time signals and reference flags need completion.",
       "owner": "signal runtime / process service / architecture backends",
       "status": "partial"
     },

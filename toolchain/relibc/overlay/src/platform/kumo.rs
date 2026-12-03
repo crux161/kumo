@@ -5,6 +5,7 @@
 //J975_r42_001
 //J973_r39_001
 //J973_r39_002
+//J976_r43_001
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -53,6 +54,55 @@ pub struct Sys;
 #[path = "kumo-runtime/process_state.rs"]
 mod runtime_process;
 use runtime_process::normalize_path;
+use runtime_process::{child::ChildView, signal::SignalAction};
+
+// ---- J976_r43_001 (NR1c): adapters over kumo-rt's signal state and child registry. ----
+// libc keeps the mechanics (kernel waits, handles, the handler thread, fault entry and
+// per-thread masks); the state itself has one owner, reached through its v1 entries. — TEAL
+
+fn rt_signal_action(sig: usize) -> SignalAction {
+    let mut old = SignalAction::default();
+    let _ = unsafe {
+        runtime_process::__kumo_rt_signal_action_v1(sig as u32, core::ptr::null(), &mut old)
+    };
+    old
+}
+
+fn rt_signal_handler(sig: usize) -> usize {
+    rt_signal_action(sig).handler as usize
+}
+
+fn rt_set_signal_action(sig: usize, action: SignalAction) -> bool {
+    unsafe {
+        runtime_process::__kumo_rt_signal_action_v1(sig as u32, &action, core::ptr::null_mut())
+            == 0
+    }
+}
+
+fn rt_signal_dispositions() -> (u64, u64) {
+    let mut out = [0u64; 2];
+    let _ = unsafe { runtime_process::__kumo_rt_signal_dispositions_v1(out.as_mut_ptr()) };
+    (out[0], out[1])
+}
+
+fn rt_child_view(pid: i64) -> Option<ChildView> {
+    let mut view = ChildView::default();
+    (unsafe { runtime_process::__kumo_rt_child_view_v1(pid, &mut view) } == 0).then_some(view)
+}
+
+/// Call `each` with a snapshot of every live child, in registry order.
+fn rt_for_each_live_child(mut each: impl FnMut(ChildView)) {
+    let mut cursor = 0usize;
+    loop {
+        let mut view = ChildView::default();
+        let next = unsafe { runtime_process::__kumo_rt_child_live_v1(cursor, &mut view) };
+        if next <= 0 {
+            return;
+        }
+        each(view);
+        cursor = next as usize;
+    }
+}
 
 const SYSCALL_HANDLE_CLOSE: u64 = 0;
 const SYSCALL_CHANNEL_WRITE: u64 = 4;
@@ -115,7 +165,7 @@ const PERSONA_STACK_SIZE: u64 = 0x4_0000;
 const CHILD_STACK_TOP: u64 = 0x1001_0000;
 const DEFAULT_CHILD_STACK: u64 = 0x4000;
 const MAX_CHILD_STACK: u64 = 8 * 1024 * 1024;
-const MAX_CHILDREN: usize = 16;
+const MAX_CHILDREN: usize = runtime_process::child::MAX_CHILDREN;
 const PT_LOAD: u32 = 1;
 const PT_INTERP: u32 = 3;
 const PT_GNU_STACK: u32 = 0x6474_E551;
@@ -689,16 +739,13 @@ const SS_DISABLE_FLAG: c_int = 2;
 const MIN_SIGNAL_STACK: usize = 5120;
 /// A process that ended by a signal exits with this bit plus the signal number; `waitpid`
 /// reports it as WIFSIGNALED/WTERMSIG. The kernel carries the code untouched.
-const SIGNALED_EXIT: u64 = 0x100;
+const SIGNALED_EXIT: u64 = runtime_process::child::SIGNALED_EXIT;
 const STATUS_PEER_CLOSED: i32 = -6;
+const _: [(); SIG_COUNT] = [(); runtime_process::signal::SIGNAL_SLOTS];
 
-/// Process-wide dispositions: 0 = SIG_DFL, 1 = SIG_IGN, otherwise the handler address.
-static SIG_HANDLER: [core::sync::atomic::AtomicUsize; SIG_COUNT] =
-    [const { core::sync::atomic::AtomicUsize::new(0) }; SIG_COUNT];
-static SIG_FLAGS: [core::sync::atomic::AtomicUsize; SIG_COUNT] =
-    [const { core::sync::atomic::AtomicUsize::new(0) }; SIG_COUNT];
-static SIG_MASK: [core::sync::atomic::AtomicU64; SIG_COUNT] =
-    [const { core::sync::atomic::AtomicU64::new(0) }; SIG_COUNT];
+// J976_r43_001: process-wide dispositions (0 = SIG_DFL, 1 = SIG_IGN, otherwise the
+// handler address), the pending set and the initial/gating masks now live in kumo-rt's
+// signal state; see the rt_signal_* adapters above.
 
 /// This thread's alternate signal stack (`sigaltstack`), or a zero base when none.
 #[thread_local]
@@ -708,10 +755,7 @@ static ALT_STACK_SIZE: core::cell::Cell<usize> = core::cell::Cell::new(0);
 /// This thread's blocked-signal mask (`sigprocmask`), bit `sig - 1`.
 #[thread_local]
 static SIGNAL_MASK: core::cell::Cell<Option<u64>> = core::cell::Cell::new(None);
-static INITIAL_SIGNAL_MASK: AtomicU64 = AtomicU64::new(0);
-static ACTIVE_SIGNAL_MASK: AtomicU64 = AtomicU64::new(0);
 static MAIN_SIGNAL_THREAD: AtomicU64 = AtomicU64::new(0);
-static PENDING_SIGNALS: AtomicU64 = AtomicU64::new(0);
 
 core::arch::global_asm!(
     ".text",
@@ -758,7 +802,7 @@ fn on_alt_stack() -> bool {
 fn refresh_fault_registration() {
     let caught = [SIGSEGV_NO, SIGBUS_NO, SIGILL_NO]
         .iter()
-        .any(|&sig| SIG_HANDLER[sig].load(Ordering::Acquire) > 1);
+        .any(|&sig| rt_signal_handler(sig) > 1);
     let entry = if caught { signal_entry_address() } else { 0 };
     let base = ALT_STACK_BASE.get();
     let (base, size) = if entry != 0 && base != 0 {
@@ -791,15 +835,18 @@ fn ignored_by_default(sig: usize) -> bool {
 
 /// Run `sig`'s disposition synchronously on this thread (`raise`, SIGPIPE).
 fn run_disposition(sig: usize) {
-    match SIG_HANDLER[sig].load(Ordering::Acquire) {
+    // NR1c: one owner step reads the action and resets a one-shot handler, so concurrent
+    // deliveries cannot both run an SA_RESETHAND handler.
+    let mut action = SignalAction::default();
+    if unsafe { runtime_process::__kumo_rt_signal_deliverable_v1(sig as u32, &mut action) } != 0 {
+        return;
+    }
+    match action.handler as usize {
         0 if ignored_by_default(sig) => {}
         0 => exit_signaled(sig),
         1 => {}
         handler => {
-            let flags = SIG_FLAGS[sig].load(Ordering::Acquire);
-            if flags & SA_RESETHAND_FLAG != 0 {
-                SIG_HANDLER[sig].store(0, Ordering::Release);
-            }
+            let flags = action.flags as usize;
             if flags & SA_SIGINFO_FLAG != 0 {
                 let mut info = [0u64; 16];
                 info[0] = sig as u64; // si_signo; si_errno 0; si_code SI_USER (0)
@@ -836,7 +883,6 @@ fn broken_pipe() -> Errno {
 
 const SIGNAL_MSG_MASKS: u8 = b'M';
 const SIGNAL_MSG_SIGNAL: u8 = b'S';
-const SA_RESETHAND_FLAG: usize = 0x8000_0000;
 static SIGNAL_THREAD_STARTED: AtomicU32 = AtomicU32::new(0);
 static SIGNAL_REPORTED: [core::sync::atomic::AtomicU64; 2] =
     [const { core::sync::atomic::AtomicU64::new(u64::MAX) }; 2];
@@ -851,20 +897,18 @@ fn is_async_signal(sig: usize) -> bool {
 
 /// This process's (caught, ignored) asynchronous-signal masks, bit `sig - 1`.
 fn async_masks() -> (u64, u64) {
-    let (mut caught, mut ignored) = (0u64, 0u64);
+    let mut asynchronous = 0u64;
     for sig in 1..SIG_COUNT {
-        if !is_async_signal(sig) {
-            continue;
-        }
-        match SIG_HANDLER[sig].load(Ordering::Acquire) {
-            0 => {}
-            1 => ignored |= 1 << (sig - 1),
-            _ => caught |= 1 << (sig - 1),
+        if is_async_signal(sig) {
+            asynchronous |= 1 << (sig - 1);
         }
     }
+    let (caught, ignored) = rt_signal_dispositions();
+    let (mut caught, ignored) = (caught & asynchronous, ignored & asynchronous);
     // The compatibility signal thread queues a signal masked by the initial thread;
     // report it as handled so the spawner does not apply its default kill. — KESTREL
-    caught |= ACTIVE_SIGNAL_MASK.load(Ordering::Acquire) & !ignored;
+    caught |= runtime_process::__kumo_rt_signal_mask_v1(runtime_process::signal::MASK_ACTIVE, 0)
+        & !ignored;
     caught &= !(1 << (SIGKILL_NO - 1) | 1 << (SIGSTOP_NO - 1) | 1 << (SIGSEGV_NO - 1) | 1 << (SIGBUS_NO - 1) | 1 << (SIGILL_NO - 1));
     (caught, ignored)
 }
@@ -881,10 +925,10 @@ pub fn init_spawn_signals() {
 
 fn drain_pending_signals() {
     loop {
-        let old = PENDING_SIGNALS.load(Ordering::Acquire);
-        let ready = old & !ACTIVE_SIGNAL_MASK.load(Ordering::Acquire);
+        // NR1c: the owner removes exactly the signals the gating mask allows, once.
+        let ready =
+            runtime_process::__kumo_rt_signal_pending_v1(runtime_process::signal::PENDING_TAKE_READY, 0);
         if ready == 0 { return; }
-        if PENDING_SIGNALS.compare_exchange(old, old & !ready, Ordering::AcqRel, Ordering::Acquire).is_err() { continue; }
         for sig in 1..SIG_COUNT {
             if ready & (1 << (sig - 1)) != 0 { run_disposition(sig); }
         }
@@ -949,64 +993,67 @@ extern "C" fn signal_thread_main(_arg: *mut c_void) -> *mut c_void {
         if message[2] != 0 {
             forward_to_children(sig);
         }
-        PENDING_SIGNALS.fetch_or(1 << (sig - 1), Ordering::AcqRel);
+        let _ = runtime_process::__kumo_rt_signal_pending_v1(
+            runtime_process::signal::PENDING_RAISE,
+            1 << (sig - 1),
+        );
         drain_pending_signals();
     }
 }
 
-/// Fold every masks report the child sent since the last look into its slot.
-fn child_signal_sync(slot: &mut ChildSlot) {
-    if slot.signal == 0 {
+/// Fold every masks report the child sent since the last look into `child` and into its
+/// registry entry (NR1c). A child reaped meanwhile just keeps its final view.
+fn child_signal_sync(child: &mut ChildView) {
+    if child.signal == 0 {
         return;
     }
     let mut message = [0u8; 32];
+    let mut changed = false;
     loop {
-        let n = channel_read_bytes_nonblock(slot.signal, &mut message);
+        let n = channel_read_bytes_nonblock(child.signal as u32, &mut message);
         if n == 0 || n == u64::MAX || n as u32 as i32 == KUMO_SHOULD_WAIT {
-            return;
+            break;
         }
         if n as usize >= 17 && message[0] == SIGNAL_MSG_MASKS {
-            slot.caught = u64::from_le_bytes(message[1..9].try_into().unwrap());
-            slot.ignored = u64::from_le_bytes(message[9..17].try_into().unwrap());
+            child.caught = u64::from_le_bytes(message[1..9].try_into().unwrap());
+            child.ignored = u64::from_le_bytes(message[9..17].try_into().unwrap());
+            changed = true;
         }
+    }
+    if changed {
+        let _ = runtime_process::__kumo_rt_child_set_dispositions_v1(
+            child.pid as i64,
+            child.caught,
+            child.ignored,
+        );
     }
 }
 
 /// Deliver `sig` to one live child (and, for a group, its spawn tree). Returns the kernel
 /// status of a default-action kill, or 0.
-fn signal_child(slot: &mut ChildSlot, sig: usize, group: bool) -> u64 {
-    child_signal_sync(slot);
+fn signal_child(child: &mut ChildView, sig: usize, group: bool) -> u64 {
+    child_signal_sync(child);
     let bit = 1u64 << (sig - 1);
-    if sig != SIGKILL_NO && slot.caught & bit != 0 {
+    if sig != SIGKILL_NO && child.caught & bit != 0 {
         let message = [SIGNAL_MSG_SIGNAL, sig as u8, u8::from(group)];
-        if channel_write_bytes(slot.signal, &message) == 0 {
+        if channel_write_bytes(child.signal as u32, &message) == 0 {
             return 0;
         }
         // Nobody reads any more: fall through to the default.
     }
-    if sig != SIGKILL_NO && (slot.ignored & bit != 0 || ignored_by_default(sig)) {
+    if sig != SIGKILL_NO && (child.ignored & bit != 0 || ignored_by_default(sig)) {
         // Recorded limit: an ignoring member does not pass a group signal on to the
         // processes it spawned.
         return 0;
     }
-    process_kill_signaled(slot.process, sig, group)
+    process_kill_signaled(child.process as u32, sig, group)
 }
 
 /// A group signal reached this process: pass it on to every live child's tree first.
 fn forward_to_children(sig: usize) {
-    for index in 0..MAX_CHILDREN {
-        let slot = unsafe {
-            (&raw mut CHILD_TABLE)
-                .cast::<Option<ChildSlot>>()
-                .add(index)
-                .as_mut()
-        };
-        if let Some(Some(slot)) = slot {
-            if matches!(slot.state, ChildState::Live) {
-                let _ = signal_child(slot, sig, true);
-            }
-        }
-    }
+    rt_for_each_live_child(|mut child| {
+        let _ = signal_child(&mut child, sig, true);
+    });
 }
 
 /// Where the kernel's fault redirect lands (via `__relibc_kumo_signal_entry`), on the
@@ -1025,7 +1072,9 @@ unsafe extern "C" fn __relibc_kumo_signal_deliver(
     sp: u64,
 ) -> ! {
     let sig = (signo as usize).min(SIG_COUNT - 1);
-    let handler = SIG_HANDLER[sig].load(Ordering::Acquire);
+    // NR1c: lock-free atomic reads from the owner, so this stays usable after a bad stack.
+    let action = rt_signal_action(sig);
+    let handler = action.handler as usize;
     if handler > 1 {
         let code: u64 = match sig {
             SIGSEGV_NO => match esr & 0x3c {
@@ -1049,7 +1098,7 @@ unsafe extern "C" fn __relibc_kumo_signal_deliver(
         };
         context[4] = ALT_STACK_SIZE.get() as u64;
         let _ = (pc, sp);
-        if SIG_FLAGS[sig].load(Ordering::Acquire) & SA_SIGINFO_FLAG != 0 {
+        if action.flags as usize & SA_SIGINFO_FLAG != 0 {
             let handler: extern "C" fn(c_int, *mut c_void, *mut c_void) =
                 unsafe { core::mem::transmute(handler) };
             handler(
@@ -1062,7 +1111,7 @@ unsafe extern "C" fn __relibc_kumo_signal_deliver(
             handler(sig as c_int);
         }
     }
-    SIG_HANDLER[sig].store(0, Ordering::Release);
+    let _ = rt_set_signal_action(sig, SignalAction::default());
     exit_signaled(sig)
 }
 
@@ -1911,7 +1960,16 @@ fn spawn_image(
         close_handle(vmo);
         vmo = 0;
 
-        let Some(pid) = child_alloc(process, koid, signal_end, mask, ignored) else {
+        // NR1c: the shared registry records the child. Its pid is its process koid (D3a),
+        // and a masked initial signal is reported as caught until the child says otherwise.
+        let registered = runtime_process::__kumo_rt_child_register_v1(
+            koid,
+            u64::from(process),
+            u64::from(signal_end),
+            mask & !ignored,
+            ignored,
+        );
+        let Some(pid) = c_int::try_from(registered).ok().filter(|pid| *pid > 0) else {
             let _ = process_kill_raw(process);
             return Err(Errno(EAGAIN));
         };
@@ -2113,6 +2171,8 @@ fn channel_read_bytes_nonblock(channel: u32, buf: &mut [u8]) -> u64 {
 /// P2a proof saw hundreds of wrong stats and reads in 8 threads x 200 rounds). The lock is
 /// relibc's futex mutex, so a waiter sleeps while the holder is blocked on the server. — TEAL
 static VFS_CALL_LOCK: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
+/// J976_r43_001 (NR1c): serializes `Sys::spawn`; see its use there.
+static SPAWN_LOCK: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 
 fn vfs_call(request: &[u8], reply: &mut [u8]) -> Result<usize> {
     vfs_call_on(FS_HANDLE.load(Ordering::Relaxed), request, reply)
@@ -2250,7 +2310,9 @@ fn self_pid() -> pid_t {
 
 /// The record a spawned child takes as STARTUP_TAG_PROC: our pid and the child's cwd.
 fn signal_mask() -> u64 {
-    SIGNAL_MASK.get().unwrap_or_else(|| INITIAL_SIGNAL_MASK.load(Ordering::Relaxed))
+    SIGNAL_MASK.get().unwrap_or_else(|| {
+        runtime_process::__kumo_rt_signal_mask_v1(runtime_process::signal::MASK_INITIAL, 0)
+    })
 }
 
 fn proc_record(cwd: &[u8], mask: u64, ignored: u64) -> Option<u32> {
@@ -2282,16 +2344,9 @@ fn take_proc_record(vmo: u32) {
     // A failed read or malformed record is ignored as a whole; it never publishes a
     // partial parent/cwd/signal state, and its transferred VMO has already been closed.
     if status == 0 {
-        let mask = signals[0];
-        let ignored = signals[1];
-        let unblockable = (1 << (SIGKILL_NO - 1)) | (1 << (SIGSTOP_NO - 1));
-        INITIAL_SIGNAL_MASK.store(mask & !unblockable, Ordering::Relaxed);
-        ACTIVE_SIGNAL_MASK.store(mask & !unblockable, Ordering::Release);
-        for sig in 1..SIG_COUNT {
-            if ignored & (1 << (sig - 1)) != 0 && !matches!(sig, SIGKILL_NO | SIGSTOP_NO) {
-                SIG_HANDLER[sig].store(1, Ordering::Relaxed);
-            }
-        }
+        // NR1c: the owner commits the initial and gating masks and the SIG_IGN set, and
+        // drops SIGKILL/SIGSTOP from both, as bare startup does.
+        let _ = runtime_process::__kumo_rt_signal_startup_v1(signals[0], signals[1]);
     }
 }
 
@@ -2805,13 +2860,12 @@ fn wait_any_terminated() -> Result<()> {
     let port = port_create_raw().ok_or(Errno(EIO))?;
     let mut bound = [0u32; MAX_CHILDREN]; let mut n = 0;
     let mut failed = false;
-    for i in 0..MAX_CHILDREN {
-        let slot = unsafe { *(&raw const CHILD_TABLE).cast::<Option<ChildSlot>>().add(i) };
-        if let Some(child) = slot.filter(|c| matches!(c.state, ChildState::Live)) {
-            if port_bind_raw(port, child.process) != 0 { failed = true; break; }
-            bound[n] = child.process; n += 1;
-        }
-    }
+    rt_for_each_live_child(|child| {
+        if failed || n == MAX_CHILDREN { return; }
+        let process = child.process as u32;
+        if port_bind_raw(port, process) != 0 { failed = true; return; }
+        bound[n] = process; n += 1;
+    });
     let woke = !failed && n > 0 && port_wait_raw(port) != 0;
     for &handle in &bound[..n] { let _ = port_unbind_raw(port, handle); }
     close_handle(port);
@@ -2838,87 +2892,10 @@ fn fd_alloc_from(min: c_int) -> Option<c_int> {
     None
 }
 
-/// A spawned child (SH4): the retained process handle and the process koid `ProcessWait`
-/// reports for it, or the collected exit code once reaped.
-#[derive(Clone, Copy)]
-enum ChildState {
-    Live,
-    Exited(u64),
-}
-
-#[derive(Clone, Copy)]
-struct ChildSlot {
-    state: ChildState,
-    process: u32,
-    koid: u64,
-    /// SH6-b: this side of the child's signal channel (0 = none) and the dispositions the
-    /// child last reported up it: signals it catches and signals it ignores.
-    signal: u32,
-    caught: u64,
-    ignored: u64,
-}
-
-static mut CHILD_TABLE: [Option<ChildSlot>; MAX_CHILDREN] = [None; MAX_CHILDREN];
-
-fn child_slot(pid: c_int) -> Option<&'static mut ChildSlot> {
-    child_by_koid(u64::try_from(pid).ok().filter(|pid| *pid > 0)?)
-}
-
-fn child_by_koid(koid: u64) -> Option<&'static mut ChildSlot> {
-    for index in 0..MAX_CHILDREN {
-        let slot = unsafe {
-            (&raw mut CHILD_TABLE)
-                .cast::<Option<ChildSlot>>()
-                .add(index)
-                .as_mut()?
-        };
-        if slot.as_ref().is_some_and(|child| child.koid == koid) {
-            return slot.as_mut();
-        }
-    }
-    None
-}
-
-fn child_alloc(process: u32, koid: u64, signal: u32, mask: u64, ignored: u64) -> Option<c_int> {
-    for index in 0..MAX_CHILDREN {
-        let slot = unsafe {
-            (&raw mut CHILD_TABLE)
-                .cast::<Option<ChildSlot>>()
-                .add(index)
-                .as_mut()?
-        };
-        if slot.is_none() {
-            // J971_r37_001 (D3a): the child's pid is its process koid.
-            let pid = c_int::try_from(koid).ok().filter(|pid| *pid > 0)?;
-            *slot = Some(ChildSlot {
-                state: ChildState::Live,
-                process,
-                koid,
-                signal,
-                caught: mask & !ignored,
-                ignored,
-            });
-            return Some(pid);
-        }
-    }
-    None
-}
-
-fn child_entry(pid: c_int) -> Option<&'static mut Option<ChildSlot>> {
-    let koid = u64::try_from(pid).ok().filter(|pid| *pid > 0)?;
-    for index in 0..MAX_CHILDREN {
-        let entry = unsafe {
-            (&raw mut CHILD_TABLE)
-                .cast::<Option<ChildSlot>>()
-                .add(index)
-                .as_mut()?
-        };
-        if entry.as_ref().is_some_and(|child| child.koid == koid) {
-            return Some(entry);
-        }
-    }
-    None
-}
+// J976_r43_001 (NR1c): spawned children (SH4) are recorded in kumo-rt's child registry
+// (`process_child.rs`): pid (= process koid, D3a), retained process and signal-channel
+// handles, the dispositions the child last reported, and its exit code once reaped. The
+// former unsynchronized `static mut` table is gone; the registry serializes every access.
 
 fn close_handle(handle: u32) {
     if handle != 0 {
@@ -5494,13 +5471,19 @@ impl Pal for Sys {
             spawn::Action,
         };
 
+        // J976_r43_001 (NR1c): one spawn at a time per process. The descriptor table is
+        // still unsynchronized: `openat` claims a free slot, waits on the VFS server, then
+        // fills the slot. Two spawning threads could claim one slot, and one would then read
+        // or close the other's descriptor (the NR1c proof saw EBADF from four spawning
+        // threads). Spawn already makes VFS round trips one at a time, so this costs no
+        // parallelism. It does not protect a spawn from descriptor calls on other threads;
+        // that waits for shared descriptor ownership.
+        let _one_spawn = SPAWN_LOCK.lock();
         let mut cwd = [0u8; VFS_MAX_PATH];
         let mut cwd_len = cwd_copy(&mut cwd);
         let mut mask = signal_mask();
-        let mut ignored = 0u64;
-        for sig in 1..SIG_COUNT {
-            if SIG_HANDLER[sig].load(Ordering::Acquire) == 1 { ignored |= 1 << (sig - 1); }
-        }
+        // NR1c: SIG_IGN dispositions are inherited across spawn, from the shared owner.
+        let mut ignored = rt_signal_dispositions().1;
         if let Some(attr) = fat {
             // Linux/musl flag values, matching the corrected KUMO spawn header. — KESTREL
             if attr.flags & !(2 | 4 | 8) != 0 { return Err(Errno(EOPNOTSUPP)); }
@@ -5729,8 +5712,13 @@ impl Pal for Sys {
     /// on a port bound to the child process until it terminates. Only a specific pid is
     /// supported historically; NS1-b also waits for any child with `-1`. Group waits
     /// remain deferred with process groups. — KESTREL
+    ///
+    /// J976_r43_001 (NR1c): selection and reaping are one step in kumo-rt's registry, so
+    /// concurrent waiters each get a child at most once; the loser of a race sees ECHILD.
+    /// The reaper takes the entry's handles and closes them here. — TEAL
     fn waitpid(pid: pid_t, stat_loc: Option<Out<c_int>>, options: c_int) -> Result<pid_t> {
         use crate::header::errno::ECHILD;
+        use runtime_process::child::{LIVE, REAPED};
 
         const WNOHANG: c_int = 1;
         loop {
@@ -5740,52 +5728,40 @@ impl Pal for Sys {
                 if koid == 0 {
                     break;
                 }
-                if let Some(target) = child_by_koid(koid) {
-                    if matches!(target.state, ChildState::Live) {
-                        target.state = ChildState::Exited(code);
-                    }
-                }
+                let _ = runtime_process::__kumo_rt_child_exited_v1(koid, code);
             }
-            let selected = if pid == -1 {
-                let mut ready = None;
-                let mut live = false;
-                for i in 0..MAX_CHILDREN {
-                    let slot = unsafe { *(&raw const CHILD_TABLE).cast::<Option<ChildSlot>>().add(i) };
-                    if let Some(child) = slot {
-                        match child.state { ChildState::Exited(_) => { ready = Some(child.koid as pid_t); break; }, ChildState::Live => live = true }
-                    }
-                }
-                if let Some(pid) = ready { pid }
-                else if !live { return Err(Errno(ECHILD)); }
-                else if options & WNOHANG != 0 { return Ok(0); }
-                else { wait_any_terminated()?; continue; }
-            } else { pid };
-            let Some(entry) = child_entry(selected) else {
-                return Err(Errno(ECHILD));
-            };
-            let Some(slot) = entry.as_ref() else {
-                return Err(Errno(ECHILD));
-            };
-            match slot.state {
-                ChildState::Exited(code) => {
+            let mut child = ChildView::default();
+            match unsafe { runtime_process::__kumo_rt_child_reap_v1(i64::from(pid), &mut child) } {
+                REAPED => {
                     // SH6-a: a signal death carries SIGNALED_EXIT | signo (WIFSIGNALED).
-                    let raw = if code & !0x7f == SIGNALED_EXIT {
-                        (code & 0x7f) as c_int
-                    } else {
-                        ((code as c_int & 0xFF) << 8) as c_int
-                    };
                     if let Some(mut out) = stat_loc {
-                        unsafe { *out.as_mut_ptr() = raw };
+                        unsafe { *out.as_mut_ptr() = runtime_process::child::wait_status(child.code) };
                     }
-                    close_handle(slot.process);
-                    if slot.signal != 0 {
-                        close_handle(slot.signal);
+                    close_handle(child.process as u32);
+                    if child.signal != 0 {
+                        close_handle(child.signal as u32);
                     }
-                    *entry = None;
-                    return Ok(selected);
+                    return Ok(child.pid as pid_t);
                 }
-                ChildState::Live if options & WNOHANG != 0 => return Ok(0),
-                ChildState::Live => wait_process_terminated(slot.process)?,
+                LIVE if options & WNOHANG != 0 => return Ok(0),
+                LIVE if pid == -1 => match wait_any_terminated() {
+                    // Another thread's drain recorded the last live child as exited between
+                    // our selection and the bind: select again (it reaps or says ECHILD).
+                    Err(Errno(ECHILD)) => continue,
+                    other => other?,
+                },
+                LIVE => {
+                    if let Err(error) = wait_process_terminated(child.process as u32) {
+                        // Another thread reaped this child (and closed the handle we were
+                        // waiting on): there is nothing left for us to collect.
+                        if rt_child_view(i64::from(pid)).is_none() {
+                            return Err(Errno(ECHILD));
+                        }
+                        return Err(error);
+                    }
+                }
+                // NO_CHILD, and process-group selections (0, < -1) until NR4.
+                _ => return Err(Errno(ECHILD)),
             }
         }
     }
@@ -6240,16 +6216,18 @@ impl PalSignal for Sys {
             return Ok(());
         }
         let group = pid < 0;
-        let Some(slot) = child_slot(pid.checked_abs().ok_or(Errno(ESRCH))?) else {
+        // NR1c: a snapshot of the registry entry; its handles stay the registry's.
+        let Some(mut child) = rt_child_view(i64::from(pid.checked_abs().ok_or(Errno(ESRCH))?))
+        else {
             return Err(Errno(ESRCH));
         };
-        if matches!(slot.state, ChildState::Exited(_)) {
+        if child.exited != 0 {
             return Err(Errno(ESRCH));
         }
         if sig == 0 {
             return Ok(());
         }
-        let status = signal_child(slot, sig, group) as u32 as i32;
+        let status = signal_child(&mut child, sig, group) as u32 as i32;
         if status != 0 {
             return Err(Errno(-status));
         }
@@ -6304,18 +6282,31 @@ impl PalSignal for Sys {
         if act.is_some() && (sig == SIGKILL_NO || sig == SIGSTOP_NO) {
             return Err(Errno(EINVAL));
         }
+        // NR1c: kumo-rt's signal state owns the table; one owner call replaces the action
+        // and returns the one it replaced.
+        let new_action = act.map(|new| SignalAction {
+            handler: new.sa_handler.map_or(0, |handler| handler as usize) as u64,
+            flags: u64::from(new.sa_flags as u32),
+            mask: new.sa_mask as u64,
+        });
+        let mut previous = SignalAction::default();
+        let status = unsafe {
+            runtime_process::__kumo_rt_signal_action_v1(
+                sig as u32,
+                new_action.as_ref().map_or(core::ptr::null(), |action| action as *const _),
+                &mut previous,
+            )
+        };
+        if status != 0 {
+            return Err(Errno(EINVAL));
+        }
         if let Some(old) = oact {
             *old = unsafe { core::mem::zeroed() };
-            old.sa_handler =
-                unsafe { core::mem::transmute(SIG_HANDLER[sig].load(Ordering::Acquire)) };
-            old.sa_flags = SIG_FLAGS[sig].load(Ordering::Acquire) as c_int;
-            old.sa_mask = SIG_MASK[sig].load(Ordering::Acquire) as sigset_t;
+            old.sa_handler = unsafe { core::mem::transmute(previous.handler as usize) };
+            old.sa_flags = previous.flags as u32 as c_int;
+            old.sa_mask = previous.mask as sigset_t;
         }
-        if let Some(new) = act {
-            let handler = new.sa_handler.map_or(0, |handler| handler as usize);
-            SIG_FLAGS[sig].store(new.sa_flags as u32 as usize, Ordering::Release);
-            SIG_MASK[sig].store(new.sa_mask as u64, Ordering::Release);
-            SIG_HANDLER[sig].store(handler, Ordering::Release);
+        if act.is_some() {
             if matches!(sig, SIGSEGV_NO | SIGBUS_NO | SIGILL_NO) {
                 refresh_fault_registration();
             } else if is_async_signal(sig) {
@@ -6366,9 +6357,13 @@ impl PalSignal for Sys {
         Ok(())
     }
 
-    /// SH6-a: nothing is ever pending — no asynchronous delivery exists before SH6-b.
+    /// J976_r43_001 (NR1c): the process-directed signals that arrived while the gating
+    /// (initial thread's) mask blocked them and wait in kumo-rt's pending set. Before NR1c
+    /// this always answered the empty set, although SH6-b's handler thread queued signals.
+    /// Thread-directed pending sets remain NR4 work. — TEAL
     fn sigpending(set: &mut sigset_t) -> Result<()> {
-        *set = 0;
+        *set = runtime_process::__kumo_rt_signal_pending_v1(runtime_process::signal::PENDING_QUERY, 0)
+            as sigset_t;
         Ok(())
     }
 
@@ -6398,7 +6393,10 @@ impl PalSignal for Sys {
             *oset = old as sigset_t;
         }
         if set.is_some() && MAIN_SIGNAL_THREAD.load(Ordering::Acquire) == thread_self_koid() {
-            ACTIVE_SIGNAL_MASK.store(signal_mask(), Ordering::Release);
+            let _ = runtime_process::__kumo_rt_signal_mask_v1(
+                runtime_process::signal::MASK_SET_ACTIVE,
+                signal_mask(),
+            );
             refresh_async_registration();
             drain_pending_signals();
         }

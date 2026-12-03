@@ -1,4 +1,5 @@
-# Native runtime: NR0 reference, NR1a context and NR1b launch records
+# Native runtime: NR0 reference, NR1a context, NR1b launch records, NR1c children and signals
+<!-- J976_r43_001 -->
 
 PLAN/030 and DESIGN/008 §1.3 require full native runtime parity with the role of
 redox-rt. The source pin and inventory here keep all reference configurations and
@@ -108,10 +109,57 @@ stable Rust `aarch64-unknown-none` core/alloc target. It does not use a reposito
 crate or libc. OPI5 proof additionally needs the existing serial/PXE setup from
 `scripts/metal-sh3e.py`. A missing device is not a passed metal gate.
 
+## NR1c child registry and signal state
+
+`process_child.rs` and `process_signal.rs` hold the next ownership boundary. Libc
+stages both verbatim beside `process_state.rs`, which owns one instance of each.
+Rust std clients import them through twelve more v1 entries. Bare programs own them
+directly.
+
+- **Child registry.** It holds up to 16 children: pid (the process koid), the
+  retained process and signal-channel handles, the dispositions the child last
+  reported, and the exit code once the kernel reaped it. One spin lock serializes
+  every access. No allocator, syscall or callback runs under it. Wait selection and
+  removal are one step (`child_reap`): concurrent waiters each get a child at most
+  once, and the reaper takes and closes the handles. `wait_status` is the single
+  POSIX status encoder. The registry replaces relibc's former unsynchronized
+  `static mut` table, which concurrent spawn/wait threads could corrupt. Process
+  groups (`waitpid(0)`, `< -1`) are still refused (NR4).
+- **Signal state.** It covers the disposition table (handler, flags, mask), the
+  pending set, the gating mask (the initial thread's, which process-directed delivery
+  honors) and the initial mask. `signal_startup` commits a launch record's mask and
+  SIG_IGN set, minus SIGKILL/SIGSTOP. libc and bare startup both call it, so a bare
+  child now holds real signal state rather than only raw bits. `signal_deliverable`
+  resets an `SA_RESETHAND` handler in the same step it hands it out, and
+  `PENDING_TAKE_READY` hands each pending signal out once. All reads are lock-free
+  atomics, so the synchronous fault entry can use them after a bad stack.
+- **Adapters that stay in libc.** These are kernel waits and port binding, handle
+  closing, the signal channel and its handler thread, the fault entry, per-thread
+  masks (TLS) and alternate stacks.
+- **Behavior changes.** `sigpending` reports the real pending set; it used to
+  answer empty while SH6-b queued signals. A `waitpid(-1)` that loses a race
+  against another thread's reap re-selects instead of failing with ECHILD.
+  `posix_spawn` runs one at a time per process. The descriptor table is still
+  unsynchronized, and four spawning threads claimed one slot (EBADF in the proof).
+
+Results: 0 or a pid, `LIVE` 0, `REAPED` 1, -5 invalid signal, -6 registry full,
+-7 invalid child/selection, -8 no such child. There is no kernel ABI, wire-format or
+heap change. Remaining gaps:
+
+- A registry view lends a handle that a concurrent reaper may close; handles are
+  not reference-counted.
+- An exited child that has not been reaped is still ESRCH to `kill`.
+- Thread-directed pending sets and signal waits are NR4.
+- Descriptor calls on different threads can still claim the same free slot. The
+  spawn lock only keeps spawns from racing each other.
+
+```sh
+python3 scripts/native-runtime-children-smoke.py --sdk /path/to/sdk --out /new/evidence [--target opi5]
+```
+
 ## Next ownership boundary
 
-Move the remaining argv/env/FD startup adapters and the coherent child-record/
-wait/signal-state boundary into the shared runtime. Preserve
+Move the remaining argv/env/FD startup adapters into the shared runtime. Preserve
 the existing hereditary grant, one-heap, descriptor alias and signal behaviors.
 Use the inventory to close each required operation with native evidence. Full
 NR0 contract closure also needs the concrete FD/delegation, exec commit and dump

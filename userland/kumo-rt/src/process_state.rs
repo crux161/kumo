@@ -1,9 +1,11 @@
 //J974_r41_001
 //J975_r42_001
+//J976_r43_001
 //! The process context owner. Compiled into native libc, or directly into bare runtime apps.
 //!
-//! This file, process_path.rs and process_record.rs are staged verbatim by relibc-check.sh. A kumo-target
-//! kumo-rt consumer imports the versioned C entry points instead of compiling a second owner.
+//! This file, process_path.rs, process_record.rs, process_signal.rs and process_child.rs are
+//! staged verbatim by relibc-check.sh. A kumo-target kumo-rt consumer imports the versioned C
+//! entry points instead of compiling a second owner.
 
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,6 +23,15 @@ pub use record::{
     decode_process_record, encode_process_record, take_process_record, InitialSignals,
     PROCESS_RECORD_BYTES, STARTUP_TAG_PROC,
 };
+
+/// NR1c: the child registry and wait-status encoding.
+#[path = "process_child.rs"]
+#[allow(dead_code)]
+pub mod child;
+/// NR1c: process-wide signal state (dispositions, pending set, gating and initial masks).
+#[path = "process_signal.rs"]
+#[allow(dead_code)]
+pub mod signal;
 
 struct WorkingDirectory {
     bytes: [u8; CWD_CAPACITY],
@@ -222,6 +233,193 @@ pub unsafe extern "C" fn __kumo_rt_cwd_set_v1(
         unsafe { core::slice::from_raw_parts(path, len) }
     };
     CONTEXT.set_cwd(path, only_if_unset != 0)
+}
+
+static SIGNALS: signal::SignalState = signal::SignalState::new();
+static CHILDREN: child::ChildTable = child::ChildTable::new();
+
+/// Query and/or replace `sig`'s action. `new` and `old` may each be null. SIGKILL and
+/// SIGSTOP can be queried but not changed. Returns 0 or `INVALID_SIGNAL`; on error nothing
+/// is changed or written.
+///
+/// # Safety
+/// A non-null `new` must be readable and a non-null `old` writable, each one aligned
+/// `SignalAction`, valid for this call; they may not overlap.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __kumo_rt_signal_action_v1(
+    sig: u32,
+    new: *const signal::SignalAction,
+    old: *mut signal::SignalAction,
+) -> isize {
+    let previous = if new.is_null() {
+        SIGNALS.action(sig)
+    } else {
+        // SAFETY: the caller supplies a readable action.
+        SIGNALS.set_action(sig, unsafe { new.read() })
+    };
+    let Some(previous) = previous else {
+        return signal::INVALID_SIGNAL;
+    };
+    if !old.is_null() {
+        // SAFETY: the caller supplies a writable action.
+        unsafe { old.write(previous) };
+    }
+    0
+}
+
+/// The action to run for one delivery of `sig`. A one-shot handler is reset in the same step.
+///
+/// # Safety
+/// `out` must be a writable, aligned `SignalAction` for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __kumo_rt_signal_deliverable_v1(
+    sig: u32,
+    out: *mut signal::SignalAction,
+) -> isize {
+    if out.is_null() {
+        return signal::INVALID_SIGNAL;
+    }
+    match SIGNALS.take_for_delivery(sig) {
+        Some(action) => {
+            // SAFETY: the caller supplies a writable action.
+            unsafe { out.write(action) };
+            0
+        }
+        None => signal::INVALID_SIGNAL,
+    }
+}
+
+/// Write the (caught, ignored) disposition sets to `out[0]` and `out[1]`.
+///
+/// # Safety
+/// `out` must denote two writable, aligned u64s for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __kumo_rt_signal_dispositions_v1(out: *mut u64) -> isize {
+    if out.is_null() {
+        return signal::INVALID_SIGNAL;
+    }
+    let (caught, ignored) = SIGNALS.dispositions();
+    // SAFETY: the caller supplies two writable words.
+    unsafe {
+        out.write(caught);
+        out.add(1).write(ignored);
+    }
+    0
+}
+
+/// Commit the launch record's initial mask and ignored set; returns the committed mask.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_signal_startup_v1(mask: u64, ignored: u64) -> u64 {
+    SIGNALS.startup(mask, ignored)
+}
+
+/// `MASK_INITIAL` and `MASK_ACTIVE` query; `MASK_SET_ACTIVE` replaces the gating mask and
+/// returns the previous one. An unknown operation changes nothing and returns u64::MAX.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_signal_mask_v1(op: u32, value: u64) -> u64 {
+    match op {
+        signal::MASK_INITIAL => SIGNALS.initial_mask(),
+        signal::MASK_ACTIVE => SIGNALS.active_mask(),
+        signal::MASK_SET_ACTIVE => SIGNALS.set_active_mask(value),
+        _ => u64::MAX,
+    }
+}
+
+/// `PENDING_QUERY` returns the pending set; `PENDING_RAISE` adds `bits` and returns the new
+/// set; `PENDING_TAKE_READY` removes and returns the pending signals the gating mask allows.
+/// An unknown operation changes nothing and returns 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_signal_pending_v1(op: u32, bits: u64) -> u64 {
+    match op {
+        signal::PENDING_QUERY => SIGNALS.pending(),
+        signal::PENDING_RAISE => SIGNALS.raise(bits),
+        signal::PENDING_TAKE_READY => SIGNALS.take_ready(),
+        _ => 0,
+    }
+}
+
+/// Record a launched child that retains `process` (and `signal`, or 0). Returns its pid or a
+/// negative v1 code. The handles stay the caller's to close until the child is reaped.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_child_register_v1(
+    koid: u64,
+    process: u64,
+    signal: u64,
+    caught: u64,
+    ignored: u64,
+) -> isize {
+    CHILDREN.register(koid, process, signal, caught, ignored)
+}
+
+/// Record the kernel's reap report for `koid`. Returns 1 if it was a live child of ours.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_child_exited_v1(koid: u64, code: u64) -> isize {
+    CHILDREN.exited(koid, code)
+}
+
+/// Wait selection; see `ChildTable::reap`. On `REAPED` the caller owns and must close the
+/// handles in `out`.
+///
+/// # Safety
+/// `out` must be a writable, aligned `ChildView` for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __kumo_rt_child_reap_v1(pid: i64, out: *mut child::ChildView) -> isize {
+    if out.is_null() {
+        return child::CHILD_INVALID;
+    }
+    let mut view = child::ChildView::default();
+    let result = CHILDREN.reap(pid, &mut view);
+    // SAFETY: the caller supplies a writable view.
+    unsafe { out.write(view) };
+    result
+}
+
+/// Describe one recorded child. Its handles stay owned by the registry.
+///
+/// # Safety
+/// `out` must be a writable, aligned `ChildView` for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __kumo_rt_child_view_v1(pid: i64, out: *mut child::ChildView) -> isize {
+    if out.is_null() {
+        return child::CHILD_INVALID;
+    }
+    let mut view = child::ChildView::default();
+    let result = CHILDREN.view(pid, &mut view);
+    if result == 0 {
+        // SAFETY: the caller supplies a writable view.
+        unsafe { out.write(view) };
+    }
+    result
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_child_set_dispositions_v1(
+    pid: i64,
+    caught: u64,
+    ignored: u64,
+) -> isize {
+    CHILDREN.set_dispositions(pid, caught, ignored)
+}
+
+/// Iterate live children; see `ChildTable::live_at`.
+///
+/// # Safety
+/// `out` must be a writable, aligned `ChildView` for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __kumo_rt_child_live_v1(
+    cursor: usize,
+    out: *mut child::ChildView,
+) -> isize {
+    if out.is_null() {
+        return child::CHILD_INVALID;
+    }
+    let mut view = child::ChildView::default();
+    let result = CHILDREN.live_at(cursor, &mut view);
+    if result > 0 {
+        // SAFETY: the caller supplies a writable view.
+        unsafe { out.write(view) };
+    }
+    result
 }
 
 #[cfg(test)]

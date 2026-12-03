@@ -1,6 +1,7 @@
 //J947_r13_001
 //J971_r37_019
 //J972_r38_002
+//J976_r43_001
 //J974_r41_001
 //J975_r42_001
 
@@ -727,7 +728,9 @@ pub struct Startup {
     pub tty: Option<Handle>,
     pub net: Option<Handle>,
     pub env: Option<Handle>,
-    /// Raw initial signal bits from the last valid process record; no signal engine implied.
+    /// Initial signal bits from the last valid process record. Since NR1c (J976_r43_001)
+    /// startup also commits them to the process signal state (initial and gating mask,
+    /// SIG_IGN dispositions). No delivery engine is implied for bare programs.
     pub process_signals: Option<crate::process::InitialSignals>,
     /// Unsupported multibyte messages or unreadable/invalid process records consumed.
     pub rejected: usize,
@@ -799,6 +802,11 @@ pub fn startup(bootstrap: Handle) -> Startup {
         }
     }
     let _ = handle_close(bootstrap);
+    // J976_r43_001: the last valid record's signal metadata becomes this process's
+    // initial signal state, as libc's startup does.
+    if let Some(signals) = startup.process_signals {
+        crate::process::commit_startup_signals(signals);
+    }
     // Explicit process-record cwd wins; bare programs without one start at the
     // namespace root. Environment/argv decoding and signal delivery remain adapters.
     let _ = crate::process::seed_working_directory_state(b"/");
