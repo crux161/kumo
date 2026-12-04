@@ -6,6 +6,7 @@
 //J966_r33_001
 //J966_r33_006
 //J971_r37_010
+//J978_r44_001
 
 extern crate alloc;
 
@@ -31,6 +32,7 @@ pub mod shell;
 pub mod syscall;
 pub mod sysrq;
 pub mod task;
+pub mod termquery;
 pub mod tower;
 pub mod user_thread;
 pub mod usermode;
@@ -955,11 +957,7 @@ pub fn stage_a(boot: &BootInfo) -> ! {
             // ttyd's completion, ESC its escape sequences, Ctrl-C cancels a line, and kilo's
             // Ctrl-S/Ctrl-Q save and quit. See `conin::forwarded_to_userland` for the two
             // exceptions.
-            if let Some(byte) = conin::next_byte() {
-                if conin::forwarded_to_userland(byte) {
-                    usermode::kbd_forward(byte);
-                }
-            }
+            forward_console_input();
             if let Some(action) = conin::take_deferred_action() {
                 run_sysrq(action, &env, &mut sysrq_out);
             }
@@ -970,6 +968,80 @@ pub fn stage_a(boot: &BootInfo) -> ! {
             user_thread::pump_idle_floor();
         }
     }
+}
+
+/// J978_r44_001: hand userland everything the console has queued, as one message, so an
+/// escape sequence or a terminal's reply reaches a reader in one read, as Linux's tty delivers
+/// it. The IRQ handler drains the UART FIFO into `conin`'s ring, but a burst can still arrive
+/// in pieces (a tail may wait in the FIFO for the next interrupt), so a burst that ends inside
+/// an escape sequence holds that tail for the rest ([`ESCAPE_HOLD_NS`]).
+fn forward_console_input() {
+    // Drain only when Sora can take the batch; otherwise the bytes wait in the ring.
+    if !usermode::kbd_ready() {
+        return;
+    }
+    forward_keyboard_burst();
+    // J978_r44_001: drv-fb's terminal answers status queries the way a VT does, on input.
+    usermode::forward_terminal_replies();
+}
+
+/// One pass of console keyboard input: the held escape tail, if any, then everything queued.
+fn forward_keyboard_burst() {
+    let mut batch = [0u8; usermode::KBD_BATCH_BYTES];
+    let held = take_held_escape(&mut batch);
+    let n = held + conin::drain_forwardable(&mut batch[held..]);
+    if n == 0 {
+        return;
+    }
+    // An escape sequence cut off at the end of the burst waits briefly for its remaining bytes
+    // (see `conin::incomplete_escape_start`). A lone Esc key is late by at most the window.
+    let now = kumo_hal::active::monotonic_nanos();
+    let mut send = n;
+    if let Some(start) = conin::incomplete_escape_start(&batch[..n]) {
+        let since = ESCAPE_HELD_SINCE.load(core::sync::atomic::Ordering::Relaxed);
+        let since = if since == 0 { now } else { since };
+        if now.saturating_sub(since) < ESCAPE_HOLD_NS && n - start <= conin::ESCAPE_TAIL_MAX {
+            hold_escape(&batch[start..n], since);
+            send = start;
+        }
+    }
+    if send == n {
+        ESCAPE_HELD_SINCE.store(0, core::sync::atomic::Ordering::Relaxed);
+    }
+    if send > 0 {
+        usermode::kbd_forward(&batch[..send]);
+    }
+}
+
+/// How long an unfinished escape sequence waits for the rest of its bytes. A key's sequence
+/// crosses the line in microseconds, but its tail can sit in the UART FIFO with no receive
+/// interrupt until the next interrupt drains it (`conin::drain_bytes`), and the scheduler tick
+/// is 20 Hz. 100 ms covers two ticks and is the wait vim's `ttimeoutlen` uses for the same
+/// question; only a lone Esc key pays it.
+const ESCAPE_HOLD_NS: u64 = 100_000_000;
+/// When the held tail was first held (0: nothing held).
+static ESCAPE_HELD_SINCE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// The held tail, packed: length in the top byte, then up to seven bytes. Only the boot floor
+/// touches it.
+static ESCAPE_HELD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn hold_escape(tail: &[u8], since: u64) {
+    let mut word = (tail.len() as u64) << 56;
+    for (i, &b) in tail.iter().take(7).enumerate() {
+        word |= u64::from(b) << (8 * i);
+    }
+    ESCAPE_HELD.store(word, core::sync::atomic::Ordering::Relaxed);
+    ESCAPE_HELD_SINCE.store(since.max(1), core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Move the held tail, if any, to the front of `out`; returns its length.
+fn take_held_escape(out: &mut [u8]) -> usize {
+    let word = ESCAPE_HELD.swap(0, core::sync::atomic::Ordering::Relaxed);
+    let len = ((word >> 56) as usize).min(7).min(out.len());
+    for (i, slot) in out.iter_mut().take(len).enumerate() {
+        *slot = (word >> (8 * i)) as u8;
+    }
+    len
 }
 
 /// J966_r33_001 (PLAN/014 MP0): hold the userland POST until Sora's serve loop is live.
@@ -994,11 +1066,7 @@ fn await_sora_serve_loop(env: &mut shell::ShellEnv) {
             );
         }
         passes = passes.saturating_add(1);
-        if let Some(byte) = conin::next_byte() {
-            if conin::forwarded_to_userland(byte) {
-                usermode::kbd_forward(byte);
-            }
-        }
+        forward_console_input();
         if let Some(action) = conin::take_deferred_action() {
             run_sysrq(action, env, &mut sysrq_out);
         }

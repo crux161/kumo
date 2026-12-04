@@ -9,6 +9,7 @@ extern crate alloc;
 //j700
 //j711
 //j901
+//J978_r44_001
 
 mod clock_probe;
 mod display_probe;
@@ -1369,6 +1370,14 @@ extern "C" fn main(
             if n > 0 && n <= rx.len() {
                 let started = if deferred { kumo_rt::clock_get() } else { 0 };
                 con.write(&rx[..n]);
+                // A status query (cursor position, device status) gets this terminal's
+                // answer on the console channel; the kernel hands it to the program as input,
+                // where a VT's answer goes, and keeps the query off the serial copy. — TEAL
+                let mut reply = [0u8; 32];
+                let answered = con.take_reply(&mut reply);
+                if answered > 0 {
+                    let _ = kumo_rt::channel_write(console, reply.as_ptr(), answered);
+                }
                 if deferred {
                     deferred_bytes += n as u64;
                     deferred_max_ns =

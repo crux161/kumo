@@ -3,6 +3,7 @@
 //J971_r37_001
 //J971_r37_002
 //J971_r37_010
+//J978_r44_001
 //! P5-sora: two-party root channel + kernel-held Sora recipe + supervised restart.
 //!
 //! The kernel creates a root channel: one endpoint goes to Sora as a bootstrap handle
@@ -15,7 +16,7 @@
 //! after a crash (`DESIGN/002`). Stage-A runs a bounded restart loop (3 attempts).
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 //j725
 //j725
@@ -657,8 +658,45 @@ fn console_write_in_state(sora: &mut SoraState, bytes: &[u8]) {
     let queued_to_owner = !kernel_owns_fb && queue_framebuffer_console(sora, bytes);
     let (_, write_hal) = console_delivery_plan(kernel_owns_fb, queued_to_owner);
     if write_hal {
+        serial_mirror(bytes, queued_to_owner && display_terminal_answers(sora));
+    }
+}
+
+/// Whether a separate display terminal — drv-fb, holding the claimed framebuffer — reads the
+/// console channel and answers status queries. Not while the kernel paints the glass, not when
+/// there is no glass (QEMU's Sora reads the console channel itself), and not when Sora claimed
+/// the framebuffer for itself. — TEAL
+fn display_terminal_answers(sora: &SoraState) -> bool {
+    !kumo_hal::active::framebuffer_console_owned_by_kernel()
+        && sora
+            .framebuffer_owner
+            .is_some_and(|owner| owner != sora.process.koid())
+}
+
+/// The serial copy's status-query filter between console writes ([`crate::termquery`]).
+static SERIAL_QUERY_STRIP: AtomicU32 = AtomicU32::new(0);
+/// Held while one console write runs the filter; a write that nests inside it (an interrupt's
+/// diagnostic) goes to the serial sink raw rather than interleave with the held bytes.
+static SERIAL_QUERY_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Mirror one console fragment to the HAL's serial sink. While drv-fb's terminal holds the
+/// console (this fragment was queued to it) that terminal answers status queries, so they are
+/// taken out of the serial copy and the serial terminal never answers a second time. — TEAL
+fn serial_mirror(bytes: &[u8], drv_fb_answers: bool) {
+    if SERIAL_QUERY_BUSY.swap(true, Ordering::Acquire) {
+        kumo_hal::active::early_console_write(bytes);
+        return;
+    }
+    let mut strip =
+        crate::termquery::QueryStrip::unpack(SERIAL_QUERY_STRIP.load(Ordering::Relaxed));
+    if drv_fb_answers {
+        strip.feed(bytes, kumo_hal::active::early_console_write);
+    } else {
+        strip.flush(kumo_hal::active::early_console_write);
         kumo_hal::active::early_console_write(bytes);
     }
+    SERIAL_QUERY_STRIP.store(strip.pack(), Ordering::Relaxed);
+    SERIAL_QUERY_BUSY.store(false, Ordering::Release);
 }
 
 /// Largest piece the boot replay sends drv-fb at once (J559): the size of every other console
@@ -711,14 +749,18 @@ fn console_delivery_plan(kernel_owns_fb: bool, queued_to_owner: bool) -> (bool, 
 /// to the HAL path rather than double-borrowing (GUIDANCE/006 §2.1).
 pub(crate) fn console_write_without_switch(bytes: &[u8]) {
     let kernel_owns = kumo_hal::active::framebuffer_console_owned_by_kernel();
-    let queued = if kernel_owns {
-        false
+    let (queued, answers) = if kernel_owns {
+        (false, false)
     } else {
-        try_with_sora_mut(|sora| queue_framebuffer_console(sora, bytes)).unwrap_or(false)
+        try_with_sora_mut(|sora| {
+            let queued = queue_framebuffer_console(sora, bytes);
+            (queued, queued && display_terminal_answers(sora))
+        })
+        .unwrap_or((false, false))
     };
     let (_, write_hal) = console_delivery_plan(kernel_owns, queued);
     if write_hal {
-        kumo_hal::active::early_console_write(bytes);
+        serial_mirror(bytes, answers);
     }
 }
 
@@ -3220,6 +3262,9 @@ extern "C" fn svc_hook(regs: *mut u64) {
                     );
                     if validated && kumo_hal::active::handoff_framebuffer_console(phys_base, len) {
                         sora.framebuffer_owner = Some(cp_koid);
+                        // J978_r44_001: from here on the kernel end's inbox carries only
+                        // drv-fb's terminal answers; drop whatever an earlier reader left.
+                        discard_console_inbox(sora);
                         // drv-fb clears the glass; give it the boot lines the console
                         // showed until now, ahead of anything later (J559).
                         crate::kmsg::take_early(FRAMEBUFFER_CONSOLE_PIECE, |chunk| {
@@ -4369,22 +4414,88 @@ pub fn file_read_via_sora(path: &[u8], buf: &mut [u8]) -> usize {
     })
 }
 
-/// P8-a/b: forward a single keystroke byte to Sora via the console channel. Sora
-/// P8-a restoration: forward a keystroke to Sora via the dedicated keyboard channel.
-/// Returns true if sent.
-pub fn kbd_forward(byte: u8) -> bool {
-    if !crate::user_thread::is_started()
-        || crate::user_thread::is_done()
-        || !crate::user_thread::is_parked()
-    {
+/// The most console bytes one keyboard-channel message carries.
+pub const KBD_BATCH_BYTES: usize = 64;
+
+/// P8-a/b: forward console input to Sora over the dedicated keyboard channel.
+/// J978_r44_001: `bytes` is one burst as the terminal sent it, delivered as ONE message. A
+/// terminal writes an escape sequence or a reply (`ESC[24;1R`) in one go; one message per
+/// byte let a reader see a bare ESC, read it as the Escape key, and take the rest as typed
+/// text. Returns true if sent.
+pub fn kbd_forward(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > KBD_BATCH_BYTES || !kbd_ready() {
         return false;
     }
     // S0's serial denominator. This path is polled by the shell's REPL and raises no interrupt, so
     // a session driven over serial registers as zero input unless it is counted here.
-    crate::ipcstat::note_serial_key();
+    for _ in bytes {
+        crate::ipcstat::note_serial_key();
+    }
+    deliver_keyboard_input(bytes);
+    true
+}
+
+/// Whether [`kbd_forward`] can deliver now: Sora is running and parked in its serve loop. The
+/// console ring is drained only then, so input that arrives while Sora is busy waits in the
+/// ring instead of being dropped a burst at a time.
+pub fn kbd_ready() -> bool {
+    crate::user_thread::is_started()
+        && !crate::user_thread::is_done()
+        && crate::user_thread::is_parked()
+}
+
+/// drv-fb's terminal answers status queries (`ESC[6n` and the like) on the console channel,
+/// back toward the kernel. A VT's answer belongs on the input stream, so read one answer off the
+/// kernel end and deliver it to Sora's keyboard channel like typed input; the serial copy of the
+/// console carries no queries meanwhile ([`serial_mirror`]), so this is the only answer. Polled
+/// beside the UART from the boot floor. Returns whether an answer was delivered. — TEAL
+pub fn forward_terminal_replies() -> bool {
+    if kumo_hal::active::framebuffer_console_owned_by_kernel() || !kbd_ready() {
+        return false;
+    }
+    let mut reply = [0u8; KBD_BATCH_BYTES];
+    let n = with_sora_mut(|sora| {
+        if !display_terminal_answers(sora) {
+            return None;
+        }
+        let end = sora.console_kernel_end;
+        let channel = sora
+            .engine
+            .ipc_mut()
+            .channel_pair_mut(sora.console_channel)?;
+        let message = channel.read(end).ok()?;
+        let bytes = message.bytes();
+        // An answer is a few bytes opening with ESC (drv-fb queues at most 32); anything
+        // else is not one and is dropped rather than typed into the program.
+        if bytes.first() != Some(&0x1b) || bytes.len() > 32 {
+            return None;
+        }
+        reply[..bytes.len()].copy_from_slice(bytes);
+        Some(bytes.len())
+    });
+    match n {
+        Some(n) => {
+            deliver_keyboard_input(&reply[..n]);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Drop every message waiting at the console channel's kernel end. Called when drv-fb claims
+/// the console, so [`forward_terminal_replies`] never mistakes an earlier reader's leftovers for
+/// a terminal's answer.
+fn discard_console_inbox(sora: &mut SoraState) {
+    let end = sora.console_kernel_end;
+    if let Some(channel) = sora.engine.ipc_mut().channel_pair_mut(sora.console_channel) {
+        while channel.read(end).is_ok() {}
+    }
+}
+
+/// Write one input batch to Sora's keyboard channel and wake its serve loop.
+fn deliver_keyboard_input(bytes: &[u8]) {
     with_sora_mut(|sora| {
-        let payload = [byte];
-        let Ok(message) = Message::new(5, &payload, &[]) else {
+        let Ok(message) = Message::new(5, bytes, &[]) else {
             return;
         };
         let Ok(msg) = KernelMessage::from_borrowed(message) else {
@@ -4399,12 +4510,11 @@ pub fn kbd_forward(byte: u8) -> bool {
         };
         let _ = channel.write(sora.keyboard_kernel_end, msg);
     });
-    // Signal Sora's keyboard port so its PortWait wakes for this keystroke — the kernel
+    // Signal Sora's keyboard port so its PortWait wakes for this input — the kernel
     // wrote the channel pair directly, which (unlike an engine ChannelWrite) does not
     // signal the bound port on its own. Matches the console/block/net serve helpers.
     let keyboard_koid = with_sora(|sora| sora.keyboard_koid);
     signal_and_wake(keyboard_koid);
-    true
 }
 
 /// J966_r33_001 (PLAN/014 MP0): Sora has written [`kumo_abi::sys::SORA_SERVING`], so its serve

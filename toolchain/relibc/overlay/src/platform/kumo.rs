@@ -6,6 +6,7 @@
 //J973_r39_001
 //J973_r39_002
 //J976_r43_001
+//J978_r44_001
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -2151,6 +2152,28 @@ fn channel_read_posix(handle: u32, buf: &mut [u8], nonblock: bool) -> u64 {
         let _ = parked;
     }
     take as u64
+}
+
+/// J978_r44_001: `read()` on a stream channel (stdin, a pipe): wait as `channel_read_posix`
+/// does for the first message, then also take every message already queued, without
+/// waiting, until `buf` is full. Linux's tty and pipe `read()` return everything buffered,
+/// and terminal parsers rely on it. A reply such as `ESC[24;1R` must arrive in one read, or
+/// its ESC reads as the Escape key and the rest as typed text. A tail that does not fit goes
+/// to the pipe stash, as for a single message.
+fn channel_read_stream(handle: u32, buf: &mut [u8], nonblock: bool) -> u64 {
+    let first = channel_read_posix(handle, buf, nonblock);
+    if first == 0 || first == u64::MAX || first as u32 as i32 == KUMO_SHOULD_WAIT {
+        return first;
+    }
+    let mut total = (first as usize).min(buf.len());
+    while total < buf.len() {
+        let n = channel_read_posix(handle, &mut buf[total..], true);
+        if n == 0 || n == u64::MAX || n as u32 as i32 == KUMO_SHOULD_WAIT {
+            break;
+        }
+        total += (n as usize).min(buf.len() - total);
+    }
+    total as u64
 }
 
 fn channel_read_bytes_nonblock(channel: u32, buf: &mut [u8]) -> u64 {
@@ -5288,7 +5311,11 @@ impl Pal for Sys {
             // A channel read parks until a message arrives, and answers 0 once the writer
             // is gone — which is exactly POSIX end-of-file, so it needs no translation.
             FdSlot::Input(handle) | FdSlot::LocalSocket(handle) => {
-                let n = channel_read_posix(handle, buf, fd_nonblock(fildes));
+                let n = if matches!(*slot, FdSlot::Input(_)) {
+                    channel_read_stream(handle, buf, fd_nonblock(fildes))
+                } else {
+                    channel_read_posix(handle, buf, fd_nonblock(fildes))
+                };
                 return if n == u64::MAX {
                     Err(Errno(EBADF))
                 } else if n as u32 as i32 == KUMO_SHOULD_WAIT {

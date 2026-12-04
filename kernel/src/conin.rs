@@ -23,6 +23,7 @@
 
 //j536
 //J966_r33_001
+//J978_r44_001
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -83,9 +84,55 @@ impl Ring {
     pub fn is_empty(&self) -> bool {
         self.head.load(Ordering::Acquire) == self.tail.load(Ordering::Acquire)
     }
+
+    /// J978_r44_001: pop every queued byte userland should see, in order, into `out`, until
+    /// the ring is empty or `out` is full. Bytes userland must not see are consumed and
+    /// skipped. Returns how many bytes were written.
+    pub fn drain_forwardable(&self, out: &mut [u8]) -> usize {
+        let mut n = 0;
+        while n < out.len() {
+            let Some(byte) = self.pop() else { break };
+            if forwarded_to_userland(byte) {
+                out[n] = byte;
+                n += 1;
+            }
+        }
+        n
+    }
 }
 
 static RING: Ring = Ring::new();
+
+/// The boot floor's batch read: every queued byte at once (see [`Ring::drain_forwardable`]).
+pub fn drain_forwardable(out: &mut [u8]) -> usize {
+    RING.drain_forwardable(out)
+}
+
+/// The longest unfinished escape sequence worth waiting for: `ESC [ 1 ; 5` of a Ctrl-arrow is
+/// five bytes before its final byte.
+pub const ESCAPE_TAIL_MAX: usize = 7;
+
+/// J978_r44_001: where an escape sequence that `bytes` ends in the middle of begins, if one
+/// does: a bare ESC, `ESC [` with only parameter/intermediate bytes after it, or `ESC O`
+/// without its final byte. A terminal writes a key's sequence in one go, but the UART can
+/// raise its receive interrupt on the first byte, so the boot floor may drain `ESC` before
+/// `[D` lands; forwarded like that, a reader takes ESC for the Escape key and `[D` for text.
+/// The floor holds such a tail a few milliseconds for the rest. Tails longer than
+/// [`ESCAPE_TAIL_MAX`] are not sequences anyone waits on.
+pub fn incomplete_escape_start(bytes: &[u8]) -> Option<usize> {
+    let start = bytes.iter().rposition(|&b| b == 0x1b)?;
+    let tail = &bytes[start..];
+    if tail.len() > ESCAPE_TAIL_MAX {
+        return None;
+    }
+    let unfinished = match tail {
+        [_] => true,
+        [_, b'O'] => true,
+        [_, b'[', rest @ ..] => rest.iter().all(|&b| (0x20..=0x3f).contains(&b)),
+        _ => false,
+    };
+    unfinished.then_some(start)
+}
 
 /// The escape recogniser, shared by both contexts.
 ///
@@ -244,6 +291,31 @@ pub fn pending() -> bool {
 }
 
 #[cfg(test)]
+mod escape_tail_tests {
+    use super::incomplete_escape_start;
+
+    #[test]
+    fn unfinished_sequences_are_found_and_finished_ones_are_not() {
+        assert_eq!(incomplete_escape_start(b"\x1b"), Some(0));
+        assert_eq!(incomplete_escape_start(b"ab\x1b["), Some(2));
+        assert_eq!(incomplete_escape_start(b"\x1b[1;5"), Some(0));
+        assert_eq!(incomplete_escape_start(b"x\x1bO"), Some(1));
+        assert_eq!(incomplete_escape_start(b"\x1b[D"), None);
+        assert_eq!(incomplete_escape_start(b"\x1bOP"), None);
+        assert_eq!(incomplete_escape_start(b"\x1b[24;1R"), None);
+        assert_eq!(incomplete_escape_start(b"\x1bx"), None, "Alt-x is complete");
+        assert_eq!(incomplete_escape_start(b"plain"), None);
+        assert_eq!(
+            incomplete_escape_start(b"\x1b[1;2;3;4"),
+            None,
+            "too long to wait on"
+        );
+        // Only the last ESC counts: a finished sequence earlier in the burst changes nothing.
+        assert_eq!(incomplete_escape_start(b"\x1b[Dab\x1b["), Some(5));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -271,6 +343,36 @@ mod tests {
         // The bytes already queued are intact — the consumer's view was never overwritten.
         assert_eq!(ring.pop(), Some(0));
         assert_eq!(ring.pop(), Some(1));
+    }
+
+    #[test]
+    fn a_burst_drains_whole_in_order_and_skips_what_userland_must_not_see() {
+        let ring = Ring::new();
+        for b in b"\x1b[24;1R" {
+            assert!(ring.push(*b));
+        }
+        assert!(ring.push(0x00)); // line noise / break: never a keystroke
+        assert!(ring.push(b'x'));
+        let mut out = [0u8; 64];
+        let n = ring.drain_forwardable(&mut out);
+        assert_eq!(&out[..n], b"\x1b[24;1Rx");
+        assert!(ring.is_empty());
+        assert_eq!(ring.drain_forwardable(&mut out), 0);
+    }
+
+    #[test]
+    fn a_burst_longer_than_the_batch_leaves_the_rest_queued_in_order() {
+        let ring = Ring::new();
+        for b in 0..10u8 {
+            assert!(ring.push(b'a' + b));
+        }
+        let mut out = [0u8; 4];
+        assert_eq!(ring.drain_forwardable(&mut out), 4);
+        assert_eq!(&out, b"abcd");
+        assert_eq!(ring.drain_forwardable(&mut out), 4);
+        assert_eq!(&out, b"efgh");
+        assert_eq!(ring.drain_forwardable(&mut out), 2);
+        assert_eq!(&out[..2], b"ij");
     }
 
     #[test]

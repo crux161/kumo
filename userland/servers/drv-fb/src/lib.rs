@@ -7,6 +7,7 @@
 //j711
 //j711
 //j911
+//J978_r44_001
 
 //! `drv-fb` rendering core — a pure, host-tested UTF-8 console over a 32-bpp
 //! linear framebuffer. ASCII and box drawing occupy one cell (`GLYPH_W` x `GLYPH_H`);
@@ -303,6 +304,11 @@ pub struct Console {
     /// PLAN/016 C4: the process-wide coverage atlas; glyphs in it skip per-draw
     /// rasterization. Storage lives with the caller, never this struct. — TIMBERDOODLE
     atlas: Option<&'static [Coverage]>,
+    /// The cursor saved by `ESC 7` / `CSI s`, as `(col, row)`.
+    saved_cursor: (usize, usize),
+    /// Answers to status queries (DSR/DA) waiting for the owner; see [`Console::take_reply`].
+    reply: [u8; 32],
+    reply_len: usize,
 }
 
 impl Console {
@@ -414,6 +420,9 @@ impl Console {
             cursor_drawn: false,
             dirty: None,
             atlas: None,
+            saved_cursor: (0, 0),
+            reply: [0; 32],
+            reply_len: 0,
         };
         if clear {
             con.clear();
@@ -513,6 +522,14 @@ impl Console {
             ParseState::Escape => match b {
                 b'[' => self.begin_csi(),
                 ESCAPE => {}
+                b'7' => {
+                    self.saved_cursor = (self.col, self.row);
+                    self.reset_parser();
+                }
+                b'8' => {
+                    self.restore_cursor();
+                    self.reset_parser();
+                }
                 _ => self.reset_parser(),
             },
             ParseState::Csi => self.consume_csi(b),
@@ -725,6 +742,10 @@ impl Console {
             return;
         }
 
+        // Cursor motion is the VT100 subset a line editor repaints with (reedline, readline,
+        // linenoise): relative moves, absolute column/row, save/restore, and the status
+        // reports. Moves clamp at the edges and never scroll, as on a Linux VT. — TEAL
+        let n = self.csi_one_based(0) as usize;
         match final_byte {
             b'H' | b'f' => {
                 let row = self.csi_one_based(0).saturating_sub(1) as usize;
@@ -732,11 +753,98 @@ impl Console {
                 self.row = row.min(self.rows - 1);
                 self.col = col.min(self.cols - 1);
             }
+            b'A' => self.row = self.row.saturating_sub(n),
+            b'B' | b'e' => self.row = (self.row + n).min(self.rows - 1),
+            b'C' | b'a' => self.col = (self.col + n).min(self.cols - 1),
+            b'D' => self.col = self.col.saturating_sub(n),
+            b'E' => {
+                self.row = (self.row + n).min(self.rows - 1);
+                self.col = 0;
+            }
+            b'F' => {
+                self.row = self.row.saturating_sub(n);
+                self.col = 0;
+            }
+            b'G' | b'`' => self.col = (n - 1).min(self.cols - 1),
+            b'd' => self.row = (n - 1).min(self.rows - 1),
+            b's' => self.saved_cursor = (self.col, self.row),
+            b'u' => self.restore_cursor(),
+            b'S' => {
+                let (col, row) = (self.col, self.row);
+                for _ in 0..n.min(self.rows) {
+                    self.scroll();
+                }
+                (self.col, self.row) = (col, row);
+            }
+            b'n' => match self.csi_param(0) {
+                5 => self.queue_reply(b"\x1b[0n"),
+                6 => self.queue_cursor_report(),
+                _ => {}
+            },
+            b'c' if self.csi_param(0) == 0 => self.queue_reply(b"\x1b[?6c"),
             b'J' => self.erase_display(self.csi_param(0)),
             b'K' => self.erase_line(self.csi_param(0)),
             b'm' => self.apply_sgr(),
             _ => {}
         }
+    }
+
+    fn restore_cursor(&mut self) {
+        let (col, row) = self.saved_cursor;
+        self.col = col.min(self.cols - 1);
+        self.row = row.min(self.rows - 1);
+    }
+
+    /// Queue a terminal's answer to a status query (DSR, DA). The owner reads it with
+    /// [`Console::take_reply`] and returns it on the input stream, where a real terminal's
+    /// answer goes. A reply that does not fit is dropped whole, never cut. — TEAL
+    fn queue_reply(&mut self, bytes: &[u8]) {
+        if self.reply_len + bytes.len() <= self.reply.len() {
+            self.reply[self.reply_len..self.reply_len + bytes.len()].copy_from_slice(bytes);
+            self.reply_len += bytes.len();
+        }
+    }
+
+    fn queue_cursor_report(&mut self) {
+        let mut report = [0u8; 16];
+        let mut len = 0;
+        let mut push = |b: u8| {
+            report[len] = b;
+            len += 1;
+        };
+        push(ESCAPE);
+        push(b'[');
+        for (index, value) in [self.row + 1, self.col + 1].into_iter().enumerate() {
+            if index == 1 {
+                push(b';');
+            }
+            let mut digits = [0u8; 5];
+            let mut count = 0;
+            let mut v = value.min(65_535);
+            loop {
+                digits[count] = b'0' + (v % 10) as u8;
+                count += 1;
+                v /= 10;
+                if v == 0 {
+                    break;
+                }
+            }
+            for &d in digits[..count].iter().rev() {
+                push(d);
+            }
+        }
+        push(b'R');
+        self.queue_reply(&report[..len]);
+    }
+
+    /// Take the answers queued for status queries since the last call (see
+    /// [`Console::queue_reply`]). Returns how many bytes were copied into `out`.
+    pub fn take_reply(&mut self, out: &mut [u8]) -> usize {
+        let n = self.reply_len.min(out.len());
+        out[..n].copy_from_slice(&self.reply[..n]);
+        self.reply.copy_within(n..self.reply_len, 0);
+        self.reply_len -= n;
+        n
     }
 
     fn csi_param(&self, index: usize) -> u16 {
@@ -888,21 +996,31 @@ impl Console {
             return;
         }
 
+        // A line editor ends every repaint with `ESC[J`, erasing to the bottom of the screen:
+        // a million pixels per keystroke on a 1600x900 glass, nearly all of them already the
+        // background. The shadow holds every pixel the console last drew, so a pixel that already
+        // has `color` is left alone and marks no damage; only changed pixels are written and
+        // presented. (J978_r44_001) — TEAL
         for cell_row in row_start..row_end {
             for pixel_row in 0..GLYPH_H {
                 let y = cell_row * GLYPH_H + pixel_row;
-                let start = y * self.stride + col_start * GLYPH_W;
+                let start = (y * self.stride + col_start * GLYPH_W).min(self.len_px);
                 let end = (y * self.stride + col_end * GLYPH_W).min(self.len_px);
-                for index in start.min(self.len_px)..end {
-                    unsafe { self.put(index, color) };
+                let mut wrote = false;
+                for index in start..end {
+                    if unsafe { self.shadow.add(index).read() } != color {
+                        unsafe { self.put(index, color) };
+                        wrote = true;
+                    }
                 }
                 #[cfg(all(target_arch = "aarch64", target_os = "none"))]
-                if start < end {
+                if wrote {
                     unsafe {
                         fb_clean_line(self.base.add(start) as usize);
                         fb_clean_line(self.base.add(end - 1) as usize);
                     }
                 }
+                let _ = wrote;
             }
         }
         #[cfg(all(target_arch = "aarch64", target_os = "none"))]
@@ -3348,6 +3466,122 @@ mod tests {
         assert_eq!((con.col, con.row), (1, 2));
         con.write(b"X");
         assert_cell_colors(&buf, ED_W, b'X', 1, 2, FG, BG);
+    }
+
+    #[test]
+    fn relative_and_absolute_cursor_moves_clamp_at_the_edges() {
+        // What a line editor repaints with (J978_r44_001): CUU/CUD/CUF/CUB, CNL/CPL, CHA, VPA.
+        let mut buf = [BG; ED_W * ED_H];
+        let mut con = full_screen(&mut buf);
+        let steps: [(&[u8], (usize, usize)); 14] = [
+            (b"\x1b[2;3H", (2, 1)),
+            (b"\x1b[A", (2, 0)),
+            (b"\x1b[9A", (2, 0)),
+            (b"\x1b[2B", (2, 2)),
+            (b"\x1b[9B", (2, 3)),
+            (b"\x1b[C", (3, 3)),
+            (b"\x1b[9C", (4, 3)),
+            (b"\x1b[3D", (1, 3)),
+            (b"\x1b[9D", (0, 3)),
+            (b"\x1b[4G", (3, 3)),
+            (b"\x1b[G", (0, 3)),
+            (b"\x1b[2d", (0, 1)),
+            (b"\x1b[2;3H\x1b[E", (0, 2)),
+            (b"\x1b[2;3H\x1b[F", (0, 0)),
+        ];
+        for (sequence, expected) in steps {
+            con.write(sequence);
+            assert_eq!((con.col, con.row), expected, "{sequence:?}");
+        }
+        // Moves never touch a cell.
+        assert_eq!(cells(&buf), [*b"ABCDE", *b"FGHIJ", *b"KLMNO", *b"PQRST"]);
+    }
+
+    #[test]
+    fn save_and_restore_cursor_in_both_spellings_at_any_read_split() {
+        for sequence in [
+            &b"\x1b[2;4H\x1b7\x1b[H\x1b8"[..],
+            b"\x1b[2;4H\x1b[s\x1b[H\x1b[u",
+        ] {
+            for split in 0..=sequence.len() {
+                let mut buf = [BG; ED_W * ED_H];
+                let mut con = full_screen(&mut buf);
+                con.write(&sequence[..split]);
+                con.write(&sequence[split..]);
+                assert_eq!((con.col, con.row), (3, 1), "split at {split}");
+                con.write(b"x");
+                assert_eq!((con.col, con.row), (4, 1));
+            }
+        }
+    }
+
+    #[test]
+    fn status_queries_queue_the_answers_a_vt_gives() {
+        let mut buf = [BG; ED_W * ED_H];
+        let mut con = full_screen(&mut buf);
+        let mut out = [0u8; 64];
+        assert_eq!(con.take_reply(&mut out), 0);
+        // CPR is one-based row;col, the answer brush's prompt waits for.
+        con.write(b"\x1b[3;2H\x1b[6n");
+        let n = con.take_reply(&mut out);
+        assert_eq!(&out[..n], b"\x1b[3;2R");
+        assert_eq!(con.take_reply(&mut out), 0, "a reply is taken once");
+        // Device status and primary device attributes, as the Linux VT answers them.
+        con.write(b"\x1b[5n\x1b[c");
+        let n = con.take_reply(&mut out);
+        assert_eq!(&out[..n], b"\x1b[0n\x1b[?6c");
+        // A short reader takes the head and leaves the rest in order.
+        con.write(b"\x1b[6n");
+        let mut two = [0u8; 2];
+        assert_eq!(con.take_reply(&mut two), 2);
+        let n = con.take_reply(&mut out);
+        assert_eq!(&[&two[..], &out[..n]].concat(), b"\x1b[3;2R");
+        // Queries never paint or move the cursor.
+        assert_eq!(cells(&buf)[2], *b"KLMNO");
+        assert_eq!((con.col, con.row), (1, 2));
+    }
+
+    #[test]
+    fn a_full_reply_buffer_drops_whole_answers_never_halves() {
+        let mut buf = [BG; ED_W * ED_H];
+        let mut con = full_screen(&mut buf);
+        con.write(b"\x1b[H");
+        for _ in 0..16 {
+            con.write(b"\x1b[6n");
+        }
+        let mut out = [0u8; 64];
+        let n = con.take_reply(&mut out);
+        assert_eq!(n % b"\x1b[1;1R".len(), 0);
+        assert!(out[..n].chunks(6).all(|r| r == b"\x1b[1;1R"));
+    }
+
+    #[test]
+    fn erasing_cells_that_are_already_blank_writes_and_presents_nothing() {
+        // reedline ends every keystroke's repaint with ESC[J below an empty screen.
+        let mut buf = [BG; ED_W * ED_H];
+        let mut con = unsafe { Console::new(buf.as_mut_ptr(), ED_W, ED_H, ED_W) };
+        con.write(b"ab");
+        let _ = con.take_damage();
+        con.write(b"\x1b[2;1H\x1b[J");
+        assert_eq!(
+            con.take_damage(),
+            None,
+            "blank rows below the line stay untouched"
+        );
+        // Erasing ink still erases it, and presents exactly that row.
+        con.write(b"\x1b[1;1H\x1b[J");
+        let damage = con.take_damage().expect("the inked row is presented");
+        assert_eq!((damage.y, damage.height), (0, GLYPH_H as u32));
+        assert!(buf.iter().all(|&pixel| pixel == BG));
+    }
+
+    #[test]
+    fn scroll_up_keeps_the_cursor_where_it_was() {
+        let mut buf = [BG; ED_W * ED_H];
+        let mut con = full_screen(&mut buf);
+        con.write(b"\x1b[2;2H\x1b[S");
+        assert_eq!((con.col, con.row), (1, 1));
+        assert_eq!(cells(&buf)[3], *b".....");
     }
 
     #[test]
