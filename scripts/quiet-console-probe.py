@@ -80,17 +80,34 @@ def make_esp(base, dest, options, sysctl, metal):
 
 
 def login(console, metal):
+    """Log in to brush; returns how many tries the console needed.
+
+    On trunk J978 a password sent right after `Password:` is lost in about 3 of 8 QEMU boots:
+    Enter then answers `Login incorrect` (build/verification/r46/trunk-baseline-qemu-001).
+    The kernel drops console bytes that arrive while Sora is not parked to take them, which
+    r44's `kbd_ready` gating fixes. This probe tests the console level, not login, so one
+    lost password is retried and counted rather than failed."""
     if metal:
         console.wake_and_wait_login(timeout=240.0)
     else:
         console.wait_for("INDRA login:", timeout=120.0)
-    m = console.mark()
-    console.send(f"{ns4.FIXTURE_USER}\n".encode())
-    console.wait_for("Password:", since=m, timeout=20.0)
-    m = console.mark()
-    console.send(f"{ns4.FIXTURE_PASS}\n".encode())
-    console.wait_for("brush-", since=m, timeout=60.0)
-    time.sleep(1.0 if metal else 0.5)
+    for attempt in (1, 2):
+        m = console.mark()
+        console.send(f"{ns4.FIXTURE_USER}\n".encode())
+        console.wait_for("Password:", since=m, timeout=20.0)
+        m = console.mark()
+        console.send(f"{ns4.FIXTURE_PASS}\n".encode())
+        try:
+            console.wait_for("brush-", since=m, timeout=30.0 if attempt == 1 else 60.0)
+            time.sleep(1.0 if metal else 0.5)
+            return attempt
+        except RuntimeError:
+            if attempt == 2:
+                raise
+            m = console.mark()
+            console.send(b"\r")
+            console.wait_for("INDRA login:", since=m, timeout=20.0)
+    return 2
 
 
 def to_recovery(console):
@@ -129,7 +146,7 @@ def run_case(name, esp, out, metal, pxehost, expect, idle):
         console = ns3.QemuConsole(esp, case_dir / "serial.log")
     result = {"case": name, "expect": expect}
     try:
-        login(console, metal)
+        result["login_tries"] = login(console, metal)
         if idle:
             # Sit in the shell while late services finish (drv-fb's D1b verdict comes about
             # half a minute after boot), then mark the session and keep typing.
