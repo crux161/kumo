@@ -584,9 +584,11 @@ def run_interactive_suite(console, is_metal=False):
     wait_for_line(console, "NS3_SPIN_READY", since=m, timeout=25.0)
     t_kill = time.monotonic()
     time.sleep(0.4 if is_metal else 0.2)
+    # Mark before sending: on metal send() lingers 0.3 s after the byte, and once console
+    # input arrives in bursts (J978_r44_001) the prompt can return inside that linger.
+    m_post = console.mark()
     console.send(b"\x03")
     # Wait for brush prompt to come back quickly (well under the 60s spin duration!).
-    m_post = console.mark()
     console.wait_for("brush-", since=m_post, timeout=15.0)
     kill_elapsed = round(time.monotonic() - t_kill, 2)
     assert "NS3_SPIN_TIMED_OUT" not in console.text()[m:], "spin child was not killed by Ctrl-C"
