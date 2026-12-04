@@ -59,7 +59,10 @@ rust_vendor="$sysroot/lib/rustlib/src/rust/library/vendor"
 [ -d "$rust_vendor" ] ||
     fail "rust-src is missing; install it for $TOOLCHAIN"
 
-method_count="$(grep -Ec '^    (unsafe )?fn ' \
+# J980_r45_001: count only the methods of `Sys`'s impls (the PAL surface), not those of
+# helper types such as the descriptor reservation guard.
+method_count="$(awk '/^impl (.* for )?Sys \{$/ {inside=1; next} /^}$/ {inside=0}
+    inside && /^    (unsafe )?fn / {n++} END {print n+0}' \
     "$TOOL/overlay/src/platform/kumo.rs")"
 [ "$method_count" -eq 129 ] ||
     fail "KUMO backend has $method_count methods; expected 129"
@@ -113,6 +116,7 @@ mkdir -p "$stage/src/platform/kumo-runtime"
 cp "$ROOT/userland/kumo-rt/src/process_state.rs" "$ROOT/userland/kumo-rt/src/process_path.rs" \
     "$ROOT/userland/kumo-rt/src/process_record.rs" \
     "$ROOT/userland/kumo-rt/src/process_signal.rs" "$ROOT/userland/kumo-rt/src/process_child.rs" \
+    "$ROOT/userland/kumo-rt/src/process_fd.rs" \
     "$stage/src/platform/kumo-runtime/"
 stage_rel="${stage#"$ROOT"/}"
 git -C "$ROOT" apply --directory="$stage_rel" "$TOOL/kumo.patch"

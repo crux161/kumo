@@ -173,6 +173,8 @@ INITRD.update({
     "bin/kilo": ["ports/kilo_LICENSE"] + FIRST_PARTY,
     "etc/autoexec": ["kumo"], "etc/hostname": ["kumo"], "etc/passwd": ["kumo"],
     "etc/group": ["kumo"], "etc/shadow": ["kumo"],
+    # J980_r45_001: the commented sysctl.conf J980 (r46) stages; first-party text.
+    "etc/sysctl.conf": ["kumo"],
 })
 UNRESOLVED = {"unresolved/console-psf": "userland/servers/drv-fb/font8x16.psf (8x20 PSF2, embedded in drv-fb): "
               "copied from feat/qrdiag in the J161 era and rebuilt from the same bitmap at j687; the "

@@ -14,7 +14,7 @@
     },
     "descriptors": {
       "acceptance": "Duplicate/close and shared-offset tests, cross-process locks, pipes/sockets, unlinked files and narrowed delegation.",
-      "gaps": "Existing libc FD table not yet shared runtime ownership and not synchronized: concurrent descriptor calls can claim one slot (NR1c serializes posix_spawn only); fork requires shared open descriptions and unlink/rename survival across processes.",
+      "gaps": "NR1d shares descriptor numbers and flags (one kumo-rt owner: numbers reserved before the service round trip, FD_CLOEXEC/O_NONBLOCK/pipe in the slot word) and serializes close/dup/dup2/F_DUPFD alias decisions; a close racing another thread's use of the same descriptor is not yet pinned against, bare programs do not take startup FD records as descriptors, and fork requires shared open descriptions and unlink/rename survival across processes.",
       "owner": "descriptor runtime / VFS and IPC services",
       "status": "partial"
     },

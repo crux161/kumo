@@ -1,9 +1,11 @@
 //J974_r41_001
 //J975_r42_001
 //J976_r43_001
+//J980_r45_001
 //! The process context owner. Compiled into native libc, or directly into bare runtime apps.
 //!
-//! This file, process_path.rs, process_record.rs, process_signal.rs and process_child.rs are
+//! This file, process_path.rs, process_record.rs, process_signal.rs, process_child.rs and
+//! process_fd.rs are
 //! staged verbatim by relibc-check.sh. A kumo-target kumo-rt consumer imports the versioned C
 //! entry points instead of compiling a second owner.
 
@@ -23,6 +25,11 @@ pub use record::{
     decode_process_record, encode_process_record, take_process_record, InitialSignals,
     PROCESS_RECORD_BYTES, STARTUP_TAG_PROC,
 };
+
+/// NR1d: descriptor numbers and flags.
+#[path = "process_fd.rs"]
+#[allow(dead_code)]
+pub mod fd;
 
 /// NR1c: the child registry and wait-status encoding.
 #[path = "process_child.rs"]
@@ -420,6 +427,44 @@ pub unsafe extern "C" fn __kumo_rt_child_live_v1(
         unsafe { out.write(view) };
     }
     result
+}
+
+static FDS: fd::FdTable = fd::FdTable::new();
+
+/// Claim the lowest free descriptor at or above `min`; see `FdTable::reserve`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_reserve_v1(min: i32) -> isize {
+    FDS.reserve(min)
+}
+
+/// Claim exactly `fd` if it is free.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_reserve_exact_v1(fd: i32) -> isize {
+    FDS.reserve_exact(fd)
+}
+
+/// Publish a reserved descriptor as open with `flags`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_commit_v1(fd: i32, flags: u32) -> isize {
+    FDS.commit(fd, flags)
+}
+
+/// Free a reserved or open descriptor; returns its former word.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_release_v1(fd: i32) -> isize {
+    FDS.release(fd)
+}
+
+/// A descriptor's state and flags.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_word_v1(fd: i32) -> isize {
+    FDS.word(fd)
+}
+
+/// Replace the `mask` flag bits of an open descriptor; returns its former word.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_set_flags_v1(fd: i32, mask: u32, value: u32) -> isize {
+    FDS.set_flags(fd, mask, value)
 }
 
 #[cfg(test)]

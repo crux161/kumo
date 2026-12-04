@@ -1,6 +1,7 @@
 //J974_r41_001
 //J975_r42_001
 //J976_r43_001
+//J980_r45_001
 //! Shared native process context (PLAN/030 NR1a).
 //!
 //! KUMO-target consumers import the owner compiled into libc. Bare runtime programs own
@@ -27,16 +28,21 @@ mod owner;
 // J976_r43_001: one definition of the shared signal/child types. A bare program takes the
 // owner's own modules; a kumo-target client compiles only their types and imports the owner.
 #[cfg(not(target_os = "kumo"))]
-use owner::{child, signal};
+use owner::{child, fd, signal};
 #[cfg(target_os = "kumo")]
 #[path = "process_child.rs"]
 #[allow(dead_code)]
 mod child;
 #[cfg(target_os = "kumo")]
+#[path = "process_fd.rs"]
+#[allow(dead_code)]
+mod fd;
+#[cfg(target_os = "kumo")]
 #[path = "process_signal.rs"]
 #[allow(dead_code)]
 mod signal;
 pub use child::{wait_status, ChildView, MAX_CHILDREN, SIGNALED_EXIT};
+pub use fd::{FD_SLOTS, FLAG_CLOEXEC, FLAG_NONBLOCK, FLAG_PIPE};
 pub use signal::{bit as signal_bit, SignalAction, SA_RESETHAND, SIG_DFL, SIG_IGN};
 
 mod abi {
@@ -44,7 +50,9 @@ mod abi {
     pub use super::owner::{
         __kumo_rt_child_exited_v1, __kumo_rt_child_live_v1, __kumo_rt_child_reap_v1,
         __kumo_rt_child_register_v1, __kumo_rt_child_set_dispositions_v1, __kumo_rt_child_view_v1,
-        __kumo_rt_cwd_copy_v1, __kumo_rt_cwd_set_v1, __kumo_rt_parent_id_v1,
+        __kumo_rt_cwd_copy_v1, __kumo_rt_cwd_set_v1, __kumo_rt_fd_commit_v1,
+        __kumo_rt_fd_release_v1, __kumo_rt_fd_reserve_exact_v1, __kumo_rt_fd_reserve_v1,
+        __kumo_rt_fd_set_flags_v1, __kumo_rt_fd_word_v1, __kumo_rt_parent_id_v1,
         __kumo_rt_process_id_v1, __kumo_rt_process_record_apply_v1, __kumo_rt_set_parent_id_v1,
         __kumo_rt_signal_action_v1, __kumo_rt_signal_deliverable_v1,
         __kumo_rt_signal_dispositions_v1, __kumo_rt_signal_mask_v1, __kumo_rt_signal_pending_v1,
@@ -88,6 +96,12 @@ mod abi {
         pub fn __kumo_rt_child_view_v1(pid: i64, out: *mut ChildView) -> isize;
         pub fn __kumo_rt_child_set_dispositions_v1(pid: i64, caught: u64, ignored: u64) -> isize;
         pub fn __kumo_rt_child_live_v1(cursor: usize, out: *mut ChildView) -> isize;
+        pub fn __kumo_rt_fd_reserve_v1(min: i32) -> isize;
+        pub fn __kumo_rt_fd_reserve_exact_v1(fd: i32) -> isize;
+        pub fn __kumo_rt_fd_commit_v1(fd: i32, flags: u32) -> isize;
+        pub fn __kumo_rt_fd_release_v1(fd: i32) -> isize;
+        pub fn __kumo_rt_fd_word_v1(fd: i32) -> isize;
+        pub fn __kumo_rt_fd_set_flags_v1(fd: i32, mask: u32, value: u32) -> isize;
     }
 }
 
@@ -344,4 +358,65 @@ pub fn live_children() -> impl Iterator<Item = ChildView> {
             view
         })
     })
+}
+
+// ---- NR1d: descriptor numbers and flags ------------------------------------------------
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FdError {
+    /// Every descriptor at or above the minimum is taken (EMFILE).
+    Full,
+    /// Off the table, or unknown flag bits (EBADF / EINVAL).
+    Invalid,
+    /// Not in the state the call needs: taken for an exact claim, not reserved for a commit
+    /// or release, not open for a flag change.
+    State,
+}
+
+fn fd_result(code: isize) -> Result<isize, FdError> {
+    match code {
+        fd::FD_FULL => Err(FdError::Full),
+        fd::FD_STATE => Err(FdError::State),
+        code if code >= 0 => Ok(code),
+        _ => Err(FdError::Invalid),
+    }
+}
+
+/// Claim the lowest free descriptor at or above `min`. Commit it once what it names exists,
+/// or release it.
+pub fn reserve_fd(min: i32) -> Result<i32, FdError> {
+    // SAFETY: scalar-only state update.
+    fd_result(unsafe { abi::__kumo_rt_fd_reserve_v1(min) }).map(|fd| fd as i32)
+}
+
+/// Claim exactly `fd` if it is free.
+pub fn reserve_fd_exact(fd: i32) -> Result<i32, FdError> {
+    // SAFETY: scalar-only state update.
+    fd_result(unsafe { abi::__kumo_rt_fd_reserve_exact_v1(fd) }).map(|fd| fd as i32)
+}
+
+/// Publish a reserved descriptor as open with `flags` (FLAG_*).
+pub fn commit_fd(fd: i32, flags: u32) -> Result<(), FdError> {
+    // SAFETY: scalar-only state update.
+    fd_result(unsafe { abi::__kumo_rt_fd_commit_v1(fd, flags) }).map(drop)
+}
+
+/// Free a reserved or open descriptor. Returns the flags it had.
+pub fn release_fd(fd: i32) -> Result<u32, FdError> {
+    // SAFETY: scalar-only state update.
+    fd_result(unsafe { abi::__kumo_rt_fd_release_v1(fd) }).map(|word| word as u32 & fd::FLAGS)
+}
+
+/// The flags of an open descriptor, or `None` if it is not open.
+pub fn fd_flags(fd: i32) -> Option<u32> {
+    // SAFETY: scalar-only state read.
+    let word = unsafe { abi::__kumo_rt_fd_word_v1(fd) };
+    fd::is_open(word).then_some(word as u32 & fd::FLAGS)
+}
+
+/// Replace the `mask` flags of an open descriptor with `value`'s. Returns the former flags.
+pub fn set_fd_flags(fd: i32, mask: u32, value: u32) -> Result<u32, FdError> {
+    // SAFETY: scalar-only state update.
+    fd_result(unsafe { abi::__kumo_rt_fd_set_flags_v1(fd, mask, value) })
+        .map(|word| word as u32 & fd::FLAGS)
 }

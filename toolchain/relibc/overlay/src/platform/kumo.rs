@@ -591,24 +591,31 @@ struct EpollSet {
 static EPOLL_TABLE: crate::sync::Mutex<[Option<EpollSet>; EPOLL_SETS]> =
     crate::sync::Mutex::new([None; EPOLL_SETS]);
 
-/// O_NONBLOCK for channel descriptors (SH4), indexed like `FD_TABLE`. Per descriptor, not
-/// per open file description: a dup does not share it (recorded deviation).
-static mut FD_NONBLOCK: [bool; FD_SLOTS] = [false; FD_SLOTS];
-static mut FD_CLOEXEC: [bool; FD_SLOTS] = [false; FD_SLOTS];
-// Pipe identity is separate from channel direction: tty grants also use Input/Output.
-// Preserve it through dup and the startup fd record's bit 2. — KESTREL
-static mut FD_PIPE: [bool; FD_SLOTS] = [false; FD_SLOTS];
+// J980_r45_001 (PLAN/030 NR1d): descriptor numbers and their flags live in kumo-rt's owner
+// (`process_fd.rs`). It hands out each number exactly once, before the service round trip
+// that fills it, and holds FD_CLOEXEC, O_NONBLOCK for channel descriptors (per descriptor,
+// not per open file description: a dup does not share it, a recorded deviation) and the pipe
+// mark. Pipe identity is separate from channel direction: tty grants also use Input/Output,
+// so it is preserved through dup and the startup fd record's bit 2 (KESTREL).
+use runtime_process::fd::{FLAG_CLOEXEC, FLAG_NONBLOCK, FLAG_PIPE};
+
+/// J980_r45_001: serializes what reads or rewrites more than one slot: close, dup2 and
+/// F_DUPFD (their last-alias decisions), offset sharing between aliases, and the spawn
+/// snapshot. No service call or handle close runs under it; teardown happens after it drops.
+static FD_LOCK: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 
 /// Descriptors this backend can hold. POSIX programs expect 0/1/2 to be stdio, so the table
 /// is indexed directly by the descriptor number.
 /// J957_r23_001 (PROPOSAL/027 P2d): 64, up from 16. A driver holds two pipe ends per running
 /// child (std's piped stdin + stdout), so 16 stopped a parent at its sixth child with EMFILE.
 /// A slot is at most a directory path wide, so the static table is about 18 KiB.
-const FD_SLOTS: usize = 64;
+const FD_SLOTS: usize = runtime_process::fd::FD_SLOTS;
 
-/// Written by the startup thread before `main`, then only by the calling thread's own
-/// `open`/`read`/`close`. A second thread sharing descriptors needs the kernel to own the
-/// thread pointer first (J507), so this is not yet a lock's worth of contention.
+/// What each descriptor names. J980_r45_001: a slot is written only by the thread holding its
+/// number reserved (`FdReservation::install`), under `FD_LOCK`, or by the operation using an
+/// open descriptor on its own slot (offsets, socket flags). A free or reserved number reads
+/// as `Closed`. A close racing another thread's read of the same descriptor is not yet
+/// pinned against (NR1d's second step).
 static mut FD_TABLE: [FdSlot; FD_SLOTS] = [FdSlot::Closed; FD_SLOTS];
 
 /// One `kns1` request/reply exchange buffer. Single-threaded until the kernel owns the
@@ -2675,40 +2682,41 @@ fn reply_id(reply: &[u8], n: usize, at: usize) -> u64 {
         .map_or(0, u64::from_le_bytes)
 }
 
-/// Claim the lowest free descriptor at or above 3, as POSIX requires of `open`.
+/// Whether an open descriptor has `flag` (FLAG_*) in the shared owner.
+fn fd_flag(fd: c_int, flag: u32) -> bool {
+    let word = runtime_process::__kumo_rt_fd_word_v1(fd);
+    runtime_process::fd::is_open(word) && word as u32 & flag != 0
+}
+
+fn set_fd_flag(fd: c_int, flag: u32, value: bool) {
+    let _ = runtime_process::__kumo_rt_fd_set_flags_v1(fd, flag, if value { flag } else { 0 });
+}
+
+/// The owner's flag bits for a descriptor about to be installed.
+fn fd_flags(nonblock: bool, cloexec: bool, pipe: bool) -> u32 {
+    (if nonblock { FLAG_NONBLOCK } else { 0 })
+        | (if cloexec { FLAG_CLOEXEC } else { 0 })
+        | (if pipe { FLAG_PIPE } else { 0 })
+}
+
 fn fd_nonblock(fildes: c_int) -> bool {
-    usize::try_from(fildes)
-        .ok()
-        .filter(|&index| index < FD_SLOTS)
-        .is_some_and(|index| unsafe { *(&raw const FD_NONBLOCK).cast::<bool>().add(index) })
+    fd_flag(fildes, FLAG_NONBLOCK)
 }
 
 fn set_fd_nonblock(fildes: c_int, nonblock: bool) {
-    if let Some(index) = usize::try_from(fildes).ok().filter(|&index| index < FD_SLOTS) {
-        unsafe { *(&raw mut FD_NONBLOCK).cast::<bool>().add(index) = nonblock };
-    }
+    set_fd_flag(fildes, FLAG_NONBLOCK, nonblock);
 }
 
 fn fd_cloexec(fd: c_int) -> bool {
-    usize::try_from(fd).ok().filter(|&i| i < FD_SLOTS)
-        .is_some_and(|i| unsafe { *(&raw const FD_CLOEXEC).cast::<bool>().add(i) })
+    fd_flag(fd, FLAG_CLOEXEC)
 }
 
 fn set_fd_cloexec(fd: c_int, value: bool) {
-    if let Some(i) = usize::try_from(fd).ok().filter(|&i| i < FD_SLOTS) {
-        unsafe { *(&raw mut FD_CLOEXEC).cast::<bool>().add(i) = value };
-    }
+    set_fd_flag(fd, FLAG_CLOEXEC, value);
 }
 
 fn fd_pipe(fd: c_int) -> bool {
-    usize::try_from(fd).ok().filter(|&i| i < FD_SLOTS)
-        .is_some_and(|i| unsafe { *(&raw const FD_PIPE).cast::<bool>().add(i) })
-}
-
-fn set_fd_pipe(fd: c_int, value: bool) {
-    if let Some(i) = usize::try_from(fd).ok().filter(|&i| i < FD_SLOTS) {
-        unsafe { *(&raw mut FD_PIPE).cast::<bool>().add(i) = value };
-    }
+    fd_flag(fd, FLAG_PIPE)
 }
 
 fn local_nonblock(handle: u32, value: bool) {
@@ -2895,24 +2903,129 @@ fn wait_any_terminated() -> Result<()> {
     if woke { Ok(()) } else { Err(Errno(if n == 0 { ECHILD } else { EIO })) }
 }
 
-fn fd_alloc() -> Option<c_int> {
-    for index in 3..FD_SLOTS {
-        if let Some(FdSlot::Closed) = fd_slot(index as c_int) {
-            return Some(index as c_int);
+/// J980_r45_001: a descriptor number this thread holds reserved. Nobody else is handed it,
+/// and it reads as closed until `install` publishes what it names. Dropping it unused (an
+/// error on the way) frees the number again.
+struct FdReservation(c_int);
+
+impl FdReservation {
+    /// Write what the descriptor names, then publish it as open with `flags`, so it is never
+    /// visible without its FD_CLOEXEC.
+    fn install(self, slot: FdSlot, flags: u32) -> c_int {
+        let fd = self.0;
+        core::mem::forget(self);
+        if let Some(target) = fd_slot(fd) {
+            *target = slot;
         }
+        let _ = runtime_process::__kumo_rt_fd_commit_v1(fd, flags);
+        fd
     }
-    None
+}
+
+impl Drop for FdReservation {
+    fn drop(&mut self) {
+        let _ = runtime_process::__kumo_rt_fd_release_v1(self.0);
+    }
+}
+
+/// Claim the lowest free descriptor at or above 3, as `open` does here: 0..2 belong to the
+/// granted streams.
+fn fd_alloc() -> Option<FdReservation> {
+    fd_alloc_from(3)
 }
 
 /// Claim the lowest free descriptor at or above `min` (POSIX F_DUPFD semantics).
-fn fd_alloc_from(min: c_int) -> Option<c_int> {
-    let start = usize::try_from(min.max(0)).ok()?;
-    for index in start..FD_SLOTS {
-        if let Some(FdSlot::Closed) = fd_slot(index as c_int) {
-            return Some(index as c_int);
+fn fd_alloc_from(min: c_int) -> Option<FdReservation> {
+    let fd = runtime_process::__kumo_rt_fd_reserve_v1(min);
+    (fd >= 0).then_some(FdReservation(fd as c_int))
+}
+
+/// Install `slot` at exactly `fd` if that number is free (startup intake, dup2).
+fn fd_install_exact(fd: c_int, slot: FdSlot, flags: u32) -> bool {
+    let claimed = runtime_process::__kumo_rt_fd_reserve_exact_v1(fd);
+    if claimed < 0 {
+        return false;
+    }
+    FdReservation(fd).install(slot, flags);
+    true
+}
+
+/// What a close or a dup2 replacement leaves to release once `FD_LOCK` is dropped.
+enum Teardown {
+    None,
+    Epoll(u8),
+    Channel(u32),
+    Socket(u32),
+    File(u32, u8),
+}
+
+impl Teardown {
+    fn run(self) {
+        match self {
+            Teardown::None => {}
+            Teardown::Epoll(set) => epoll_release(set),
+            Teardown::Channel(handle) => {
+                epoll_forget_handle(handle);
+                pipe_stash_drop(handle);
+                close_handle(handle);
+            }
+            Teardown::Socket(id) => {
+                let _ = net_call(KNS1_OP_CLOSE, id, 0, 0, &[]);
+            }
+            Teardown::File(handle, flags) => vfs_close_handle(handle, flags),
         }
     }
-    None
+}
+
+/// Empty `fildes` and, if `free`, free its number; call under `FD_LOCK`. `None` if it was not
+/// open. What it named is released only with its last alias, and never while `keep` (dup2's
+/// source) names it too.
+fn fd_take(fildes: c_int, keep: Option<FdSlot>, free: bool) -> Option<Teardown> {
+    let slot = fd_slot(fildes)?;
+    let taken = core::mem::replace(slot, FdSlot::Closed);
+    if matches!(taken, FdSlot::Closed) {
+        return None;
+    }
+    if free {
+        let _ = runtime_process::__kumo_rt_fd_release_v1(fildes);
+    }
+    Some(match taken {
+        FdSlot::Epoll { set } => Teardown::Epoll(set),
+        // Release the channel end with its last alias (SH4): a pipe peer must see
+        // PEER_CLOSED when this process is done writing or reading.
+        FdSlot::Input(handle) | FdSlot::Output(handle) | FdSlot::LocalSocket(handle) => {
+            if channel_alias_count(handle, fildes) == 0
+                && keep.is_none_or(|source| handle_matches_no_source(handle, source))
+            {
+                Teardown::Channel(handle)
+            } else {
+                Teardown::None
+            }
+        }
+        // Release the session's socket when this was its last descriptor; a dup2 alias
+        // keeps it alive, and a dead session cannot fail the close.
+        FdSlot::Socket { id, .. } => {
+            let source_same = matches!(keep, Some(FdSlot::Socket { id: other, .. }) if other == id);
+            if socket_alias_count(id, fildes) == 0 && !source_same {
+                Teardown::Socket(id)
+            } else {
+                Teardown::None
+            }
+        }
+        // Release the server-side slot (SH3-d2d): a vfs handle is a server-table index with
+        // no lifetime of its own, so client close is what frees it. J956_r22_001: only with
+        // its last alias; a dup of it must keep working.
+        FdSlot::File { handle, flags, .. } => {
+            let bin_fs = flags & FD_FILE_BIN_FS != 0;
+            let source_same = matches!(keep, Some(FdSlot::File { handle: h, flags: sf, .. }) if h == handle && (sf & FD_FILE_BIN_FS != 0) == bin_fs);
+            if file_alias_count(handle, bin_fs, fildes) == 0 && !source_same {
+                Teardown::File(handle, flags)
+            } else {
+                Teardown::None
+            }
+        }
+        _ => Teardown::None,
+    })
 }
 
 // J976_r43_001 (NR1c): spawned children (SH4) are recorded in kumo-rt's child registry
@@ -3176,6 +3289,7 @@ fn file_alias_count(handle: u32, bin_fs: bool, skip: c_int) -> usize {
 /// J956_r22_001: after `fildes` moved its offset, size or flags, give every alias of the same
 /// open file the same values, so `dup`, `dup2` and `F_DUPFD` share one file position.
 fn file_share(fildes: c_int) {
+    let _table = FD_LOCK.lock();
     let Some(FdSlot::File { handle, offset, size, flags, .. }) = fd_slot(fildes).map(|slot| *slot) else {
         return;
     };
@@ -3491,17 +3605,13 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
     let stdout = STDOUT_HANDLE.load(Ordering::Relaxed);
     let stderr = STDERR_HANDLE.load(Ordering::Relaxed);
     if stdin != 0 {
-        if let Some(slot) = fd_slot(0) {
-            *slot = FdSlot::Input(stdin);
-        }
+        fd_install_exact(0, FdSlot::Input(stdin), 0);
     }
     for (fildes, handle) in [(1, stdout), (2, stderr)] {
         if handle == 0 {
             continue;
         }
-        if let Some(slot) = fd_slot(fildes) {
-            *slot = FdSlot::Output(handle);
-        }
+        fd_install_exact(fildes, FdSlot::Output(handle), 0);
     }
     for (fd, item) in extra.iter().enumerate() {
         let Some((kind, handle, flags)) = *item else { continue; };
@@ -3511,9 +3621,7 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
             3 => FdSlot::LocalSocket(handle), 4 => FdSlot::Null,
             _ => { close_handle(handle); continue; },
         };
-        *fd_slot(fd as c_int).unwrap() = slot;
-        set_fd_nonblock(fd as c_int, flags & 1 != 0); set_fd_cloexec(fd as c_int, flags & 2 != 0);
-        set_fd_pipe(fd as c_int, flags & 4 != 0 && matches!(kind, 1 | 2));
+        fd_install_exact(fd as c_int, slot, fd_flags(flags & 1 != 0, flags & 2 != 0, flags & 4 != 0 && matches!(kind, 1 | 2)));
     }
     for (fd, alias) in aliases.iter().enumerate() {
         if let Some((from, flags)) = *alias {
@@ -4030,94 +4138,53 @@ impl Pal for Sys {
     fn close(fildes: c_int) -> Result<()> {
         use crate::header::errno::EBADF;
 
-        let slot = fd_slot(fildes).ok_or(Errno(EBADF))?;
-        set_fd_nonblock(fildes, false);
-        set_fd_cloexec(fildes, false);
-        set_fd_pipe(fildes, false);
-        match core::mem::replace(slot, FdSlot::Closed) {
-            FdSlot::Closed => Err(Errno(EBADF)),
-            FdSlot::Epoll { set } => {
-                epoll_release(set);
-                Ok(())
-            }
-            FdSlot::Input(handle) | FdSlot::Output(handle) | FdSlot::LocalSocket(handle) => {
-                // Release the channel end with its last alias (SH4): a pipe peer must see
-                // PEER_CLOSED when this process is done writing or reading.
-                if channel_alias_count(handle, fildes) == 0 {
-                    epoll_forget_handle(handle);
-                    pipe_stash_drop(handle);
-                    close_handle(handle);
-                }
-                Ok(())
-            }
-            FdSlot::Socket { id, .. } => {
-                // Release the session's socket when this was its last descriptor; a
-                // dup2 alias keeps it alive, and a dead session cannot fail the close.
-                if socket_alias_count(id, fildes) == 0 {
-                    let _ = net_call(KNS1_OP_CLOSE, id, 0, 0, &[]);
-                }
-                Ok(())
-            }
-            FdSlot::File { handle, flags, .. } => {
-                // Release the server-side slot (SH3-d2d): a vfs handle is a server-table
-                // index with no lifetime of its own, so client close is what frees it.
-                // J956_r22_001: only with its last alias; a dup of it must keep working.
-                if file_alias_count(handle, flags & FD_FILE_BIN_FS != 0, fildes) == 0 {
-                    vfs_close_handle(handle, flags);
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        }
+        // J980_r45_001: decide under FD_LOCK, release after it.
+        let teardown = {
+            let _table = FD_LOCK.lock();
+            fd_take(fildes, None, true)
+        };
+        teardown.ok_or(Errno(EBADF))?.run();
+        Ok(())
     }
 
     /// POSIX dup2: the target is replaced by an alias of the source; a socket alias
     /// keeps the session entry alive until the last descriptor naming it closes.
     fn dup2(fildes: c_int, fildes2: c_int) -> Result<c_int> {
-        use crate::header::errno::EBADF;
+        use crate::header::errno::{EBADF, EBUSY};
 
-        let source = *fd_slot(fildes).ok_or(Errno(EBADF))?;
-        if matches!(source, FdSlot::Closed) {
-            return Err(Errno(EBADF));
-        }
         if fildes2 < 0 || fildes2 as usize >= FD_SLOTS {
             return Err(Errno(EBADF));
         }
-        if fildes == fildes2 {
-            return Ok(fildes2);
-        }
-        let target = *fd_slot(fildes2).ok_or(Errno(EBADF))?;
-        match target {
-            FdSlot::Socket { id, .. } => {
-                *fd_slot(fildes2).ok_or(Errno(EBADF))? = FdSlot::Closed;
-                if socket_alias_count(id, fildes2) == 0 {
-                    let _ = net_call(KNS1_OP_CLOSE, id, 0, 0, &[]);
-                }
+        let teardown = {
+            let _table = FD_LOCK.lock();
+            let source = *fd_slot(fildes).ok_or(Errno(EBADF))?;
+            if matches!(source, FdSlot::Closed) {
+                return Err(Errno(EBADF));
             }
-            FdSlot::Input(handle) | FdSlot::Output(handle) | FdSlot::LocalSocket(handle) => {
-                // The replaced channel end is released with its last alias (SH4).
-                *fd_slot(fildes2).ok_or(Errno(EBADF))? = FdSlot::Closed;
-                if channel_alias_count(handle, fildes2) == 0 && handle_matches_no_source(handle, source) {
-                    epoll_forget_handle(handle);
-                    pipe_stash_drop(handle);
-                    close_handle(handle);
-                }
+            if fildes == fildes2 {
+                return Ok(fildes2);
             }
-            // J956_r22_001: the replaced open file closes with its last alias (it leaked).
-            FdSlot::File { handle, flags, .. } => {
-                *fd_slot(fildes2).ok_or(Errno(EBADF))? = FdSlot::Closed;
-                let bin_fs = flags & FD_FILE_BIN_FS != 0;
-                let source_same = matches!(source, FdSlot::File { handle: h, flags: sf, .. } if h == handle && (sf & FD_FILE_BIN_FS != 0) == bin_fs);
-                if file_alias_count(handle, bin_fs, fildes2) == 0 && !source_same {
-                    vfs_close_handle(handle, flags);
+            let flags = fd_flags(fd_nonblock(fildes), false, fd_pipe(fildes));
+            // J980_r45_001: an open target is replaced in place, so its number is never free
+            // in between. A free one is claimed; one that an open in another thread holds
+            // reserved stays that open's, as on Linux (EBUSY).
+            match fd_take(fildes2, Some(source), false) {
+                Some(teardown) => {
+                    if let Some(target) = fd_slot(fildes2) {
+                        *target = source;
+                    }
+                    let _ = runtime_process::__kumo_rt_fd_set_flags_v1(
+                        fildes2,
+                        FLAG_CLOEXEC | FLAG_NONBLOCK | FLAG_PIPE,
+                        flags,
+                    );
+                    teardown
                 }
+                None if fd_install_exact(fildes2, source, flags) => Teardown::None,
+                None => return Err(Errno(EBUSY)),
             }
-            _ => {}
-        }
-        set_fd_nonblock(fildes2, fd_nonblock(fildes));
-        set_fd_cloexec(fildes2, false);
-        set_fd_pipe(fildes2, fd_pipe(fildes));
-        *fd_slot(fildes2).ok_or(Errno(EBADF))? = source;
+        };
+        teardown.run();
         Ok(fildes2)
     }
 
@@ -4423,18 +4490,18 @@ impl Pal for Sys {
             }
             // dup() is the trait default `fcntl(F_DUPFD, 0)`; std's try_clone lands here.
             F_DUPFD | F_DUPFD_CLOEXEC => {
-                if matches!(*slot, FdSlot::Closed) {
+                // J980_r45_001: under FD_LOCK, so a racing close of the source counts the copy
+                // as an alias and keeps what both name.
+                let _table = FD_LOCK.lock();
+                let source = *fd_slot(fildes).ok_or(Errno(EBADF))?;
+                if matches!(source, FdSlot::Closed) {
                     return Err(Errno(EBADF));
                 }
-                let source = *slot;
                 let Some(new) = fd_alloc_from(arg as c_int) else {
                     return Err(Errno(EMFILE));
                 };
-                *fd_slot(new).ok_or(Errno(EBADF))? = source;
-                set_fd_nonblock(new, fd_nonblock(fildes));
-                set_fd_cloexec(new, cmd == F_DUPFD_CLOEXEC);
-                set_fd_pipe(new, fd_pipe(fildes));
-                Ok(new)
+                let flags = fd_flags(fd_nonblock(fildes), cmd == F_DUPFD_CLOEXEC, fd_pipe(fildes));
+                Ok(new.install(source, flags))
             }
             _ => Err(Errno(EINVAL)),
         }
@@ -5063,14 +5130,8 @@ impl Pal for Sys {
             // POSIX's lowest-free-descriptor rule, from 0: unlike files (fd_alloc keeps
             // 0..2 for granted streams), the null device is exactly what belongs in an
             // ungranted std stream, and std's start-up relies on landing there.
-            let fildes = (0..FD_SLOTS as c_int)
-                .find(|&fd| matches!(fd_slot(fd), Some(FdSlot::Closed)))
-                .ok_or(Errno(EMFILE))?;
-            if let Some(slot) = fd_slot(fildes) {
-                *slot = FdSlot::Null;
-            }
-            set_fd_cloexec(fildes, oflag & 0x80000 != 0);
-            return Ok(fildes);
+            let fildes = fd_alloc_from(0).ok_or(Errno(EMFILE))?;
+            return Ok(fildes.install(FdSlot::Null, fd_flags(false, oflag & 0x80000 != 0, false)));
         }
         let mut resolved = [0u8; VFS_MAX_PATH];
         let path = at_path(dirfd, path, &mut resolved)?;
@@ -5099,16 +5160,13 @@ impl Pal for Sys {
                 let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
                 let mut dir_path = [0u8; VFS_MAX_PATH];
                 dir_path[..path.len()].copy_from_slice(path);
-                if let Some(slot) = fd_slot(fildes) {
-                    *slot = FdSlot::Dir {
-                        path: dir_path,
-                        path_len: path.len() as u16,
-                        cursor: 0,
-                        ino: 1,
-                    };
-                }
-                set_fd_cloexec(fildes, oflag & 0x80000 != 0);
-                return Ok(fildes);
+                let dir = FdSlot::Dir {
+                    path: dir_path,
+                    path_len: path.len() as u16,
+                    cursor: 0,
+                    ino: 1,
+                };
+                return Ok(fildes.install(dir, fd_flags(false, oflag & 0x80000 != 0, false)));
             }
             let (channel, remote, _) = vfs_route(path);
             let mut stat_request = [0u8; 3 + VFS_MAX_PATH];
@@ -5127,16 +5185,13 @@ impl Pal for Sys {
                 let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
                 let mut dir_path = [0u8; VFS_MAX_PATH];
                 dir_path[..path.len()].copy_from_slice(path);
-                if let Some(slot) = fd_slot(fildes) {
-                    *slot = FdSlot::Dir {
-                        path: dir_path,
-                        path_len: path.len() as u16,
-                        cursor: 0,
-                        ino: reply_id(&stat_reply, n, VFS_STAT_REPLY_LEN_V1),
-                    };
-                }
-                set_fd_cloexec(fildes, oflag & 0x80000 != 0);
-                return Ok(fildes);
+                let dir = FdSlot::Dir {
+                    path: dir_path,
+                    path_len: path.len() as u16,
+                    cursor: 0,
+                    ino: reply_id(&stat_reply, n, VFS_STAT_REPLY_LEN_V1),
+                };
+                return Ok(fildes.install(dir, fd_flags(false, oflag & 0x80000 != 0, false)));
             }
             if want_dir {
                 return Err(Errno(ENOTDIR));
@@ -5166,28 +5221,25 @@ impl Pal for Sys {
         let size = u64::from_le_bytes(reply[5..13].try_into().unwrap());
         let ino = reply_id(&reply, n, VFS_OPEN_REPLY_LEN_V1);
         let mut stored_path = [0u8; VFS_MAX_PATH]; stored_path[..path.len()].copy_from_slice(path);
-        if let Some(slot) = fd_slot(fildes) {
-            *slot = FdSlot::File {
-                handle,
-                offset: 0,
-                size,
-                ino,
-                flags: (if oflag & O_APPEND != 0 {
-                    FD_FILE_APPEND
-                } else {
-                    0
-                }) | if is_bin_fs { FD_FILE_BIN_FS } else { 0 },
-                path: stored_path,
-                path_len: path.len() as u16,
-                access: oflag & O_ACCMODE,
-            };
-        }
-        set_fd_cloexec(fildes, oflag & 0x80000 != 0);
+        let file = FdSlot::File {
+            handle,
+            offset: 0,
+            size,
+            ino,
+            flags: (if oflag & O_APPEND != 0 {
+                FD_FILE_APPEND
+            } else {
+                0
+            }) | if is_bin_fs { FD_FILE_BIN_FS } else { 0 },
+            path: stored_path,
+            path_len: path.len() as u16,
+            access: oflag & O_ACCMODE,
+        };
+        let fildes = fildes.install(file, fd_flags(false, oflag & 0x80000 != 0, false));
         if oflag & O_TRUNC != 0 {
             if let Err(error) = Self::ftruncate(fildes, 0) {
-                if let Some(slot) = fd_slot(fildes) {
-                    *slot = FdSlot::Closed;
-                }
+                // J980_r45_001: a full close, so the server-side open is released too.
+                let _ = Self::close(fildes);
                 return Err(error);
             }
         }
@@ -5202,34 +5254,16 @@ impl Pal for Sys {
         let Some((first, second)) = channel_pair() else {
             return Err(Errno(EMFILE));
         };
-        // Install each end before allocating the next: `fd_alloc` reports the lowest
-        // CLOSED slot, so allocating both first returned the SAME descriptor twice and the
-        // second install overwrote the first (SH4: the parent's pipe read landed on its own
-        // write slot and answered EBADF).
-        let Some(read_fd) = fd_alloc() else {
+        // J980_r45_001: both numbers are reserved before either is published, so no other
+        // thread can be handed either one, and a failure frees both.
+        let (Some(read_fd), Some(write_fd)) = (fd_alloc(), fd_alloc()) else {
             close_handle(first);
             close_handle(second);
             return Err(Errno(EMFILE));
         };
-        if let Some(slot) = fd_slot(read_fd) {
-            *slot = FdSlot::Input(first);
-        }
-        let Some(write_fd) = fd_alloc() else {
-            if let Some(slot) = fd_slot(read_fd) {
-                *slot = FdSlot::Closed;
-            }
-            close_handle(first);
-            close_handle(second);
-            return Err(Errno(EMFILE));
-        };
-        if let Some(slot) = fd_slot(write_fd) {
-            *slot = FdSlot::Output(second);
-        }
-        for fd in [read_fd, write_fd] {
-            set_fd_nonblock(fd, flags & 0x800 != 0);
-            set_fd_cloexec(fd, flags & 0x80000 != 0);
-            set_fd_pipe(fd, true);
-        }
+        let end_flags = fd_flags(flags & 0x800 != 0, flags & 0x80000 != 0, true);
+        let read_fd = read_fd.install(FdSlot::Input(first), end_flags);
+        let write_fd = write_fd.install(FdSlot::Output(second), end_flags);
         unsafe { *fildes.as_mut_ptr() = [read_fd, write_fd] };
         Ok(())
     }
@@ -5498,13 +5532,12 @@ impl Pal for Sys {
             spawn::Action,
         };
 
-        // J976_r43_001 (NR1c): one spawn at a time per process. The descriptor table is
-        // still unsynchronized: `openat` claims a free slot, waits on the VFS server, then
-        // fills the slot. Two spawning threads could claim one slot, and one would then read
-        // or close the other's descriptor (the NR1c proof saw EBADF from four spawning
-        // threads). Spawn already makes VFS round trips one at a time, so this costs no
-        // parallelism. It does not protect a spawn from descriptor calls on other threads;
-        // that waits for shared descriptor ownership.
+        // J976_r43_001 (NR1c): one spawn at a time per process. It was added because two
+        // spawning threads' `openat`s could claim one descriptor (EBADF from four spawning
+        // threads). J980_r45_001 (NR1d) fixed that at the root: numbers are now reserved in
+        // kumo-rt's owner before the VFS round trip, and the descriptor snapshot below is
+        // taken under FD_LOCK. The lock stays because spawn's VFS round trips already run one
+        // at a time, so it costs no parallelism, and it keeps one launch's grants together.
         let _one_spawn = SPAWN_LOCK.lock();
         let mut cwd = [0u8; VFS_MAX_PATH];
         let mut cwd_len = cwd_copy(&mut cwd);
@@ -5548,10 +5581,13 @@ impl Pal for Sys {
         let grant = spawn_grant(&envs[..envn]);
         // Snapshot occupied slots only: a path-bearing slot is large, and cloning
         // 64 empty entries needlessly grows the allocator's retained arena. — KESTREL
-        let original: alloc::vec::Vec<(usize, FdSlot)> = (0..FD_SLOTS).filter_map(|fd| {
-            let slot = fd_slot(fd as c_int).copied()?;
-            (!matches!(slot, FdSlot::Closed)).then_some((fd, slot))
-        }).collect();
+        let original: alloc::vec::Vec<(usize, FdSlot)> = {
+            let _table = FD_LOCK.lock();
+            (0..FD_SLOTS).filter_map(|fd| {
+                let slot = fd_slot(fd as c_int).copied()?;
+                (!matches!(slot, FdSlot::Closed)).then_some((fd, slot))
+            }).collect()
+        };
         let mut planned = original.clone();
         let mut touched = [false; FD_SLOTS]; let mut needed = [false; FD_SLOTS];
         let mut actions: alloc::vec::Vec<Redirect> = alloc::vec::Vec::new();
@@ -6020,11 +6056,7 @@ impl PalEpoll for Sys {
             port,
             entries: [None; EPOLL_ENTRIES],
         });
-        if let Some(slot) = fd_slot(fd) {
-            *slot = FdSlot::Epoll { set: set as u8 };
-        }
-        set_fd_cloexec(fd, flags & 0x80000 != 0);
-        Ok(fd)
+        Ok(fd.install(FdSlot::Epoll { set: set as u8 }, fd_flags(false, flags & 0x80000 != 0, false)))
     }
 
     unsafe fn epoll_ctl(epfd: c_int, op: c_int, fd: c_int, event: *mut epoll_event) -> Result<()> {
@@ -6461,15 +6493,16 @@ impl PalSocket for Sys {
                         let _ = net_call(KNS1_OP_CLOSE, new_id, 0, 0, &[]);
                         return Err(Errno(EMFILE));
                     };
-                    if let Some(slot) = fd_slot(fildes) {
-                        *slot = FdSlot::Socket {
+                    let fildes = fildes.install(
+                        FdSlot::Socket {
                             id: new_id,
                             kind: SOCKET_KIND_TCP,
                             flags: 0,
                             rcv_timeo_ms: 0,
                             snd_timeo_ms: 0,
-                        };
-                    }
+                        },
+                        0,
+                    );
                     if !address.is_null() && !address_len.is_null() && payload_len >= KNS1_ADDR_LEN {
                         let message = unsafe { (&raw const NET_MESSAGE).as_ref().unwrap() };
                         let base = KNS1_HEADER_LEN;
@@ -6975,16 +7008,14 @@ impl PalSocket for Sys {
             let _ = net_call(KNS1_OP_CLOSE, id, 0, 0, &[]);
             return Err(Errno(EMFILE));
         };
-        if let Some(slot) = fd_slot(fildes) {
-            *slot = FdSlot::Socket {
-                id,
-                kind: fd_kind,
-                flags: if nonblock { FD_SOCK_NONBLOCK } else { 0 },
-                rcv_timeo_ms: 0,
-                snd_timeo_ms: 0,
-            };
-        }
-        Ok(fildes)
+        let socket = FdSlot::Socket {
+            id,
+            kind: fd_kind,
+            flags: if nonblock { FD_SOCK_NONBLOCK } else { 0 },
+            rcv_timeo_ms: 0,
+            snd_timeo_ms: 0,
+        };
+        Ok(fildes.install(socket, 0))
     }
 
     fn socketpair(domain: c_int, kind: c_int, protocol: c_int, sv: &mut [c_int; 2]) -> Result<()> {
@@ -6995,20 +7026,11 @@ impl PalSocket for Sys {
             return Err(Errno(EPROTONOSUPPORT));
         }
         let (first, second) = channel_pair().ok_or(Errno(EMFILE))?;
-        let Some(a) = fd_alloc_from(0) else {
+        let (Some(a), Some(b)) = (fd_alloc_from(0), fd_alloc_from(0)) else {
             close_handle(first); close_handle(second); return Err(Errno(EMFILE));
         };
-        *fd_slot(a).unwrap() = FdSlot::LocalSocket(first);
-        let Some(b) = fd_alloc_from(0) else {
-            *fd_slot(a).unwrap() = FdSlot::Closed;
-            close_handle(first); close_handle(second); return Err(Errno(EMFILE));
-        };
-        *fd_slot(b).unwrap() = FdSlot::LocalSocket(second);
-        for fd in [a, b] {
-            set_fd_nonblock(fd, kind & SOCK_NONBLOCK != 0);
-            set_fd_cloexec(fd, kind & SOCK_CLOEXEC != 0);
-        }
-        *sv = [a, b];
+        let end_flags = fd_flags(kind & SOCK_NONBLOCK != 0, kind & SOCK_CLOEXEC != 0, false);
+        *sv = [a.install(FdSlot::LocalSocket(first), end_flags), b.install(FdSlot::LocalSocket(second), end_flags)];
         Ok(())
     }
 }

@@ -1,4 +1,4 @@
-# Native runtime: NR0 reference, NR1a context, NR1b launch records, NR1c children and signals
+# Native runtime: NR0 reference, NR1a context, NR1b launch records, NR1c children and signals, NR1d descriptors
 <!-- J976_r43_001 -->
 
 PLAN/030 and DESIGN/008 §1.3 require full native runtime parity with the role of
@@ -164,3 +164,32 @@ the existing hereditary grant, one-heap, descriptor alias and signal behaviors.
 Use the inventory to close each required operation with native evidence. Full
 NR0 contract closure also needs the concrete FD/delegation, exec commit and dump
 protocol designs before their implementation gates can close.
+
+## NR1d descriptor numbers and flags
+
+`process_fd.rs` owns which descriptor numbers are free, reserved or open, and each
+descriptor's FD_CLOEXEC, O_NONBLOCK (channel descriptors) and pipe mark, in one atomic
+word per slot. Libc stages it verbatim like the NR1c owners; Rust std clients import six
+more v1 entries (`fd_reserve`, `fd_reserve_exact`, `fd_commit`, `fd_release`, `fd_word`,
+`fd_set_flags`); bare programs own it directly.
+
+- **Numbers.** `reserve` claims the lowest free number by compare-and-swap, *before* the
+  VFS or network round trip that fills it, so two threads opening at once can no longer
+  be handed the same descriptor (the EBADF race r43 saw). Libc holds the claim as an
+  `FdReservation`: `install` writes the slot and commits it open with its flags in one
+  step (an O_CLOEXEC descriptor is never visible without FD_CLOEXEC), and dropping it on
+  an error path frees the number.
+- **What a descriptor names stays in libc.** The `FdSlot` payload (channel, file handle,
+  offset, path, epoll set) is written only by the thread holding the number reserved,
+  under libc's `FD_LOCK`, or by the operation using an open descriptor. `FD_LOCK`
+  serializes close, dup2 and F_DUPFD with the last-alias decisions they make and the
+  offset sharing between aliases (J956_r22_001), and the spawn snapshot. Handles are
+  closed and services told after it drops.
+- **dup2** replaces an open target in place, so its number is never free in between. A
+  target that an open in another thread holds reserved stays that open's: `EBUSY`, as on
+  Linux.
+- **Still open.** A close racing another thread's read or write of the same descriptor
+  is not pinned against: the reader may use a handle the close has released. Bare
+  programs still refuse startup FD records instead of seating them as descriptors.
+
+Proof: `scripts/native-runtime-fd-smoke.py --sdk <sdk> --out <dir> [--target opi5]`.
