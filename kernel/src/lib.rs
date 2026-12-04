@@ -377,6 +377,7 @@ pub fn stage_a(boot: &BootInfo) -> ! {
         && (1..=kumo_abi::boot::CMDLINE_MAX as u64).contains(&boot.cmdline.len)
     {
         kumo_hal::active::clean_dcache_to_poc(boot.cmdline.ptr as usize, boot.cmdline.len as usize);
+        apply_cmdline_console_level(boot);
     }
 
     if report.has_initrd {
@@ -1042,6 +1043,29 @@ fn take_held_escape(out: &mut [u8]) -> usize {
         *slot = (word >> (8 * i)) as u8;
     }
     len
+}
+
+/// J978_r46_001: honor `quiet`, `loglevel=N` and `debug` on the boot command line (Nijigumo's
+/// `options` key), with Linux's meaning (`kumo_abi::boot::console_level`). Applied as early
+/// as the line is readable, so the boot itself is as quiet as it asks. The caller has checked
+/// the ABI version, pointer and length and cleaned the bytes to PoC. Sora's
+/// `/etc/sysctl.conf` may set the level again later, as systemd-sysctl does on Linux.
+fn apply_cmdline_console_level(boot: &BootInfo) {
+    let mut line = [0u8; kumo_abi::boot::CMDLINE_MAX];
+    let len = (boot.cmdline.len as usize).min(line.len());
+    for (i, slot) in line.iter_mut().take(len).enumerate() {
+        // SAFETY: the loader wrote `len` bytes there (validated by the caller). Byte-wide
+        // volatile reads, as the snapshot copy does: the source may sit in a Device mapping.
+        *slot = unsafe { core::ptr::read_volatile((boot.cmdline.ptr as *const u8).add(i)) };
+    }
+    if let Some(level) = kumo_abi::boot::console_level(&line[..len]) {
+        let previous = kmsg::set_console_level(level);
+        klog!(
+            "CONSOLE LEVEL      Check     {} from the boot command line (was {})\n",
+            level,
+            previous.unwrap_or(level)
+        );
+    }
 }
 
 /// J966_r33_001 (PLAN/014 MP0): hold the userland POST until Sora's serve loop is live.

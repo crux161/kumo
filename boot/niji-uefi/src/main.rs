@@ -1594,11 +1594,9 @@ unsafe fn stamp_boot_config(
     // j932 (SH8-f, D2): `root = uuid:<hex>` becomes the command line `root=uuid:<hex>`, written
     // after the struct in BootInfo's own allocation (see `alloc_bootinfo`). The kernel copies
     // it into Sora's BootInfo snapshot; Sora mounts the RedoxFS volume with that UUID at `/`.
+    // J978_r46_001: the `options` words follow it on the same line (`BootConfig::cmdline`).
     match config.map(|cfg| (cfg.root, cfg.root_cmdline())) {
         Some((Some(_), Some((line, len)))) if len <= kumo_abi::boot::CMDLINE_MAX => {
-            let dst = unsafe { (boot_ptr as *mut u8).add(size_of::<BootInfo>()) };
-            unsafe { core::ptr::copy_nonoverlapping(line.as_ptr(), dst, len) };
-            unsafe { (*boot_ptr).cmdline = RawSlice::from_raw_parts(dst as u64, len as u64) };
             let text = core::str::from_utf8(&line[..len]).unwrap_or("");
             kprint!(con_out, "root         : {}\r\n", text);
         }
@@ -1608,6 +1606,15 @@ unsafe fn stamp_boot_config(
             value
         ),
         _ => {}
+    }
+    if let Some((line, len)) = config.and_then(|cfg| cfg.cmdline()) {
+        let dst = unsafe { (boot_ptr as *mut u8).add(size_of::<BootInfo>()) };
+        unsafe { core::ptr::copy_nonoverlapping(line.as_ptr(), dst, len) };
+        unsafe { (*boot_ptr).cmdline = RawSlice::from_raw_parts(dst as u64, len as u64) };
+        if config.is_some_and(|cfg| cfg.options.is_some()) {
+            let text = core::str::from_utf8(&line[..len]).unwrap_or("");
+            kprint!(con_out, "cmdline      : {}\r\n", text);
+        }
     }
     unsafe { ((*boot_services).free_pool)(buffer) };
 }

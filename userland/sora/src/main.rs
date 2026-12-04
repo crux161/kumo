@@ -16,7 +16,8 @@ use kumo_abi::{
     BMP_VIEW_PATH, BRUSH_PATH, CAT_PATH, DRV_GPU_PATH, DRV_XHCI_PATH, FAT32_IMG_PATH, FATFS_PATH,
     GFX_CLIENT_PATH, GPU_CONTAIN_CLIENT_PATH, GPU_CONTAIN_SERVER_PATH, GPU_LANE_PATH, GROUP_PATH,
     HOSTNAME_PATH, IDENTITYD_PATH, KILO_PATH, LS_PATH, NETSTACK_PATH, PASSWD_PATH, REDOXFSD_PATH,
-    RELIBC_SMOKE_PATH, SHADOW_PATH, STD_SMOKE_PATH, SVC_HEALTH_PATH, TTYD_PATH, WC_PATH,
+    RELIBC_SMOKE_PATH, SHADOW_PATH, STD_SMOKE_PATH, SVC_HEALTH_PATH, SYSCTL_CONF_PATH, TTYD_PATH,
+    WC_PATH,
 };
 use kumo_fatfs::{FatVolume, SectorReader};
 use kumo_i2c_hid::{HidDeviceKind, I2cHidBusTopology};
@@ -5202,6 +5203,8 @@ extern "C" fn sora_main(
     // headless, never transfers it).
     ROOT_WANTED.set(boot_root_uuid());
     let dtb_vmo: u64 = DTB_VMO_HANDLE.load(Ordering::Relaxed);
+    // J978_r46_001: before any service starts talking, as systemd-sysctl runs early.
+    apply_sysctl_conf(initrd, res);
 
     // Greeting.
     debug_write(b"hello from Sora via SVC\n".as_ptr(), 24);
@@ -12511,6 +12514,23 @@ const LOGIN_PAUSE_NS: u64 = 5_000_000_000;
 
 fn session() -> Option<sora::SessionUser> {
     SESSION.get()
+}
+
+/// J978_r46_001: apply `/etc/sysctl.conf` from the initrd: today its `kernel.printk` console
+/// level (`sora::sysctl_console_level`), set through the same LogLevel call as `dmesg -n`. It
+/// overrides a `quiet`/`loglevel=` on the boot command line, as sysctl.conf does on Linux.
+/// A missing or silent file leaves the level as the kernel set it.
+fn apply_sysctl_conf(initrd: Handle, resource: Handle) {
+    let mut file = [0u8; 1024];
+    let n = initrd_find(initrd, SYSCTL_CONF_PATH.as_bytes())
+        .map(|(base, len)| (base, (len as usize).min(file.len())))
+        .filter(|&(base, n)| vmo_read(initrd, base, file.as_mut_ptr(), n) == 0)
+        .map_or(0, |(_, n)| n);
+    if let Some(level) = sora::sysctl_console_level(&file[..n]) {
+        if kumo_rt::log_level(resource, u64::from(level)) == u64::MAX {
+            log(b"sysctl: kernel.printk not applied\n");
+        }
+    }
 }
 
 fn read_hostname(initrd: Handle) {

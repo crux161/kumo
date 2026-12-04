@@ -196,6 +196,17 @@ Target notes:
   cannot open AMT's non-TLS port 16994, which is all a MEBx-provisioned NUC listens on. One
   SOL session at a time, so close MeshCommander's terminal first. A mirror nobody is
   reading never stalls the kernel: bytes it cannot take are dropped.
+- **Console verbosity**: every kernel and service log line is kept for `dmesg`. The
+  console level decides which lines also reach the screen, with Linux's meaning. Two
+  persistent settings control it:
+  - The boot command line: put `options = quiet` (errors only), `loglevel=N` or `debug`
+    in `EFI/KUMO/nijigumo.conf` on the ESP or TFTP tree, or build with
+    `KUMO_BOOT_OPTIONS=quiet`.
+  - `/etc/sysctl.conf`'s `kernel.printk = N ...`, which Sora applies at boot and which
+    wins over the command line. Stage your own file with `KUMO_SYSCTL_CONF=<file>`.
+
+  Without either, the console shows warnings and worse. `dmesg -n` in the recovery
+  shell changes the level until the next boot.
 - **Without the hardware**: `scripts/netboot-smoke.sh --uefi` netboots the staged tree in
   QEMU the way the NUC does (OVMF's own PXE → Nijigumo → KUMO) and saves the screen;
   `scripts/netboot-smoke.sh` does the legacy BIOS path.

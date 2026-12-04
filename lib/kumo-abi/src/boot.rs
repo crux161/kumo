@@ -321,6 +321,55 @@ pub fn root_uuid(cmdline: &[u8]) -> Option<[u8; 16]> {
     found
 }
 
+/// J978_r46_001: the console level the boot command line asks for, with Linux's meaning:
+/// `loglevel=N` shows messages more urgent than N (N 0-15), `quiet` is `loglevel=4` (errors and
+/// worse), and `debug` is `loglevel=10` (everything). The last of these words wins, as in Linux.
+///
+/// The result is KUMO's console level, which shows messages *at or above* it in urgency
+/// ([`crate::sys::log_level`]), so Linux's N becomes N-1, clamped to 0..=7. Linux's
+/// `loglevel=0` (nothing at all) has no KUMO equivalent and is shown as EMERG only.
+/// `None` when the line says nothing about the console.
+pub fn console_level(cmdline: &[u8]) -> Option<u8> {
+    let mut level = None;
+    for word in cmdline.split(|b| b.is_ascii_whitespace()) {
+        let linux = match word {
+            b"quiet" => 4,
+            b"debug" => 10,
+            _ => match word.strip_prefix(b"loglevel=").and_then(parse_decimal) {
+                Some(n) => n,
+                None => continue,
+            },
+        };
+        level = Some(linux_console_level(linux));
+    }
+    level
+}
+
+/// Linux's `console_loglevel` N (shows levels below N) as KUMO's (shows levels up to and
+/// including it). Shared with Sora's `/etc/sysctl.conf` `kernel.printk`.
+pub const fn linux_console_level(linux: u32) -> u8 {
+    let shown = if linux == 0 { 0 } else { linux - 1 };
+    if shown > 7 {
+        7
+    } else {
+        shown as u8
+    }
+}
+
+fn parse_decimal(text: &[u8]) -> Option<u32> {
+    if text.is_empty() || text.len() > 3 {
+        return None;
+    }
+    let mut n = 0u32;
+    for &c in text {
+        if !c.is_ascii_digit() {
+            return None;
+        }
+        n = n * 10 + u32::from(c - b'0');
+    }
+    Some(n)
+}
+
 /// 32 hex digits, hyphens anywhere ignored, to 16 bytes.
 pub fn parse_uuid(text: &[u8]) -> Option<[u8; 16]> {
     let mut out = [0u8; 16];
@@ -389,6 +438,46 @@ mod tests {
             None,
             "two roots are ambiguous"
         );
+    }
+
+    #[test]
+    fn console_level_reads_linux_words() {
+        use crate::sys::log_level::{DEBUG, EMERG, ERR, WARNING};
+        assert_eq!(console_level(b""), None);
+        assert_eq!(
+            console_level(b"root=uuid:00112233445566778899aabbccddeeff"),
+            None
+        );
+        assert_eq!(
+            console_level(b"quiet"),
+            Some(ERR),
+            "quiet shows errors and worse"
+        );
+        assert_eq!(console_level(b"loglevel=5"), Some(WARNING));
+        assert_eq!(console_level(b"loglevel=1"), Some(EMERG));
+        assert_eq!(
+            console_level(b"loglevel=0"),
+            Some(EMERG),
+            "nothing is not expressible"
+        );
+        assert_eq!(console_level(b"loglevel=8"), Some(DEBUG));
+        assert_eq!(console_level(b"loglevel=15"), Some(DEBUG));
+        assert_eq!(console_level(b"debug"), Some(DEBUG));
+        assert_eq!(
+            console_level(b"quiet loglevel=5"),
+            Some(WARNING),
+            "the last word wins"
+        );
+        assert_eq!(console_level(b"loglevel=5 quiet"), Some(ERR));
+        assert_eq!(
+            console_level(b"root=uuid:00112233445566778899aabbccddeeff  quiet"),
+            Some(ERR)
+        );
+        assert_eq!(
+            console_level(b"loglevel= loglevel=x loglevel=1234 quieter"),
+            None
+        );
+        assert_eq!(linux_console_level(3), ERR - 1);
     }
 
     #[test]

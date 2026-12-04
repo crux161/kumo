@@ -27,7 +27,9 @@ use kumo_abi::initrd::{
     SDK_SMOKE_PATH, SORA_INIT_PATH, STD_SMOKE_PATH, SVC_HEALTH_PATH, THREADS_PATH, TTYD_PATH,
     WC_PATH,
 };
-use kumo_abi::initrd::{GROUP_PATH, HOSTNAME_PATH, IDENTITYD_PATH, PASSWD_PATH, SHADOW_PATH};
+use kumo_abi::initrd::{
+    GROUP_PATH, HOSTNAME_PATH, IDENTITYD_PATH, PASSWD_PATH, SHADOW_PATH, SYSCTL_CONF_PATH,
+};
 
 mod identity;
 mod redoxfs_image;
@@ -708,6 +710,27 @@ fn render_boot_manifest(
     out
 }
 
+/// J978_r46_001: the manifest's `options = ...` line for `KUMO_BOOT_OPTIONS`, or nothing when
+/// it is unset or blank. Printable ASCII on one line, no `#` (the manifest's comment mark),
+/// and short enough to share the kernel's command line with a `root=` word.
+fn boot_options_line(value: Option<&str>) -> Result<Option<String>, String> {
+    let Some(words) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if words.len() > kumo_abi::boot::CMDLINE_MAX - 48
+        || !words
+            .bytes()
+            .all(|b| (0x20..0x7f).contains(&b) && b != b'#')
+    {
+        return Err(format!(
+            "KUMO_BOOT_OPTIONS must be printable ASCII without '#', at most {} bytes",
+            kumo_abi::boot::CMDLINE_MAX - 48
+        ));
+    }
+    let words: Vec<&str> = words.split_ascii_whitespace().collect();
+    Ok(Some(format!("options = {}\n", words.join(" "))))
+}
+
 /// What the manifest needs to name a compressed initrd.
 struct InitrdZstd {
     sha256_hex: String,
@@ -797,6 +820,11 @@ fn stage_boot_manifest(
         Ok(_) => return Err("KUMO_ROOT_UUID must be 32 hex digits".into()),
         Err(env::VarError::NotPresent) => {}
         Err(_) => return Err("KUMO_ROOT_UUID must be UTF-8".into()),
+    }
+    // J978_r46_001: boot command-line words, as GRUB_CMDLINE_LINUX (`quiet`, `loglevel=3`).
+    // The file on the ESP can also be edited by hand; this only seeds it at image time.
+    if let Some(line) = boot_options_line(env::var("KUMO_BOOT_OPTIONS").ok().as_deref())? {
+        manifest.push_str(&line);
     }
     fs::write(&staged_path, manifest)
         .map_err(|err| format!("write {}: {err}", staged_path.display()))?;
@@ -1429,6 +1457,7 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
                 })
                 .unwrap_or_default();
             let autoexec = build_autoexec();
+            let sysctl_conf = sysctl_conf()?;
             let shadow = identity::shadow_file()?;
             // SH7-d2: the Linux tree the persona shim reads through its filesystem grant.
             // J972_r38_001 (PLAN/028 NS4): also expose the unprivileged userland tools under
@@ -1545,6 +1574,7 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
                 (PASSWD_PATH, identity::PASSWD.as_bytes()),
                 (GROUP_PATH, identity::GROUP.as_bytes()),
                 (SHADOW_PATH, shadow.as_bytes()),
+                (SYSCTL_CONF_PATH, sysctl_conf.as_slice()),
                 (kumo_abi::PAYLOADD_PATH, payloadd.as_slice()),
             ];
             if let Some(probe) = &redoxprobe {
@@ -1766,6 +1796,31 @@ fn build_ttyd_image(root: &Path) -> Result<Vec<u8>, String> {
 /// passing (the program echoes its argv), and `cat` combines argv with a granted read-only
 /// initrd capability — together exercising the shared evaluator end to end; the comment
 /// line proves comment-skipping.
+/// J978_r46_001: the image's `/etc/sysctl.conf`. By default a commented file that sets
+/// nothing, as a fresh Linux install ships; `KUMO_SYSCTL_CONF=<file>` stages that file
+/// instead (e.g. one holding `kernel.printk = 4 4 1 7` for a quiet console).
+const DEFAULT_SYSCTL_CONF: &str = "\
+# /etc/sysctl.conf - kernel parameters Sora applies at boot (systemd-sysctl's syntax).
+# Lines are `key = value`; '#' and ';' start comments. KUMO honors:
+#
+#   kernel.printk = CONSOLE [DEFAULT MIN BOOT]
+#       The console log level, with Linux's meaning: messages more urgent than
+#       CONSOLE reach the screen; every message is kept for `dmesg`. 4 shows errors
+#       and worse (Linux `quiet`), 5 adds warnings (KUMO's default), 8 shows all.
+#       Only the first number is used. It overrides `quiet`/`loglevel=` given on the
+#       boot command line (Nijigumo's `options` key).
+#
+#kernel.printk = 4 4 1 7
+";
+
+fn sysctl_conf() -> Result<Vec<u8>, String> {
+    match env::var_os("KUMO_SYSCTL_CONF") {
+        Some(path) if !path.is_empty() => fs::read(&path)
+            .map_err(|err| format!("KUMO_SYSCTL_CONF {}: {err}", Path::new(&path).display())),
+        _ => Ok(DEFAULT_SYSCTL_CONF.as_bytes().to_vec()),
+    }
+}
+
 fn build_autoexec() -> Vec<u8> {
     b"# KUMO autoexec: shell command lines; '#' comments and blank lines ignored\n\
       echo kumo autoexec online\n\
@@ -2005,6 +2060,7 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
     let cat = build_x86_user_bin(root, "cat")?;
     let wc = build_x86_user_bin(root, "wc")?;
     let shadow = identity::shadow_file()?;
+    let sysctl_conf = sysctl_conf()?;
     let fat32_img = build_fat32_image(hello.as_slice(), &[]);
     build_initrd(&[
         // The shared block POST reads the first entry's path as bin/sora. — MILVUS
@@ -2025,6 +2081,7 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
         (PASSWD_PATH, identity::PASSWD.as_bytes()),
         (GROUP_PATH, identity::GROUP.as_bytes()),
         (SHADOW_PATH, shadow.as_bytes()),
+        (SYSCTL_CONF_PATH, sysctl_conf.as_slice()),
     ])
 }
 
@@ -4648,6 +4705,31 @@ mod boot_manifest_tests {
         assert!(parse_pl011_console_arg("dw8250@0x1c00030000").is_err());
         assert!(parse_pl011_console_arg("pl011@0xffffffffffffffff").is_err());
         assert!(parse_pl011_console_arg("pl011@0x1c00030001").is_err());
+    }
+
+    #[test]
+    fn boot_options_round_trip_into_the_loader_and_kernel() {
+        use super::boot_options_line;
+        assert_eq!(boot_options_line(None), Ok(None));
+        assert_eq!(boot_options_line(Some("  ")), Ok(None));
+        let line = boot_options_line(Some("  quiet   loglevel=3 "))
+            .unwrap()
+            .unwrap();
+        assert_eq!(line, "options = quiet loglevel=3\n");
+        let text = format!(
+            "{}{line}",
+            render_boot_manifest(
+                &ImagePlan::new("", HardwareTarget::OrangePi5Plus),
+                None,
+                None
+            )
+        );
+        let (bytes, n) = BootConfig::parse(&text).unwrap().cmdline().unwrap();
+        assert_eq!(&bytes[..n], b"quiet loglevel=3");
+        assert_eq!(kumo_abi::boot::console_level(&bytes[..n]), Some(2));
+        assert!(boot_options_line(Some("quiet # no")).is_err());
+        assert!(boot_options_line(Some("quiet\nroot=uuid:0")).is_err());
+        assert!(boot_options_line(Some(&"x".repeat(300))).is_err());
     }
 }
 

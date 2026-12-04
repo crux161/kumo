@@ -14,8 +14,10 @@ pub const INITRD_VERSION: u32 = 1;
 /// refuses an initrd that would not fit. J563's `bin/identityd`, the 26th entry, overflowed the
 /// 2048 bytes each of them used to hard-code. SH7-d1 (j889): 50, the most whose table still fits
 /// 4096 bytes (16 + 50 × 80 = 4016), for the persona probes; later Linux programs live on the
-/// FAT image, not the initrd.
-pub const INITRD_MAX_ENTRIES: usize = 50;
+/// FAT image, not the initrd. J978_r46_001: 64 (5136 bytes), because `etc/sysctl.conf` was
+/// the 51st entry. The largest reader frame (`wc`: table, argv, read and line buffers) stays
+/// under 6 KiB of its 16 KiB stack.
+pub const INITRD_MAX_ENTRIES: usize = 64;
 pub const INITRD_TABLE_MAX: usize = INITRD_HEADER_LEN + INITRD_MAX_ENTRIES * INITRD_ENTRY_LEN;
 pub const SORA_INIT_PATH: &str = "bin/sora";
 pub const SVC_HEALTH_PATH: &str = "bin/svc-health";
@@ -136,6 +138,9 @@ pub const HOSTNAME_PATH: &str = "etc/hostname";
 pub const PASSWD_PATH: &str = "etc/passwd";
 pub const GROUP_PATH: &str = "etc/group";
 pub const SHADOW_PATH: &str = "etc/shadow";
+/// J978_r46_001: kernel parameters Sora applies at boot, as Linux's systemd-sysctl reads
+/// `/etc/sysctl.conf`. Today only `kernel.printk` (the console log level) is honored.
+pub const SYSCTL_CONF_PATH: &str = "etc/sysctl.conf";
 /// The GPU client's presentation lane marker (PLAN/015 §8.32 D1). Its first line is `view` or
 /// `churn`; default images carry no marker, and Sora then keeps today's lane unchanged. Only
 /// a proof stage adds it, beside the `bin/gpu-client` it replaces.
@@ -446,8 +451,9 @@ mod tests {
 
     #[test]
     fn the_table_limit_fits_a_child_stack_with_room() {
-        assert_eq!(INITRD_TABLE_MAX, 4016);
-        assert!(INITRD_TABLE_MAX <= 4096);
+        assert_eq!(INITRD_TABLE_MAX, 5136);
+        // A third of the 16 KiB stack a launched child gets, leaving the rest to its frames.
+        assert!(INITRD_TABLE_MAX <= 16 * 1024 / 3);
     }
 
     #[test]

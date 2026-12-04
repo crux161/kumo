@@ -1044,6 +1044,55 @@ pub fn log_level_name(level: u64) -> Option<&'static [u8]> {
         .copied()
 }
 
+/// J978_r46_001: the console level `/etc/sysctl.conf` asks for, as Linux's systemd-sysctl
+/// reads it. Lines are `key = value`; `#` and `;` start comments; a leading `-` (ignore
+/// failure) is accepted. `kernel.printk` (or `kernel/printk`) carries up to four numbers, of
+/// which only the first, the console log level, is used; it has Linux's meaning (shows levels
+/// below it) and is converted by [`kumo_abi::boot::linux_console_level`]. The last valid
+/// assignment wins. `None` when the file does not set it.
+pub fn sysctl_console_level(text: &[u8]) -> Option<u8> {
+    let mut level = None;
+    for raw in text.split(|&b| b == b'\n') {
+        let line = trim_ascii(raw);
+        if line.is_empty() || line[0] == b'#' || line[0] == b';' {
+            continue;
+        }
+        let line = line.strip_prefix(b"-").unwrap_or(line);
+        let Some(eq) = line.iter().position(|&b| b == b'=') else {
+            continue;
+        };
+        let key = trim_ascii(&line[..eq]);
+        if key != b"kernel.printk" && key != b"kernel/printk" {
+            continue;
+        }
+        let value = trim_ascii(&line[eq + 1..]);
+        let first = value
+            .split(|b| b.is_ascii_whitespace())
+            .find(|word| !word.is_empty());
+        let Some(first) = first else {
+            continue;
+        };
+        if first.is_empty() || first.len() > 2 || !first.iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        let n = first.iter().fold(0u32, |n, d| n * 10 + u32::from(d - b'0'));
+        level = Some(kumo_abi::boot::linux_console_level(n));
+    }
+    level
+}
+
+fn trim_ascii(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|b| !b.is_ascii_whitespace())
+        .map_or(start, |i| i + 1);
+    &bytes[start..end]
+}
+
 /// The text cell drv-fb draws, taken from the shared layout crate (pinned to
 /// `drv_fb::GLYPH_W`/`GLYPH_H` by a test).
 pub const CONSOLE_CELL_PX: (u32, u32) =
@@ -1241,6 +1290,36 @@ mod tests {
     extern crate std;
 
     use super::*;
+
+    #[test]
+    fn sysctl_conf_sets_the_console_level_like_linux() {
+        assert_eq!(sysctl_console_level(b""), None);
+        assert_eq!(sysctl_console_level(b"# kernel.printk = 3 4 1 3\n"), None);
+        assert_eq!(sysctl_console_level(b"kernel.printk = 3 4 1 3\n"), Some(2));
+        assert_eq!(
+            sysctl_console_level(b"  kernel.printk=4\n"),
+            Some(3),
+            "quiet's level"
+        );
+        assert_eq!(sysctl_console_level(b"-kernel/printk = 8 4 1 7"), Some(7));
+        assert_eq!(sysctl_console_level(b"kernel.printk = 1\r\n"), Some(0));
+        assert_eq!(
+            sysctl_console_level(
+                b"kernel.printk = 7\nnet.ipv4.ip_forward = 1\nkernel.printk = 4 4 1 7\n"
+            ),
+            Some(3),
+            "the last assignment wins"
+        );
+        assert_eq!(
+            sysctl_console_level(b"kernel.printk = 4\nkernel.printk = x\n"),
+            Some(3)
+        );
+        assert_eq!(
+            sysctl_console_level(b"kernel.printk =\n; kernel.printk = 1\n"),
+            None
+        );
+        assert_eq!(sysctl_console_level(b"kernel.printk_ratelimit = 5\n"), None);
+    }
 
     #[test]
     fn shell_routes_follow_the_root() {

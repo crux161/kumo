@@ -455,6 +455,10 @@ pub struct BootConfig<'a> {
     pub root_extents_zstd_path: Option<&'a str>,
     pub root_extents_zstd_sha256: Option<[u8; 32]>,
     pub root_extents_size: Option<u64>,
+    /// J978_r46_001: further boot command-line words, as `options` in a systemd-boot entry or
+    /// `GRUB_CMDLINE_LINUX` (`options = quiet loglevel=3`). The kernel reads `quiet`,
+    /// `loglevel=` and `debug` with Linux's meaning; Sora sees the whole line.
+    pub options: Option<&'a str>,
 }
 
 /// The compressed-initrd triple from a manifest: path, compressed-stream SHA-256, decoded size.
@@ -518,6 +522,7 @@ impl<'a> BootConfig<'a> {
         let mut root_extents_zstd_path: Option<&'a str> = None;
         let mut root_extents_zstd_sha256: Option<[u8; 32]> = None;
         let mut root_extents_size: Option<u64> = None;
+        let mut options: Option<&'a str> = None;
         let mut dtb = DtbSource::Firmware;
         for raw in text.lines() {
             let line = match raw.split_once('#') {
@@ -544,6 +549,7 @@ impl<'a> BootConfig<'a> {
                 "root_extents_zstd" => root_extents_zstd_path = Some(value),
                 "root_extents_zstd_sha256" => root_extents_zstd_sha256 = parse_sha256_hex(value),
                 "root_extents_size" => root_extents_size = value.parse().ok(),
+                "options" => options = Some(value),
                 "dtb" => {
                     dtb = if value.eq_ignore_ascii_case("firmware") {
                         DtbSource::Firmware
@@ -569,7 +575,44 @@ impl<'a> BootConfig<'a> {
             root_extents_zstd_path,
             root_extents_zstd_sha256,
             root_extents_size,
+            options,
         })
+    }
+
+    /// J978_r46_001: the whole boot command line: `root=uuid:<hex>` when [`Self::root_cmdline`]
+    /// gives one, then the `options` words, separated by single spaces. `None` when there is
+    /// nothing to say. Options that would pass [`kumo_abi::boot::CMDLINE_MAX`] are dropped
+    /// whole rather than cut mid-word, leaving the root word alone.
+    pub fn cmdline(&self) -> Option<([u8; kumo_abi::boot::CMDLINE_MAX], usize)> {
+        let mut line = [0u8; kumo_abi::boot::CMDLINE_MAX];
+        let mut len = 0;
+        if let Some((root, n)) = self.root_cmdline() {
+            line[..n].copy_from_slice(&root[..n]);
+            len = n;
+        }
+        if let Some(words) = self.options.map(str::trim).filter(|w| !w.is_empty()) {
+            let mut with = line;
+            let mut at = len;
+            let mut fits = true;
+            for word in words.split_ascii_whitespace() {
+                let need = word.len() + usize::from(at > 0);
+                if at + need > with.len() {
+                    fits = false;
+                    break;
+                }
+                if at > 0 {
+                    with[at] = b' ';
+                    at += 1;
+                }
+                with[at..at + word.len()].copy_from_slice(word.as_bytes());
+                at += word.len();
+            }
+            if fits {
+                line = with;
+                len = at;
+            }
+        }
+        (len > 0).then_some((line, len))
     }
 
     /// j932: the boot command line the `root` key asks for, `root=uuid:<32 hex digits>`, or
@@ -592,6 +635,48 @@ impl<'a> BootConfig<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cmdline_joins_root_and_options() {
+        extern crate std;
+        use std::borrow::ToOwned;
+        use std::format;
+        use std::string::String;
+        let uuid = "00112233445566778899aabbccddeeff";
+        let line = |text: &str| -> Option<String> {
+            BootConfig::parse(text)
+                .and_then(|cfg| cfg.cmdline())
+                .map(|(bytes, n)| core::str::from_utf8(&bytes[..n]).unwrap().to_owned())
+        };
+        assert_eq!(line("kernel = k\n"), None);
+        assert_eq!(
+            line("kernel = k\noptions = quiet\n").as_deref(),
+            Some("quiet")
+        );
+        assert_eq!(
+            line("kernel = k\noptions =   quiet    loglevel=3  # comment\n").as_deref(),
+            Some("quiet loglevel=3")
+        );
+        assert_eq!(
+            line(&format!(
+                "kernel = k\nroot = uuid:{uuid}\noptions = quiet\n"
+            )),
+            Some(format!("root=uuid:{uuid} quiet"))
+        );
+        assert_eq!(
+            line(&format!("kernel = k\nroot = uuid:{uuid}\n")),
+            Some(format!("root=uuid:{uuid}"))
+        );
+        let long = "x".repeat(300);
+        assert_eq!(
+            line(&format!(
+                "kernel = k\nroot = uuid:{uuid}\noptions = quiet {long}\n"
+            )),
+            Some(format!("root=uuid:{uuid}")),
+            "options too long for the line are dropped whole"
+        );
+        assert_eq!(line("kernel = k\noptions =\n"), None);
+    }
 
     #[test]
     fn root_extents_zstd_needs_all_three_keys() {

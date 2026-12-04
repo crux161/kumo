@@ -1027,7 +1027,10 @@ fn d1b_finish(mut pending: Pending, device: &mut Device, timed_out: bool) -> Opt
             meter.max_wake_ns / 1_000,
             meter.spurious
         )),
-        Some(rate) => error(format_args!(
+        // J978_r46_001: a measurement verdict, not a failure: the display keeps presenting and
+        // the watchdog is disarmed. At ERR it printed over the login shell after every boot;
+        // at NOTICE it stays in `dmesg` and on consoles set to show notices.
+        Some(rate) => log(format_args!(
             "display: D1b DISAGREEMENT: {} IRQs{}, median {}.{:03} Hz against mode {}.{:03}, {}/{} stable ({}/{} kernel-stamped), delivery {}.{:03} Hz (interval min/max {}/{} us, wake lateness max {} us, spurious {}); disarmed\n",
             meter.count,
             if timed_out { " before the watchdog" } else { "" },
