@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J980_r45_001
+#J980_r45_002
 """NR1d: descriptor numbers and flags have one owner, and threads never share a number.
 
 C (relibc) runs storms of eight threads that open files over the VFS service, make pipes,
@@ -8,9 +9,12 @@ ownership table, so any number handed to two threads at once fails the run, and 
 must carry back exactly what its own thread wrote. It also proves that a failed open frees
 its number, that O_CLOEXEC is set when the descriptor appears, that dup2 onto an open
 descriptor replaces it in place, and that a pipe's writer survives concurrent dup/close of
-its aliases and closes with the last one (the reader then sees EOF). Rust std proves its
-files land in the same owner with FD_CLOEXEC. The bare program drives the owner it compiles
-in directly. Builds use only the supplied SDK. QEMU is the default; --target opi5 uses the
+its aliases and closes with the last one (the reader then sees EOF). J980_r45_002: a close
+racing a blocked read returns at once, but the reader still gets its data and the number is
+not reused until the reader leaves; dup2 onto a descriptor in use is EBUSY; and a bare child
+spawned by C receives its dup2'd and inherited descriptors (not the FD_CLOEXEC one) and writes
+through them. Rust std proves its files land in the same owner with FD_CLOEXEC. The bare
+program drives the owner it compiles in directly. Builds use only the supplied SDK. QEMU is the default; --target opi5 uses the
 established serial/PXE harness. Every run writes a new evidence directory and keeps failures.
 """
 import argparse
@@ -29,7 +33,8 @@ children = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(children)
 
 NR1D = ["__kumo_rt_fd_" + name + "_v1" for name in
-        ("reserve", "reserve_exact", "commit", "release", "word", "set_flags")]
+        ("reserve", "reserve_exact", "commit", "release", "word", "set_flags",
+         "enter", "leave", "close_begin", "claim_idle")]
 SYMBOLS = children.SYMBOLS + NR1D
 
 C_SOURCE = r'''#include <assert.h>
@@ -39,7 +44,9 @@ C_SOURCE = r'''#include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <spawn.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 extern intptr_t __kumo_rt_fd_word_v1(int32_t);
 #define OPEN_STATE 2
@@ -78,6 +85,8 @@ static int writer;static int stop;
 static void *alias_churn(void*arg){(void)arg;int done=0;
  while(!__atomic_load_n(&stop,__ATOMIC_ACQUIRE)){int d=dup(writer);assert(d>=0);assert(write(d,"",0)==0);assert(close(d)==0);done++;}
  return (void*)(intptr_t)done;}
+static int blocked_fd;static volatile int reader_in;static char reader_got;static ssize_t reader_n;
+static void *blocked_reader(void*arg){(void)arg;reader_in=1;reader_n=read(blocked_fd,&reader_got,1);return NULL;}
 int main(void){
  int f=open("/SMOKE.ELF",O_RDONLY);assert(f==3);assert(read(f,image,sizeof image)==(ssize_t)sizeof image);assert(close(f)==0);
  assert(memcmp(image,"\177ELF",4)==0);
@@ -111,6 +120,33 @@ int main(void){
  __atomic_store_n(&stop,1,__ATOMIC_RELEASE);long churned=0;for(int i=0;i<4;i++){void*r;assert(pthread_join(a[i],&r)==0);churned+=(intptr_t)r;}
  assert(churned>0);assert(close(writer)==0);assert(read(p[0],&c,1)==0);assert(close(p[0])==0);
  printf("NR1D C LAST ALIAS CLOSES THE PIPE (%ld dup/close pairs)\n",churned);
+ /* J980_r45_002: a close racing a blocked read waits for the reader to leave. */
+ assert(pipe(p)==0);assert(p[0]==3 && p[1]==4);blocked_fd=p[0];pthread_t r;reader_in=0;
+ assert(pthread_create(&r,NULL,blocked_reader,NULL)==0);while(!reader_in) usleep(1000);usleep(200000);
+ assert(close(p[0])==0);errno=0;assert(fcntl(p[0],F_GETFD)==-1 && errno==EBADF);
+ int n=open("/dev/null",O_RDONLY);assert(n==5);
+ errno=0;assert(dup2(n,p[0])==-1 && errno==EBUSY);
+ assert(write(p[1],"k",1)==1);assert(pthread_join(r,NULL)==0);assert(reader_n==1 && reader_got=='k');
+ assert(dup2(n,3)==3);assert(close(3)==0);
+ int again=open("/dev/null",O_RDONLY);assert(again==3);assert(close(again)==0);assert(close(n)==0);
+ /* dup2 onto a descriptor another thread is using is EBUSY (recorded deviation). */
+ int q[2];assert(pipe(q)==0);blocked_fd=q[0];reader_in=0;assert(pthread_create(&r,NULL,blocked_reader,NULL)==0);
+ while(!reader_in) usleep(1000);usleep(200000);errno=0;assert(dup2(p[1],q[0])==-1 && errno==EBUSY);
+ assert(write(q[1],"b",1)==1);assert(pthread_join(r,NULL)==0);assert(reader_n==1 && reader_got=='b');
+ assert(close(q[0])==0);assert(close(q[1])==0);assert(close(p[1])==0);
+ puts("NR1D C CLOSE WAITS FOR OPERATIONS IN FLIGHT");
+ /* A bare child receives its descriptors: a dup2'd 7, an inherited one, not a CLOEXEC one. */
+ assert(pipe(p)==0);int keep=dup(p[1]);int hidden=fcntl(p[1],F_DUPFD_CLOEXEC,3);assert(keep>=0 && hidden>=0);
+ posix_spawn_file_actions_t fa;assert(posix_spawn_file_actions_init(&fa)==0);
+ assert(posix_spawn_file_actions_adddup2(&fa,p[1],7)==0);
+ char a1[8],a2[8];snprintf(a1,sizeof a1,"%d",keep);snprintf(a2,sizeof a2,"%d",hidden);
+ char*bargs[]={"/BARE.ELF","fds",a1,a2,NULL};char*benv[]={NULL};pid_t child;
+ assert(posix_spawn(&child,"/BARE.ELF",&fa,NULL,bargs,benv)==0);posix_spawn_file_actions_destroy(&fa);
+ assert(close(p[1])==0);assert(close(keep)==0);assert(close(hidden)==0);
+ char got[16]={0};size_t have=0;while(have<8){ssize_t k=read(p[0],got+have,8-have);assert(k>0);have+=(size_t)k;}
+ assert(memcmp(got,"FD7FDKEP",8)==0);int st;assert(waitpid(child,&st,0)==child && WIFEXITED(st) && WEXITSTATUS(st)==0);
+ assert(read(p[0],got,1)==0);assert(close(p[0])==0);
+ puts("NR1D C BARE CHILD SEATS ITS DESCRIPTORS");
  puts("NR1D C DESCRIPTORS OK");return 0;
 }
 '''
@@ -139,7 +175,7 @@ fn main(){
 BARE_SOURCE = r'''#![no_std]
 #![no_main]
 use kumo_abi::Handle;
-use kumo_rt::{self as k,process as rt,process_exit,startup,channel_write,debug_write};
+use kumo_rt::{self as k,process as rt,process_exit,startup,channel_write,debug_write,descriptor as d};
 use rt::FdError;
 kumo_rt::entry!(main);
 fn say(launch:&k::Startup,msg:&[u8]){if let Some(out)=launch.stdout{let _=channel_write(out,msg.as_ptr(),msg.len());}else{debug_write(msg.as_ptr(),msg.len());}}
@@ -159,7 +195,25 @@ fn owner(){
 #[unsafe(no_mangle)]
 extern "C" fn main(h:u64,_a:u64,_b:u64,_c:u64,_d:u64,_e:u64,_f:u64,_g:u64)->!{
  let launch=startup(Handle(h as u32));assert!(!launch.read_failed);
- if let Some(argv)=launch.argv{let _=k::handle_close(argv);}
+ let mut args=[0u8;256];
+ if let Some(argv)=launch.argv{assert_eq!(k::vmo_read(argv,0,args.as_mut_ptr(),args.len()),0);let _=k::handle_close(argv);}
+ let mut words=kumo_abi::unpack_argv(&args);let _=words.next();
+ if words.next()==Some(&b"fds"[..]){
+  let num=|w:Option<&[u8]>|w.unwrap().iter().fold(0i32,|n,c|n*10+i32::from(c-b'0'));
+  let (keep,hidden)=(num(words.next()),num(words.next()));
+  // posix_spawn's adddup2 put the pipe's write end at 7; `keep` was inherited; `hidden`
+  // was FD_CLOEXEC and must not arrive.
+  let seven=d::descriptor(7).expect("fd 7 seated");assert_eq!(seven.kind,d::KIND_OUTPUT);
+  assert_eq!(seven.flags&rt::FLAG_CLOEXEC,0);assert!(seven.flags&rt::FLAG_PIPE!=0);
+  let kept=d::descriptor(keep).expect("inherited fd seated");assert_eq!(kept.kind,d::KIND_OUTPUT);
+  assert_eq!(d::descriptor(hidden),None);assert_eq!(launch.rejected,0);
+  let s=seven.handle.unwrap();assert_eq!(channel_write(s,b"FD7".as_ptr(),3),0);
+  assert_eq!(channel_write(kept.handle.unwrap(),b"FDKEP".as_ptr(),5),0);
+  assert_eq!(d::close(7),Ok(()));assert_eq!(d::descriptor(7),None);assert_eq!(d::close(7),Err(FdError::State));
+  assert_eq!(d::dup2(keep,9),Ok(9));assert_eq!(d::close(keep),Ok(()));assert!(d::descriptor(9).is_some());
+  assert_eq!(d::close(9),Ok(()));
+  process_exit(0)
+ }
  for _ in 0..4{owner();}
  say(&launch,b"NR1D BARE DESCRIPTOR OWNER OK\n");process_exit(0)
 }

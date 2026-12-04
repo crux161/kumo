@@ -2,6 +2,7 @@
 //J975_r42_001
 //J976_r43_001
 //J980_r45_001
+//J980_r45_002
 //! The process context owner. Compiled into native libc, or directly into bare runtime apps.
 //!
 //! This file, process_path.rs, process_record.rs, process_signal.rs, process_child.rs and
@@ -465,6 +466,30 @@ pub extern "C" fn __kumo_rt_fd_word_v1(fd: i32) -> isize {
 #[unsafe(no_mangle)]
 pub extern "C" fn __kumo_rt_fd_set_flags_v1(fd: i32, mask: u32, value: u32) -> isize {
     FDS.set_flags(fd, mask, value)
+}
+
+/// Pin an open descriptor for one operation; see `FdTable::enter`.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_enter_v1(fd: i32) -> isize {
+    FDS.enter(fd)
+}
+
+/// Unpin; `FD_LAST` means the caller now tears a closing descriptor down.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_leave_v1(fd: i32) -> isize {
+    FDS.leave(fd)
+}
+
+/// Mark an open descriptor closing; `FD_LAST` means nothing is in flight.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_close_begin_v1(fd: i32) -> isize {
+    FDS.close_begin(fd)
+}
+
+/// Take an idle open descriptor back to reserved, keeping its number.
+#[unsafe(no_mangle)]
+pub extern "C" fn __kumo_rt_fd_claim_idle_v1(fd: i32) -> isize {
+    FDS.claim_idle(fd)
 }
 
 #[cfg(test)]

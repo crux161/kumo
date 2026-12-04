@@ -768,6 +768,8 @@ pub fn startup(bootstrap: Handle) -> Startup {
     // FD/alias startup messages have four bytes. ChannelRead consumes/truncates to
     // capacity; one byte could mistake a malformed multibyte tag for a simple grant.
     let mut tag = [0u8; 8];
+    #[cfg(not(target_os = "kumo"))]
+    let mut descriptors = crate::descriptor::StartupDescriptors::default();
     loop {
         let (n, raw_handle) = channel_read_with_handle(bootstrap, tag.as_mut_ptr(), tag.len());
         if n == 0 || (n as i64) < 0 {
@@ -781,6 +783,19 @@ pub fn startup(bootstrap: Handle) -> Startup {
             // A failed/EOF read transfers no handle. Close the bootstrap below;
             // dropping its queue releases grants that were never received.
             break;
+        }
+        // J980_r45_002 (NR1d): a parent's descriptor records are four bytes, and a null device
+        // or an alias carries no handle. A bare program seats them as its descriptors.
+        #[cfg(not(target_os = "kumo"))]
+        if n == 4 {
+            let (taken, spare) =
+                descriptors.record([tag[0], tag[1], tag[2], tag[3]], raw_handle as u32);
+            if taken {
+                if let Some(spare) = spare {
+                    let _ = handle_close(spare);
+                }
+                continue;
+            }
         }
         if raw_handle == 0 {
             continue;
@@ -797,11 +812,22 @@ pub fn startup(bootstrap: Handle) -> Startup {
             }
             continue;
         }
+        #[cfg(not(target_os = "kumo"))]
+        if tag[0] == crate::descriptor::STARTUP_TAG_REDIRECT {
+            if let Some(spare) = descriptors.redirect(Handle(raw_handle as u32)) {
+                let _ = handle_close(spare);
+            }
+            continue;
+        }
         if let Some(unused) = startup.install(tag[0], Handle(raw_handle as u32)) {
             let _ = handle_close(unused);
         }
     }
     let _ = handle_close(bootstrap);
+    #[cfg(not(target_os = "kumo"))]
+    {
+        startup.rejected += descriptors.apply();
+    }
     // J976_r43_001: the last valid record's signal metadata becomes this process's
     // initial signal state, as libc's startup does.
     if let Some(signals) = startup.process_signals {

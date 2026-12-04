@@ -613,9 +613,9 @@ const FD_SLOTS: usize = runtime_process::fd::FD_SLOTS;
 
 /// What each descriptor names. J980_r45_001: a slot is written only by the thread holding its
 /// number reserved (`FdReservation::install`), under `FD_LOCK`, or by the operation using an
-/// open descriptor on its own slot (offsets, socket flags). A free or reserved number reads
-/// as `Closed`. A close racing another thread's read of the same descriptor is not yet
-/// pinned against (NR1d's second step).
+/// open descriptor on its own slot (offsets, socket flags), which pins it (`FdUse`,
+/// J980_r45_002) so a concurrent close cannot tear it down underneath. A free or reserved
+/// number reads as `Closed`.
 static mut FD_TABLE: [FdSlot; FD_SLOTS] = [FdSlot::Closed; FD_SLOTS];
 
 /// One `kns1` request/reply exchange buffer. Single-threaded until the kernel owns the
@@ -2950,6 +2950,44 @@ fn fd_install_exact(fd: c_int, slot: FdSlot, flags: u32) -> bool {
     true
 }
 
+/// J980_r45_002: one operation's pin on an open descriptor. While any pin is held, a close
+/// only marks the descriptor closing: what it names (the channel, the file handle, the offset
+/// it writes back) stays intact, and the number cannot be reused. The last pin to drop
+/// finishes the close.
+struct FdUse(c_int);
+
+fn fd_use(fd: c_int) -> Result<FdUse> {
+    if runtime_process::__kumo_rt_fd_enter_v1(fd) == 0 {
+        Ok(FdUse(fd))
+    } else {
+        Err(Errno(crate::header::errno::EBADF))
+    }
+}
+
+impl Drop for FdUse {
+    fn drop(&mut self) {
+        if runtime_process::__kumo_rt_fd_leave_v1(self.0) == runtime_process::fd::FD_LAST {
+            fd_finish_close(self.0);
+        }
+    }
+}
+
+/// Tear down a closing descriptor nothing uses any more and free its number.
+fn fd_finish_close(fd: c_int) {
+    let teardown = {
+        let _table = FD_LOCK.lock();
+        fd_take(fd, None, true)
+    };
+    if let Some(teardown) = teardown {
+        teardown.run();
+    }
+}
+
+/// True when the shared owner holds `fd` open (not free, reserved or closing).
+fn fd_is_open(fd: c_int) -> bool {
+    runtime_process::fd::is_open(runtime_process::__kumo_rt_fd_word_v1(fd))
+}
+
 /// What a close or a dup2 replacement leaves to release once `FD_LOCK` is dropped.
 enum Teardown {
     None,
@@ -4138,13 +4176,17 @@ impl Pal for Sys {
     fn close(fildes: c_int) -> Result<()> {
         use crate::header::errno::EBADF;
 
-        // J980_r45_001: decide under FD_LOCK, release after it.
-        let teardown = {
-            let _table = FD_LOCK.lock();
-            fd_take(fildes, None, true)
-        };
-        teardown.ok_or(Errno(EBADF))?.run();
-        Ok(())
+        // J980_r45_002: a close marks the descriptor closing. If an operation is still using
+        // it, the last one to finish tears it down (`FdUse`); otherwise this close does, now.
+        // J980_r45_001: the teardown is decided under FD_LOCK and run after it.
+        match runtime_process::__kumo_rt_fd_close_begin_v1(fildes) {
+            runtime_process::fd::FD_LAST => {
+                fd_finish_close(fildes);
+                Ok(())
+            }
+            0 => Ok(()),
+            _ => Err(Errno(EBADF)),
+        }
     }
 
     /// POSIX dup2: the target is replaced by an alias of the source; a socket alias
@@ -4158,7 +4200,7 @@ impl Pal for Sys {
         let teardown = {
             let _table = FD_LOCK.lock();
             let source = *fd_slot(fildes).ok_or(Errno(EBADF))?;
-            if matches!(source, FdSlot::Closed) {
+            if matches!(source, FdSlot::Closed) || !fd_is_open(fildes) {
                 return Err(Errno(EBADF));
             }
             if fildes == fildes2 {
@@ -4167,21 +4209,17 @@ impl Pal for Sys {
             let flags = fd_flags(fd_nonblock(fildes), false, fd_pipe(fildes));
             // J980_r45_001: an open target is replaced in place, so its number is never free
             // in between. A free one is claimed; one that an open in another thread holds
-            // reserved stays that open's, as on Linux (EBUSY).
-            match fd_take(fildes2, Some(source), false) {
-                Some(teardown) => {
-                    if let Some(target) = fd_slot(fildes2) {
-                        *target = source;
-                    }
-                    let _ = runtime_process::__kumo_rt_fd_set_flags_v1(
-                        fildes2,
-                        FLAG_CLOEXEC | FLAG_NONBLOCK | FLAG_PIPE,
-                        flags,
-                    );
-                    teardown
-                }
-                None if fd_install_exact(fildes2, source, flags) => Teardown::None,
-                None => return Err(Errno(EBUSY)),
+            // reserved stays that open's, as on Linux (EBUSY). J980_r45_002: so does a target
+            // another thread is using or closing (recorded deviation: Linux replaces it and
+            // lets the operation in flight finish on the old file).
+            if runtime_process::__kumo_rt_fd_claim_idle_v1(fildes2) == 0 {
+                let teardown = fd_take(fildes2, Some(source), false).unwrap_or(Teardown::None);
+                FdReservation(fildes2).install(source, flags);
+                teardown
+            } else if fd_install_exact(fildes2, source, flags) {
+                Teardown::None
+            } else {
+                return Err(Errno(EBUSY));
             }
         };
         teardown.run();
@@ -4225,6 +4263,7 @@ impl Pal for Sys {
 
     /// J971_r37_001: a directory descriptor's recorded path becomes the cwd. — TEAL
     fn fchdir(fildes: c_int) -> Result<()> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::errno::{EBADF, ENOTDIR};
 
         match fd_slot(fildes).map(|slot| *slot) {
@@ -4269,6 +4308,7 @@ impl Pal for Sys {
     }
 
     fn fdatasync(fildes: c_int) -> Result<()> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         Err(unsupported())
     }
 
@@ -4280,6 +4320,7 @@ impl Pal for Sys {
     /// blocking caller, so a contending blocking request deviates the same way —
     /// recorded in JOURNAL/867; LOCK_NB is exact. — TIMBERDOODLE
     fn flock(fd: c_int, operation: c_int) -> Result<()> {
+        let _use = fd_use(fd)?; // J980_r45_002
         use crate::header::sys_file::{LOCK_EX, LOCK_NB, LOCK_SH, LOCK_UN};
 
         let wire = match operation & !LOCK_NB {
@@ -4309,6 +4350,7 @@ impl Pal for Sys {
             if flags & AT_EMPTY_PATH == 0 {
                 return Err(Errno(ENOENT));
             }
+            let _use = fd_use(fildes)?; // J980_r45_002
             let slot = fd_slot(fildes).ok_or(Errno(EBADF))?;
             match *slot {
                 FdSlot::Closed => return Err(Errno(EBADF)),
@@ -4384,11 +4426,13 @@ impl Pal for Sys {
     }
 
     fn fstatvfs(fildes: c_int, buf: Out<statvfs>) -> Result<()> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         Err(unsupported())
     }
 
     /// F_GETFL / F_SETFL with O_NONBLOCK: the only descriptor flag this backend owns.
     fn fcntl(fildes: c_int, cmd: c_int, arg: c_ulonglong) -> Result<c_int> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::bits_open_flags::{O_APPEND, O_NONBLOCK};
         use crate::header::errno::{EBADF, EINVAL, EMFILE};
         use crate::header::fcntl::{
@@ -4494,7 +4538,7 @@ impl Pal for Sys {
                 // as an alias and keeps what both name.
                 let _table = FD_LOCK.lock();
                 let source = *fd_slot(fildes).ok_or(Errno(EBADF))?;
-                if matches!(source, FdSlot::Closed) {
+                if matches!(source, FdSlot::Closed) || !fd_is_open(fildes) {
                     return Err(Errno(EBADF));
                 }
                 let Some(new) = fd_alloc_from(arg as c_int) else {
@@ -4515,6 +4559,7 @@ impl Pal for Sys {
     /// at. With no symbolic links anywhere in KUMO's namespace that path is canonical, which
     /// is all relibc's `realpath` (open O_PATH, then fpath) needs. — TEAL
     fn fpath(fildes: c_int, out: &mut [u8]) -> Result<usize> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::errno::{EBADF, ENAMETOOLONG};
         let (path, path_len) = match fd_slot(fildes).map(|slot| *slot) {
             Some(FdSlot::File { path, path_len, .. }) | Some(FdSlot::Dir { path, path_len, .. }) => {
@@ -4528,6 +4573,7 @@ impl Pal for Sys {
     }
 
     fn fsync(fildes: c_int) -> Result<()> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::errno::{EBADF, EIO};
 
         let Some(FdSlot::File { handle, flags, .. }) = fd_slot(fildes).map(|slot| *slot) else {
@@ -4552,6 +4598,7 @@ impl Pal for Sys {
     }
 
     fn ftruncate(fildes: c_int, length: off_t) -> Result<()> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::errno::{EBADF, EINVAL, EIO, EROFS};
 
         let length = u64::try_from(length).map_err(|_| Errno(EINVAL))?;
@@ -4659,6 +4706,7 @@ impl Pal for Sys {
     /// zero-record page is end-of-listing. The server is stateless across pages, so no
     /// per-fd cursor is kept here.
     fn getdents(fd: c_int, buf: &mut [u8], opaque_offset: u64) -> Result<usize> {
+        let _use = fd_use(fd)?; // J980_r45_002
         use crate::header::errno::{EBADF, EINVAL};
 
         let Ok(start) = u32::try_from(opaque_offset) else {
@@ -4673,6 +4721,7 @@ impl Pal for Sys {
     /// The cookie is the entry index itself and the server pages statelessly, so a
     /// seek has nothing to do beyond validating the descriptor (SH3-d2c).
     fn dir_seek(fd: c_int, opaque_offset: u64) -> Result<()> {
+        let _use = fd_use(fd)?; // J980_r45_002
         use crate::header::errno::{EBADF, EINVAL};
 
         if opaque_offset > u64::from(u32::MAX) {
@@ -4867,6 +4916,7 @@ impl Pal for Sys {
     /// sockets are not seekable (ESPIPE); directories have no byte cursor (EINVAL).
     /// — TIMBERDOODLE
     fn lseek(fildes: c_int, offset: off_t, whence: c_int) -> Result<off_t> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::{
             errno::{EBADF, EINVAL, ESPIPE},
             unistd::{SEEK_CUR, SEEK_END, SEEK_SET},
@@ -5276,6 +5326,7 @@ impl Pal for Sys {
     /// actually emitted, mirroring the lseek protocol the reference backends use
     /// (SH3-d2c). A record that cannot fit is EINVAL, as for getdents.
     fn posix_getdents(fildes: c_int, buf: &mut [u8]) -> Result<usize> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::errno::EBADF;
 
         let Some(FdSlot::Dir {
@@ -5334,6 +5385,7 @@ impl Pal for Sys {
     /// [`VFS_READ_MAX`] bytes per exchange — so callers loop, which is what stdio does.
     /// End of input is a zero-length read, not an error.
     fn read(fildes: c_int, buf: &mut [u8]) -> Result<usize> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::errno::{EAGAIN, EBADF, ENOTCONN};
 
         if buf.is_empty() {
@@ -5415,6 +5467,7 @@ impl Pal for Sys {
     /// Positional read: the wire read already carries an offset, so this is read()'s
     /// frame without the cursor update (SH3-d2d). O_APPEND does not affect reads.
     fn pread(fildes: c_int, buf: &mut [u8], offset: off_t) -> Result<usize> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::errno::{EBADF, EINVAL};
 
         if offset < 0 {
@@ -5585,7 +5638,8 @@ impl Pal for Sys {
             let _table = FD_LOCK.lock();
             (0..FD_SLOTS).filter_map(|fd| {
                 let slot = fd_slot(fd as c_int).copied()?;
-                (!matches!(slot, FdSlot::Closed)).then_some((fd, slot))
+                // J980_r45_002: a descriptor that is closing is not inherited.
+                (!matches!(slot, FdSlot::Closed) && fd_is_open(fd as c_int)).then_some((fd, slot))
             }).collect()
         };
         let mut planned = original.clone();
@@ -5833,6 +5887,7 @@ impl Pal for Sys {
     /// split into bounded inline vfs frames; one POSIX call still reports the accumulated
     /// result, and the per-process cursor advances only by acknowledged bytes.
     fn write(fildes: c_int, buf: &[u8]) -> Result<usize> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::errno::{EBADF, EIO, ENOTCONN};
 
         if buf.is_empty() {
@@ -5967,6 +6022,7 @@ impl Pal for Sys {
     /// (POSIX semantics), no cursor movement; the recorded size still grows so later
     /// bound checks see the extension (SH3-d2d).
     fn pwrite(fildes: c_int, buf: &[u8], offset: off_t) -> Result<usize> {
+        let _use = fd_use(fildes)?; // J980_r45_002
         use crate::header::errno::{EBADF, EINVAL, EIO};
 
         if offset < 0 {
@@ -6060,6 +6116,7 @@ impl PalEpoll for Sys {
     }
 
     unsafe fn epoll_ctl(epfd: c_int, op: c_int, fd: c_int, event: *mut epoll_event) -> Result<()> {
+        let _use = fd_use(epfd)?; // J980_r45_002
         use crate::header::{
             errno::{EBADF, EEXIST, EINVAL, ENOENT, ENOSPC, EPERM},
             sys_epoll::{EPOLL_CTL_ADD, EPOLL_CTL_DEL, EPOLL_CTL_MOD, EPOLLIN},
@@ -6150,6 +6207,7 @@ impl PalEpoll for Sys {
         timeout: c_int,
         sigmask: *const sigset_t,
     ) -> Result<usize> {
+        let _use = fd_use(epfd)?; // J980_r45_002
         use crate::header::{
             errno::{EBADF, EFAULT, EINVAL, EIO},
             sys_epoll::{epoll_data, EPOLLIN, EPOLLOUT},
@@ -6481,6 +6539,7 @@ impl PalSocket for Sys {
         address: *mut sockaddr,
         address_len: *mut socklen_t,
     ) -> Result<c_int> {
+        let _use = fd_use(socket)?; // J980_r45_002
         use crate::header::errno::{EAGAIN, EMFILE};
 
         let info = socket_info(socket)?;
@@ -6539,6 +6598,7 @@ impl PalSocket for Sys {
     }
 
     unsafe fn bind(socket: c_int, address: *const sockaddr, address_len: socklen_t) -> Result<()> {
+        let _use = fd_use(socket)?; // J980_r45_002
         let (id, _kind, _flags, _rcv, _snd) = socket_info(socket)?;
         let (ip, port) = unsafe { sockaddr_in_parse(address, address_len) }?;
         let mut payload = [0u8; KNS1_ADDR_LEN];
@@ -6557,6 +6617,7 @@ impl PalSocket for Sys {
         address: *const sockaddr,
         address_len: socklen_t,
     ) -> Result<c_int> {
+        let _use = fd_use(socket)?; // J980_r45_002
         use crate::header::errno::{EINPROGRESS, EOPNOTSUPP, ETIMEDOUT};
 
         let (id, kind, flags, _rcv, _snd) = socket_info(socket)?;
@@ -6597,6 +6658,7 @@ impl PalSocket for Sys {
         address: *mut sockaddr,
         address_len: *mut socklen_t,
     ) -> Result<()> {
+        let _use = fd_use(socket)?; // J980_r45_002
         use crate::header::errno::ENOTCONN;
 
         if matches!(fd_slot(socket), Some(FdSlot::LocalSocket(_))) {
@@ -6638,6 +6700,7 @@ impl PalSocket for Sys {
         address: *mut sockaddr,
         address_len: *mut socklen_t,
     ) -> Result<()> {
+        let _use = fd_use(socket)?; // J980_r45_002
         if matches!(fd_slot(socket), Some(FdSlot::LocalSocket(_))) {
             return unsafe { local_name(address, address_len) };
         }
@@ -6678,6 +6741,7 @@ impl PalSocket for Sys {
         option_value: *mut c_void,
         option_len: *mut socklen_t,
     ) -> Result<()> {
+        let _use = fd_use(socket)?; // J980_r45_002
         use crate::header::errno::{EINPROGRESS, EINVAL, ENOPROTOOPT};
         use crate::header::sys_socket::constants::{
             SO_ERROR, SO_RCVTIMEO, SO_SNDTIMEO, SOL_SOCKET,
@@ -6754,6 +6818,7 @@ impl PalSocket for Sys {
     }
 
     fn listen(socket: c_int, backlog: c_int) -> Result<()> {
+        let _use = fd_use(socket)?; // J980_r45_002
         use crate::header::errno::EOPNOTSUPP;
 
         let (id, kind, _flags, _rcv, _snd) = socket_info(socket)?;
@@ -6774,6 +6839,7 @@ impl PalSocket for Sys {
         address: *mut sockaddr,
         address_len: *mut socklen_t,
     ) -> Result<usize> {
+        let _use = fd_use(socket)?; // J980_r45_002
         use crate::header::errno::{EAGAIN, EFAULT, EIO};
         use crate::header::sys_socket::constants::MSG_DONTWAIT;
 
@@ -6845,11 +6911,13 @@ impl PalSocket for Sys {
     }
 
     unsafe fn recvmsg(socket: c_int, msg: *mut msghdr, flags: c_int) -> Result<usize> {
+        let _use = fd_use(socket)?; // J980_r45_002
         let _ = (socket, msg, flags);
         Err(unsupported())
     }
 
     unsafe fn sendmsg(socket: c_int, msg: *const msghdr, flags: c_int) -> Result<usize> {
+        let _use = fd_use(socket)?; // J980_r45_002
         let _ = (socket, msg, flags);
         Err(unsupported())
     }
@@ -6862,6 +6930,7 @@ impl PalSocket for Sys {
         dest_addr: *const sockaddr,
         dest_len: socklen_t,
     ) -> Result<usize> {
+        let _use = fd_use(socket)?; // J980_r45_002
         use crate::header::errno::{EDESTADDRREQ, EISCONN, EMSGSIZE, EFAULT};
 
         if let Some(FdSlot::LocalSocket(handle)) = fd_slot(socket).map(|slot| *slot) {
@@ -6919,6 +6988,7 @@ impl PalSocket for Sys {
         option_value: *const c_void,
         option_len: socklen_t,
     ) -> Result<()> {
+        let _use = fd_use(socket)?; // J980_r45_002
         use crate::header::errno::{EINVAL, ENOPROTOOPT};
         use crate::header::sys_socket::constants::{
             SO_RCVTIMEO, SO_REUSEADDR, SO_SNDTIMEO, SOL_SOCKET,
@@ -6963,6 +7033,7 @@ impl PalSocket for Sys {
     }
 
     fn shutdown(socket: c_int, how: c_int) -> Result<()> {
+        let _use = fd_use(socket)?; // J980_r45_002
         use crate::header::errno::{EINVAL, ENOTCONN};
 
         let (id, kind, _flags, _rcv, _snd) = socket_info(socket)?;

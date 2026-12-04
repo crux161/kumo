@@ -12,6 +12,10 @@ use kumo_abi::{Handle, Status};
 mod exit_hook;
 pub use exit_hook::set_exit_hook;
 
+/// J980_r45_002: bare descriptors seated from a parent's FD records. A kumo-target program
+/// has libc's descriptors instead.
+#[cfg(not(target_os = "kumo"))]
+pub mod descriptor;
 pub mod heap;
 pub mod process;
 pub mod sys;

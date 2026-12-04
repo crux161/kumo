@@ -167,11 +167,12 @@ protocol designs before their implementation gates can close.
 
 ## NR1d descriptor numbers and flags
 
-`process_fd.rs` owns which descriptor numbers are free, reserved or open, and each
-descriptor's FD_CLOEXEC, O_NONBLOCK (channel descriptors) and pipe mark, in one atomic
-word per slot. Libc stages it verbatim like the NR1c owners; Rust std clients import six
-more v1 entries (`fd_reserve`, `fd_reserve_exact`, `fd_commit`, `fd_release`, `fd_word`,
-`fd_set_flags`); bare programs own it directly.
+`process_fd.rs` owns which descriptor numbers are free, reserved, open or closing, each
+descriptor's FD_CLOEXEC, O_NONBLOCK (channel descriptors) and pipe mark, and how many
+operations are using it, in one atomic word per slot. Libc stages it verbatim like the
+NR1c owners; Rust std clients import ten more v1 entries (`fd_reserve`, `fd_reserve_exact`,
+`fd_commit`, `fd_release`, `fd_word`, `fd_set_flags`, `fd_enter`, `fd_leave`,
+`fd_close_begin`, `fd_claim_idle`); bare programs own it directly.
 
 - **Numbers.** `reserve` claims the lowest free number by compare-and-swap, *before* the
   VFS or network round trip that fills it, so two threads opening at once can no longer
@@ -187,9 +188,20 @@ more v1 entries (`fd_reserve`, `fd_reserve_exact`, `fd_commit`, `fd_release`, `f
   closed and services told after it drops.
 - **dup2** replaces an open target in place, so its number is never free in between. A
   target that an open in another thread holds reserved stays that open's: `EBUSY`, as on
-  Linux.
-- **Still open.** A close racing another thread's read or write of the same descriptor
-  is not pinned against: the reader may use a handle the close has released. Bare
-  programs still refuse startup FD records instead of seating them as descriptors.
+  Linux. So does a target another thread is using or closing; Linux would replace it and
+  let the operation in flight finish on the old file (recorded deviation).
+- **Pins (J980_r45_002).** Every libc operation that uses a descriptor (read/write and
+  their positioned forms, fstat, fcntl, lseek, getdents, fsync/ftruncate, flock, the
+  socket calls, epoll_ctl/epoll_pwait) holds an `FdUse` pin for its duration. `close`
+  marks the descriptor CLOSING and returns at once; nothing new can enter it and its
+  number is not reused, but what it names stays intact until the last pin drops, and
+  that operation finishes the close. A close racing a blocked read therefore neither
+  releases the channel under the reader nor lets it write an offset into a reused number.
+- **Bare descriptors (J980_r45_002).** `kumo_rt::descriptor` holds what a bare
+  program's open numbers name (input/output channel, AF_UNIX stream, null). Startup seats
+  a parent's `STARTUP_TAG_FD` and alias records, replays its dup/close/flags redirects and
+  closes FD_CLOEXEC descriptors, as libc's intake does. A redirect that opens a file closes
+  that number instead (no VFS client in a bare program). `Startup::stdin/stdout/stderr`
+  are unchanged.
 
 Proof: `scripts/native-runtime-fd-smoke.py --sdk <sdk> --out <dir> [--target opi5]`.

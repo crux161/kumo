@@ -2,6 +2,7 @@
 //J975_r42_001
 //J976_r43_001
 //J980_r45_001
+//J980_r45_002
 //! Shared native process context (PLAN/030 NR1a).
 //!
 //! KUMO-target consumers import the owner compiled into libc. Bare runtime programs own
@@ -50,11 +51,12 @@ mod abi {
     pub use super::owner::{
         __kumo_rt_child_exited_v1, __kumo_rt_child_live_v1, __kumo_rt_child_reap_v1,
         __kumo_rt_child_register_v1, __kumo_rt_child_set_dispositions_v1, __kumo_rt_child_view_v1,
-        __kumo_rt_cwd_copy_v1, __kumo_rt_cwd_set_v1, __kumo_rt_fd_commit_v1,
-        __kumo_rt_fd_release_v1, __kumo_rt_fd_reserve_exact_v1, __kumo_rt_fd_reserve_v1,
-        __kumo_rt_fd_set_flags_v1, __kumo_rt_fd_word_v1, __kumo_rt_parent_id_v1,
-        __kumo_rt_process_id_v1, __kumo_rt_process_record_apply_v1, __kumo_rt_set_parent_id_v1,
-        __kumo_rt_signal_action_v1, __kumo_rt_signal_deliverable_v1,
+        __kumo_rt_cwd_copy_v1, __kumo_rt_cwd_set_v1, __kumo_rt_fd_claim_idle_v1,
+        __kumo_rt_fd_close_begin_v1, __kumo_rt_fd_commit_v1, __kumo_rt_fd_enter_v1,
+        __kumo_rt_fd_leave_v1, __kumo_rt_fd_release_v1, __kumo_rt_fd_reserve_exact_v1,
+        __kumo_rt_fd_reserve_v1, __kumo_rt_fd_set_flags_v1, __kumo_rt_fd_word_v1,
+        __kumo_rt_parent_id_v1, __kumo_rt_process_id_v1, __kumo_rt_process_record_apply_v1,
+        __kumo_rt_set_parent_id_v1, __kumo_rt_signal_action_v1, __kumo_rt_signal_deliverable_v1,
         __kumo_rt_signal_dispositions_v1, __kumo_rt_signal_mask_v1, __kumo_rt_signal_pending_v1,
         __kumo_rt_signal_startup_v1,
     };
@@ -102,6 +104,10 @@ mod abi {
         pub fn __kumo_rt_fd_release_v1(fd: i32) -> isize;
         pub fn __kumo_rt_fd_word_v1(fd: i32) -> isize;
         pub fn __kumo_rt_fd_set_flags_v1(fd: i32, mask: u32, value: u32) -> isize;
+        pub fn __kumo_rt_fd_enter_v1(fd: i32) -> isize;
+        pub fn __kumo_rt_fd_leave_v1(fd: i32) -> isize;
+        pub fn __kumo_rt_fd_close_begin_v1(fd: i32) -> isize;
+        pub fn __kumo_rt_fd_claim_idle_v1(fd: i32) -> isize;
     }
 }
 
@@ -419,4 +425,48 @@ pub fn set_fd_flags(fd: i32, mask: u32, value: u32) -> Result<u32, FdError> {
     // SAFETY: scalar-only state update.
     fd_result(unsafe { abi::__kumo_rt_fd_set_flags_v1(fd, mask, value) })
         .map(|word| word as u32 & fd::FLAGS)
+}
+
+/// What `leave_fd` or `close_fd_begin` asks of the caller.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FdTeardown {
+    /// Others still use the descriptor; the last of them tears it down.
+    Later,
+    /// The caller tears the descriptor down now and then calls [`release_fd`].
+    Now,
+}
+
+fn teardown_result(code: isize) -> Result<FdTeardown, FdError> {
+    fd_result(code).map(|code| {
+        if code == fd::FD_LAST {
+            FdTeardown::Now
+        } else {
+            FdTeardown::Later
+        }
+    })
+}
+
+/// Pin an open descriptor for one operation (J980_r45_002).
+pub fn enter_fd(fd: i32) -> Result<(), FdError> {
+    // SAFETY: scalar-only state update.
+    fd_result(unsafe { abi::__kumo_rt_fd_enter_v1(fd) }).map(drop)
+}
+
+/// Unpin a descriptor. `Now` when this was the last operation on a closing one.
+pub fn leave_fd(fd: i32) -> Result<FdTeardown, FdError> {
+    // SAFETY: scalar-only state update.
+    teardown_result(unsafe { abi::__kumo_rt_fd_leave_v1(fd) })
+}
+
+/// Mark an open descriptor closing. `Now` when nothing is in flight.
+pub fn close_fd_begin(fd: i32) -> Result<FdTeardown, FdError> {
+    // SAFETY: scalar-only state update.
+    teardown_result(unsafe { abi::__kumo_rt_fd_close_begin_v1(fd) })
+}
+
+/// Take an open descriptor with nothing in flight back to reserved, keeping its number, so
+/// dup2 can replace it in place; [`commit_fd`] publishes the replacement.
+pub fn claim_idle_fd(fd: i32) -> Result<(), FdError> {
+    // SAFETY: scalar-only state update.
+    fd_result(unsafe { abi::__kumo_rt_fd_claim_idle_v1(fd) }).map(drop)
 }
