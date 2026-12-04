@@ -159,6 +159,14 @@ def run_case(name, esp, out, metal, pxehost, expect, idle):
     except Exception as error:  # noqa: BLE001 - recorded, the case fails
         result["ok"] = False
         result["error"] = repr(error)
+        # Diagnostic: does the console still answer? Enter, then whatever comes back.
+        try:
+            m = console.mark()
+            console.send(b"\r")
+            time.sleep(5.0)
+            result["after_enter"] = plain(console.text()[m:])[-400:]
+        except Exception as again:  # noqa: BLE001
+            result["after_enter"] = repr(again)
     finally:
         console.close()
     return result
@@ -171,6 +179,7 @@ def main():
     p.add_argument("--target", choices=["qemu", "opi5"], default="qemu")
     p.add_argument("--pxehost", type=Path, default=Path("/Volumes/V93/kumo/build/tools/pxehost-kumo"))
     p.add_argument("--cases", default="", help="comma-separated case names to run (default: all)")
+    p.add_argument("--repeat", type=int, default=1, help="boot each selected case this many times")
     p.add_argument("--idle", type=float, default=45.0, help="seconds the OPI5 session case sits in brush")
     a = p.parse_args()
     out = a.out.resolve()
@@ -192,16 +201,16 @@ def main():
     print(("PASS " if image_ok else "FAIL ") + "image manifest carries `options = quiet`", flush=True)
     results = [{"case": "image-manifest", "ok": image_ok}]
     wanted = {c for c in a.cases.split(",") if c}
-    for name, options, sysctl, expect in (OPI5_CASES if metal else QEMU_CASES):
-        if wanted and name not in wanted:
-            continue
+    selected = [c for c in (OPI5_CASES if metal else QEMU_CASES) if not wanted or c[0] in wanted]
+    runs = [(f"{c[0]}-{i}" if a.repeat > 1 else c[0], *c[1:]) for c in selected for i in range(a.repeat)]
+    for name, options, sysctl, expect in runs:
         esp = out / f"{name}-{'tftp' if metal else 'esp'}"
         default_sysctl, conf = make_esp(base, esp, options, sysctl, metal)
-        if name == "image-quiet":
+        if name.startswith("image-quiet"):
             shipped = b"#kernel.printk" in default_sysctl and b"\nkernel.printk" not in default_sysctl
             results.append({"case": "default-sysctl-conf", "ok": shipped})
             print(("PASS " if shipped else "FAIL ") + "image ships a commented /etc/sysctl.conf", flush=True)
-        idle = a.idle if name == "session" else 0
+        idle = a.idle if name.startswith("session") else 0
         r = run_case(name, esp, out, metal, a.pxehost, expect, idle)
         r["manifest_options"] = [l for l in conf.splitlines() if l.startswith("options")]
         results.append(r)
