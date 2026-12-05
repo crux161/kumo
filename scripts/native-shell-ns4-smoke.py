@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J972_r38_003
+#J982_r49_001
 """PLAN/028 NS4: cold-boot login shell (`brush`) proof on QEMU and Orange Pi 5 Plus.
 
 Proves the ratified NS4 contract end to end against a real booted KUMO image:
@@ -39,12 +40,15 @@ ROOT = Path(__file__).resolve().parent.parent
 # Test-only identity fixture placed ONLY into the disposable proof initrd copy (never into
 # ~/.config/kumo/shadow or any default image). Matches the default `/bin/brush` login shell.
 FIXTURE_USER = "shelltest"
-FIXTURE_PASS = "shell-fixture-only"
+# J982_r49_001: the password is blank (CRUX, 2026-12-05): at `Password:` press Enter. The hash
+# is argon2id of the empty string; an EMPTY shadow field would instead lock the account
+# (kumo-identity `is_locked`), so the blank password is a real hash, not a missing one.
+FIXTURE_PASS = ""
 FIXTURE_PASSWD = b"shelltest:x:1001:1001:shell test:/:/bin/brush\n"
 FIXTURE_GROUP = b"shelltest:x:1001:\n"
 FIXTURE_SHADOW = (
-    b"shelltest:$argon2id$v=19$m=64,t=1,p=1$c2hlbGwtdGVzdC1vbmx5IQ$"
-    b"c/+hp60lS6IDmazAVjvlfqOdxPgDu87bdsXH6UJOYEY:20500:0:99999:7:::\n"
+    b"shelltest:$argon2id$v=19$m=64,t=1,p=1$c2hlbGwtdGVzdC1ibGFuayE$"
+    b"nR6OhUXQKjOZ5NOmZb2Fq0QK+ELGepLTngTxGeKJAmM:20500:0:99999:7:::\n"
 )
 
 OPI5_NVME_ROOT_UUID = hashlib.sha256(b"SH8-g opi5 NVMe root").hexdigest()[:32]
