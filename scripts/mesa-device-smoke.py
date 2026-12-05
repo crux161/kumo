@@ -4,17 +4,22 @@
 #j784
 #j787
 #j791
+#J983_r50_001
 """Prove the native Mesa device/VM backend with the real C runtime and real VMOs."""
 import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+# The offline build container. A Limb that changes kumo-build.patch rebuilds the drivers in its
+# own copy (KUMO_MESA_CONTAINER), so main's container and result stay as built. J983_r50_001 — TEAL
+CONTAINER = os.environ.get("KUMO_MESA_CONTAINER", "kumo-mesa-drivers-g7k")
 TOOL = ROOT / "toolchain/mesa"
 OUT = ROOT / "build/proofs/g7o-d"
 GREEN = b"G7o-d native device green: complete props, Mesa device/BO/VM lifecycle, immediate binds, generations, loss and contained close"
@@ -162,11 +167,11 @@ subprocess.run(['clang-22', *flags, '-I', str(mesa / 'drm'), '-Wall', '-Wextra',
                 '-Wno-unused-parameter', '-c', '/repo/toolchain/mesa/drm-refusal.c',
                 '-o', out / 'drm-refusal.o'], check=True, cwd=build)
 """
-    run(["docker", "exec", "kumo-mesa-drivers-g7k", "python3", "-c", script, json.dumps(names)])
+    run(["docker", "exec", CONTAINER, "python3", "-c", script, json.dumps(names)])
     deps = out / "gl-deps"
     if deps.exists():
         shutil.rmtree(deps)
-    run(["docker", "cp", "kumo-mesa-drivers-g7k:/output/gl-deps", deps])
+    run(["docker", "cp", f"{CONTAINER}:/output/gl-deps", deps])
     archives = sorted(deps.glob("[0-9][0-9]-*.a"))
     assert len(archives) == len(names), "every GL archive must be materialized"
     return [deps / "kumo_gl.o", deps / "gl-frontend.o", deps / "drm-refusal.o", *archives, ROOT / "build/mesa-drivers/result/cxx/libkumo-cxx.a"]
@@ -213,11 +218,11 @@ for source in ('drm-refusal', 'static-build-id'):
                     '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-c',
                     f'/repo/toolchain/mesa/{source}.c', '-o', out / f'{source}.o'], check=True, cwd=build)
 """
-    run(["docker", "exec", "kumo-mesa-drivers-g7k", "python3", "-c", script, json.dumps(names)])
+    run(["docker", "exec", CONTAINER, "python3", "-c", script, json.dumps(names)])
     deps = out / "vk-deps"
     if deps.exists():
         shutil.rmtree(deps)
-    run(["docker", "cp", "kumo-mesa-drivers-g7k:/output/vk-deps", deps])
+    run(["docker", "cp", f"{CONTAINER}:/output/vk-deps", deps])
     archives = sorted(deps.glob("[0-9][0-9]-*.a"))
     assert len(archives) == len(names), "every VK archive must be materialized"
     return [deps / "drm-refusal.o", deps / "static-build-id.o", *archives,
@@ -240,7 +245,7 @@ def vk_link_script(script):
 
 
 def build(cases="device-smoke", out=OUT, crt0=ROOT / "toolchain/relibc/smoke/crt0.S", defines=(), gl=False, runtime=None,
-          vk=False):
+          vk=False, extra=None):
     """Build a static ELF from `cases`.c and a Rust runtime (default: `cases`.rs).
     The GLES2 client reuses the metal session bootstrap with its own main. — KESTREL
     `defines` go to the cases file only, never the shared bridge: G7p-e selects its proof
@@ -249,7 +254,12 @@ def build(cases="device-smoke", out=OUT, crt0=ROOT / "toolchain/relibc/smoke/crt
     GL archives (G7k), drm-refusal (G7m) and the C++ runtime (G7l). — KESTREL
     `vk` links panvk instead (VK2-e): the inventory's VK archives, drm-refusal, static-build-id,
     the C++ runtime and a build-ID note, with drmIoctl, drmGetDevices2 and drmSyncobjCreate
-    wrapped so the client can prove none is reached."""
+    wrapped so the client can prove none is reached.
+    `extra` (PLAN/031 S1, J983_r50_001) links code built outside kumo into the client: a dict
+    with `includes` (system include dirs for the cases file), `objects` and `archives` (linked
+    before the runtime, inside the group), `wraps` (symbols for `--wrap`) and `inputs` (files
+    recorded in the manifest). Every default build is unchanged. — TEAL"""
+    extra = extra or {}
     # The standalone GLES client shares the established GPU-slot bootstrap without
     # copying its Rust session owner; existing proof targets keep their own runtime. — KESTREL
     runtime = runtime or cases
@@ -275,7 +285,7 @@ def build(cases="device-smoke", out=OUT, crt0=ROOT / "toolchain/relibc/smoke/crt
     for include in ["include", "src", "src/panfrost", "src/panfrost/lib", "src/panfrost/model"]:
         flags.extend(["-isystem", mesa / include])
     flags.extend(["-isystem", native / "generated"])
-    mode = subprocess.check_output(["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", "kumo-mesa-drivers-g7k"], text=True).strip()
+    mode = subprocess.check_output(["docker", "inspect", "--format", "{{.HostConfig.NetworkMode}}", CONTAINER], text=True).strip()
     assert mode == "none", "native device build container must remain offline"
     gl_inputs = gl_dependencies(out) if gl else []
     vk_inputs = vk_dependencies(out) if vk else []
@@ -283,7 +293,8 @@ def build(cases="device-smoke", out=OUT, crt0=ROOT / "toolchain/relibc/smoke/crt
         flags.extend(["-isystem", mesa / "src/gallium/include",
                       "-isystem", out / "gl-deps/generated"])
     for name in ["native-device", cases]:
-        run([cc, *flags, *(defines if name == cases else ()), "-Wno-unused-parameter", "-c",
+        includes = [arg for path in extra.get("includes", ()) for arg in ("-isystem", path)] if name == cases else []
+        run([cc, *flags, *includes, *(defines if name == cases else ()), "-Wno-unused-parameter", "-c",
              TOOL / f"{name}.c", "-o", out / f"{name}.o"])
     # kumo-graphics carries GL3-b's lane decode, readback copy and present hold for the metal
     # runtime (PLAN/015 §8.32); the QEMU runtime does not use it.
@@ -312,9 +323,9 @@ for name, relative in [('kmod','panfrost/lib/kmod/libpankmod_lib.a'),('util','ut
     target.unlink(missing_ok=True)
     subprocess.run(['llvm-ar-22','rcs',target,*[archive.parent/m for m in members]],check=True)
 """
-    run(["docker", "exec", "kumo-mesa-drivers-g7k", "python3", "-c", materialize])
+    run(["docker", "exec", CONTAINER, "python3", "-c", materialize])
     for name in ['kmod', 'util', 'c11']:
-        run(["docker", "cp", f"kumo-mesa-drivers-g7k:/output/device-deps/{name}.a", out / f"{name}.a"])
+        run(["docker", "cp", f"{CONTAINER}:/output/device-deps/{name}.a", out / f"{name}.a"])
     gl_objects = []
     linker_script = ROOT / "toolchain/relibc/smoke/link.ld"
     compiler = None
@@ -357,7 +368,8 @@ for name, relative in [('kmod','panfrost/lib/kmod/libpankmod_lib.a'),('util','ut
                native / "pan_props.o", native / "pan_model.o", *gl_objects,
                *(["--wrap=drmIoctl"] if gl and cases == "device-smoke" else []),
                *(["--wrap=drmIoctl", "--wrap=drmGetDevices2", "--wrap=drmSyncobjCreate"] if vk else []),
-               "--start-group", out / "libdevice.a", *gl_inputs, *vk_link_inputs,
+               *[f"--wrap={name}" for name in extra.get("wraps", ())], *extra.get("objects", ()),
+               "--start-group", *extra.get("archives", ()), out / "libdevice.a", *gl_inputs, *vk_link_inputs,
                out / "kmod.a", out / "util.a", out / "c11.a", sysroot / "lib/libc.a", "--end-group"]
     run(command)
     if compiler:
@@ -384,6 +396,7 @@ for name, relative in [('kmod','panfrost/lib/kmod/libpankmod_lib.a'),('util','ut
              ROOT / "lib/kumo-graphics/src/lib.rs", ROOT / "lib/kumo-graphics/src/lane.rs",
              native / "manifest.json", ioctl_compat, out / "kmod.a", out / "util.a", out / "c11.a", sysroot / "lib/libc.a"]
     paths.extend(TOOL / f"{obj.stem}.c" for obj in gl_objects)
+    paths.extend(Path(path) for path in extra.get("inputs", ()))
     if vk:
         paths.extend([TOOL / "drm-refusal.c", TOOL / "static-build-id.c", TOOL / "kumo-build.patch",
                       TOOL / "vk-memory-policy.h", TOOL / "vk-compute.spv.h",

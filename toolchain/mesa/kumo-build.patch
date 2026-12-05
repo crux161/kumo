@@ -2590,3 +2590,110 @@
     wsi_device_finish(&physical_device->wsi_device, &instance->vk.alloc);
  }
 +#endif
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -26,6 +26,7 @@
+ #include "util/u_call_once.h"
+ #include "util/u_printf.h"
+ #include "util/vma.h"
++#include "util/os_mman.h"
+
+ /* On JM hardware, we need to allocate a buffer depending on vertex count.
+  *
+@@ -205,6 +206,25 @@
+    bool alloc_result = util_vma_heap_alloc_addr(heap, address, size);
+    simple_mtx_unlock(&device->as.lock);
+    return alloc_result ? address : 0;
++}
++
++#ifdef __kumo__
++/* native-device.c, KUMO's kmod backend. */
++int pan_kmod_kumo_bo_munmap(struct pan_kmod_bo *bo);
++#endif
++
++/* Unmap a CPU mapping pan_kmod_bo_mmap made. KUMO (PLAN/031 S1): a device without a DRM fd got
++ * its map from the native bridge, so it goes back the same way, as Gallium's panfrost_bo_munmap
++ * does. libc's munmap would remove the alias behind the BO table, the BO's destroy would then
++ * fail to unmap it, and the kmod would poison the device. */
++static inline int
++panvk_bo_munmap(struct pan_kmod_bo *bo, void *host, size_t size)
++{
++#ifdef __kumo__
++   if (bo->dev->fd < 0)
++      return pan_kmod_kumo_bo_munmap(bo);
++#endif
++   return os_munmap(host, size);
+ }
+
+ static inline void
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -273,7 +273,7 @@
+    }
+
+    if (mem->addr.host) {
+-      ASSERTED int ret = os_munmap(mem->addr.host, pan_kmod_bo_size(mem->bo));
++      ASSERTED int ret = panvk_bo_munmap(mem->bo, mem->addr.host, pan_kmod_bo_size(mem->bo));
+       assert(!ret);
+    }
+
+@@ -388,7 +388,7 @@
+          return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
+                              "Failed to reserve VA on unmap.");
+    } else {
+-      ASSERTED int ret = os_munmap(mem->addr.host, pan_kmod_bo_size(mem->bo));
++      ASSERTED int ret = panvk_bo_munmap(mem->bo, mem->addr.host, pan_kmod_bo_size(mem->bo));
+       assert(!ret);
+    }
+
+--- a/src/panfrost/vulkan/panvk_priv_bo.c
++++ b/src/panfrost/vulkan/panvk_priv_bo.c
+@@ -99,7 +99,7 @@
+
+ err_munmap_bo:
+    if (priv_bo->addr.host) {
+-      ret = os_munmap(priv_bo->addr.host, pan_kmod_bo_size(bo));
++      ret = panvk_bo_munmap(bo, priv_bo->addr.host, pan_kmod_bo_size(bo));
+       assert(!ret);
+    }
+
+@@ -159,7 +159,7 @@
+    }
+
+    if (priv_bo->addr.host) {
+-      ret = os_munmap(priv_bo->addr.host, pan_kmod_bo_size(priv_bo->bo));
++      ret = panvk_bo_munmap(priv_bo->bo, priv_bo->addr.host, pan_kmod_bo_size(priv_bo->bo));
+       assert(!ret);
+    }
+
+--- a/src/panfrost/vulkan/panvk_host_copy.c
++++ b/src/panfrost/vulkan/panvk_host_copy.c
+@@ -261,7 +261,8 @@
+       /* No need to call pan_kmod_flush_bo_map_syncs() even if we've written to
+        * the image. This will be done just before the next submit. */
+       ASSERTED int ret =
+-         os_munmap(plane_ptrs[i], pan_kmod_bo_size(img->planes[i].mem->bo));
++         panvk_bo_munmap(img->planes[i].mem->bo, plane_ptrs[i],
++                         pan_kmod_bo_size(img->planes[i].mem->bo));
+       assert(!ret);
+
+       /* Make sure we reset all mapping entries pointing to the same virtual
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -190,7 +190,7 @@
+
+    if (ringbuf->addr.host) {
+       ASSERTED int ret =
+-         os_munmap(ringbuf->addr.host, ringbuf->size);
++         panvk_bo_munmap(ringbuf->bo, ringbuf->addr.host, ringbuf->size);
+       assert(!ret);
+    }
+
+@@ -345,5 +345,6 @@
+    if (subq->tracebuf.addr.host) {
+       ASSERTED int ret =
+-         os_munmap(subq->tracebuf.addr.host, subq->tracebuf.size);
++         panvk_bo_munmap(subq->tracebuf.bo, subq->tracebuf.addr.host,
++                         subq->tracebuf.size);
+       assert(!ret);
+    }

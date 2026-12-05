@@ -39,7 +39,7 @@ SLOT = b"bin/gpu-client"
 # carry none; only a proof stage adds it, beside the slot. kumo_abi::initrd::GPU_LANE_PATH.
 LANE = b"etc/gpu-lane"
 # kumo_abi::initrd::INITRD_MAX_ENTRIES: the loader's fixed table bound.
-MAX_ENTRIES = 48
+MAX_ENTRIES = 64  # J983_r50_001: kumo_abi raised it to 64 (r46); this copy had stayed 48
 # kumo_abi::initrd::AUTOEXEC_PATH. Sora runs it before it launches the GPU client (RE4).
 AUTOEXEC = b"etc/autoexec"
 # Per proof: the build define, its output, and the live lines that must each appear exactly

@@ -3,6 +3,7 @@
 //j785
 //j788
 //j791
+//J983_r50_001
 //! G7o-f: the native Mesa device, BOs and VM over the live drv-gpu session that Sora grants
 //! the GPU client, on real hardware. The C cases (device-metal.c) drive the real bridge and
 //! Mesa lifecycle; this side owns the session, logs through the kernel and runs the native
@@ -360,8 +361,9 @@ static VIEW_SURFACE: AtomicU64 = AtomicU64::new(0);
 /// Which client drives the view: 0 is a GL client (GL3-b, GL4: bottom-up `glReadPixels`
 /// readbacks, flipped upright), 1 is a Vulkan client (VK4-b, VK5: top-down images kept in
 /// Vulkan's orientation, PLAN/015 §8.43 D2 and §8.46 D3), 2 is VK6's recovery client (a
-/// Vulkan client that only decodes the churn lane, §8.49). It names the view and churn log
-/// lines and picks the row order; the GL clients' lines are unchanged.
+/// Vulkan client that only decodes the churn lane, §8.49), 3 is SAGE's Vulkan frame (PLAN/031
+/// S1b, a top-down Vulkan client like 1). It names the view and churn log lines and picks the
+/// row order; the GL clients' lines are unchanged.
 static VIEW_PROOF: AtomicU32 = AtomicU32::new(0);
 
 fn vulkan_client() -> bool {
@@ -400,19 +402,19 @@ fn client_rows() -> lane::RowOrder {
 }
 
 fn view_name() -> &'static [u8] {
-    if vulkan_client() {
-        b"VK4-b"
-    } else {
-        b"GL3-b"
+    match VIEW_PROOF.load(Ordering::Relaxed) {
+        0 => b"GL3-b",
+        3 => b"SAGE-S1b",
+        _ => b"VK4-b",
     }
 }
 
 /// Select the client that drives the view before `kumo_metal_view_take` or
-/// `kumo_metal_churn_take` (VK4-b and VK5 pass 1, VK6 passes 2).
+/// `kumo_metal_churn_take` (VK4-b and VK5 pass 1, VK6 passes 2, PLAN/031 S1b passes 3).
 /// Returns nonzero for an unknown proof, which leaves GL3-b's selection in place.
 #[no_mangle]
 pub extern "C" fn kumo_metal_view_proof(proof: u32) -> u32 {
-    if proof > 2 {
+    if proof > 3 {
         return 1;
     }
     VIEW_PROOF.store(proof, Ordering::Relaxed);
