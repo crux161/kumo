@@ -68,11 +68,13 @@ else
     chmod -R a-w "$DEST"
 fi
 
-# Swap `current` in one rename (ln -sfn on a directory link is not atomic).
-ln -s "versions/$SLOT" "$ROOT/.current.new"
-mv -h "$ROOT/.current.new" "$ROOT/current" 2>/dev/null || mv -T "$ROOT/.current.new" "$ROOT/current"
+# Swap `current` in one rename (ln -sfn on a directory link is not atomic). Republishing what is
+# already current changes nothing but the README.
 date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-python3 - "$ROOT/current.json" "$SLOT" "$NAME" "$VERSION" "$COMMIT" "$CLEAN" "$have" "$date" <<'PY'
+if [ "$(readlink "$ROOT/current" 2>/dev/null)" != "versions/$SLOT" ]; then
+    ln -s "versions/$SLOT" "$ROOT/.current.new"
+    mv -h "$ROOT/.current.new" "$ROOT/current" 2>/dev/null || mv -T "$ROOT/.current.new" "$ROOT/current"
+    python3 - "$ROOT/current.json" "$SLOT" "$NAME" "$VERSION" "$COMMIT" "$CLEAN" "$have" "$date" <<'PY'
 import json, sys
 path, slot, name, version, commit, clean, sha, date = sys.argv[1:]
 json.dump({"current": f"versions/{slot}", "name": name, "version": version, "kumo_commit": commit,
@@ -81,9 +83,33 @@ json.dump({"current": f"versions/{slot}", "name": name, "version": version, "kum
            "frozen": False}, open(path + ".new", "w"), indent=2)
 open(path + ".new", "a").write("\n")
 PY
-mv "$ROOT/current.json.new" "$ROOT/current.json"
-[ -f "$ROOT/PUBLISHED.tsv" ] || printf 'published\tslot\tkumo_commit\ttracked\ttarball_sha256\n' > "$ROOT/PUBLISHED.tsv"
-printf '%s\t%s\t%s\t%s\t%s\n' "$date" "$SLOT" "$COMMIT" "$CLEAN" "$have" >> "$ROOT/PUBLISHED.tsv"
+    mv "$ROOT/current.json.new" "$ROOT/current.json"
+    [ -f "$ROOT/PUBLISHED.tsv" ] || printf 'published\tslot\tkumo_commit\ttracked\ttarball_sha256\n' > "$ROOT/PUBLISHED.tsv"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$date" "$SLOT" "$COMMIT" "$CLEAN" "$have" >> "$ROOT/PUBLISHED.tsv"
+fi
+date="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["published"])' "$ROOT/current.json")"
+
+# A README for whoever finds the directory without kumo at hand (rewritten on every publish).
+cat > "$ROOT/README.md.new" <<README
+# NIMBUS SDK — published builds
+
+The KUMO cross SDK (target \`aarch64-unknown-kumo\`), published here by kumo's
+\`scripts/nimbus-sdk-publish.sh\` for projects outside kumo. **Not frozen:** \`current\` moves with
+kumo development until the SDK is frozen on a release candidate.
+
+- **Use \`current\`, not a version directory**, unless you need to pin one:
+  - CMake: \`-DCMAKE_TOOLCHAIN_FILE=$ROOT/current/share/cmake/nimbus.toolchain.cmake\`
+  - cargo / nimbus-cc: \`source $ROOT/current/env.sh\`
+  - Re-run your configure after a publish; an existing build keeps the compiler paths it resolved.
+- **What \`current\` is:** \`current.json\` (kumo commit, tarball sha256, date). Every publish is in
+  \`PUBLISHED.tsv\`.
+- **Versions:** \`versions/<sdk>-g<kumo commit>\` are read-only and never removed by the publisher.
+  A \`-dirty\` suffix means kumo's tracked tree was not clean when it was built.
+- Inside an SDK, \`README.md\` covers the toolchain, and \`NIMBUS-SDK.json\` lists every file and input.
+
+Current: \`$SLOT\` (kumo \`${COMMIT:0:12}\`), published $date.
+README
+mv "$ROOT/README.md.new" "$ROOT/README.md"
 
 echo "nimbus-sdk-publish: $ROOT/current -> versions/$SLOT"
 echo "  cmake -DCMAKE_TOOLCHAIN_FILE=$ROOT/current/share/cmake/nimbus.toolchain.cmake"
