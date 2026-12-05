@@ -4,6 +4,7 @@
 //J976_r43_001
 //J974_r41_001
 //J975_r42_001
+//J981_r48_001
 
 use kumo_abi::{Handle, Rights, Status, Syscall};
 
@@ -712,6 +713,14 @@ pub const STARTUP_TAG_SIGNAL: u8 = b's';
 /// tools on `PATH`. — PEREGRINE
 pub const STARTUP_TAG_BIN_FS: u8 = b'b';
 pub const STARTUP_TAG_BIN_FS_MOUNT: u8 = b'B';
+/// J981_r48_001: optional `kumo-vfs` session on the removable volume Sora mounted at
+/// `/media/<label>`, sent as `[b'M'][label]` with the session, and its mount-control channel
+/// (`'N'`, read-write grants only). libc routes `/media/<label>/...` to it; a bare program has
+/// no VFS client, so `startup` closes both without counting them as rejected. — TEAL
+pub const STARTUP_TAG_MEDIA_FS: u8 = b'M';
+pub const STARTUP_TAG_MEDIA_FS_MOUNT: u8 = b'N';
+/// The longest media label (Sora's `MEDIA_NAME_MAX`).
+pub const STARTUP_MEDIA_LABEL_MAX: usize = 32;
 pub use crate::process::STARTUP_TAG_PROC;
 
 /// Explicit capabilities supplied to a newly started program. Each present field came
@@ -798,6 +807,11 @@ pub fn startup(bootstrap: Handle) -> Startup {
             }
         }
         if raw_handle == 0 {
+            continue;
+        }
+        // J981_r48_001: the `/media` view is libc's; a bare program declines it quietly.
+        if tag[0] == STARTUP_TAG_MEDIA_FS {
+            let _ = handle_close(Handle(raw_handle as u32));
             continue;
         }
         if n != 1 {

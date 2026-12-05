@@ -6,6 +6,7 @@
 //J971_r37_020
 //J972_r38_001
 //J972_r38_002
+//J981_r48_001
 
 extern crate alloc;
 
@@ -33,8 +34,8 @@ use kumo_rt::{
     resource_mint_mmio, syscall_handle, thread_create, thread_start, timer_create, vmar_map,
     vmo_create, vmo_read, vmo_write, STARTUP_TAG_ARGV, STARTUP_TAG_BIN_FS,
     STARTUP_TAG_BIN_FS_MOUNT, STARTUP_TAG_CAP0, STARTUP_TAG_ENV, STARTUP_TAG_FS,
-    STARTUP_TAG_FS_MOUNT, STARTUP_TAG_NET, STARTUP_TAG_SIGNAL, STARTUP_TAG_STDIN,
-    STARTUP_TAG_STDOUT, STARTUP_TAG_TTY,
+    STARTUP_TAG_FS_MOUNT, STARTUP_TAG_MEDIA_FS, STARTUP_TAG_MEDIA_FS_MOUNT, STARTUP_TAG_NET,
+    STARTUP_TAG_SIGNAL, STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_TTY,
 };
 use kumoza::{parse, DirectoryError, WorkingDirectory};
 use persona_linux::elf as linux_elf;
@@ -14132,6 +14133,32 @@ fn media_session(access: BlockAccess) -> Option<Handle> {
     mount_session(Slot::Media, access)
 }
 
+/// J981_r48_001: a login shell's `/media/<label>` grant: its own session on the mounted
+/// removable volume, the mount's control channel when the session is read-write, and the
+/// label. `None` when nothing is mounted at `/media` or no session can be had.
+fn media_grant() -> Option<(Handle, Option<Handle>, sora::MediaName)> {
+    let mounted = media()?;
+    let access = if mounted.ready.read_only {
+        BlockAccess::ReadOnly
+    } else {
+        BlockAccess::ReadWrite
+    };
+    let session = media_session(access)?;
+    // `media_session` may have restarted a crashed server; take the control it left.
+    let control = media().map_or(mounted.control, |m| m.control);
+    let control = (access == BlockAccess::ReadWrite)
+        .then(|| syscall_handle(handle_duplicate(control, CONTROL_RIGHTS)))
+        .flatten();
+    diag(b"brush: /media/");
+    diag(mounted.name.as_bytes());
+    diag(if control.is_some() {
+        b" granted read-write\n"
+    } else {
+        b" granted read-only\n"
+    });
+    Some((session, control, mounted.name))
+}
+
 /// j932: [`media_session`] on either slot.
 fn mount_session(slot: Slot, access: BlockAccess) -> Option<Handle> {
     // j929: a crashed redoxfsd is restarted before anyone is handed a session on it.
@@ -14506,6 +14533,7 @@ fn run_with_startup_input_with_env(
         env,
         false,
         false,
+        false,
     )
 }
 
@@ -14523,6 +14551,7 @@ fn run_with_startup_input_full(
     env: Option<&[&[u8]]>,
     grant_signal: bool,
     grant_bin_fs: bool,
+    grant_media: bool,
 ) -> Option<InteractiveChild> {
     let fs = effective_grant(fs);
     let refused = |reason: &[u8]| {
@@ -14737,9 +14766,17 @@ fn run_with_startup_input_full(
         return refused(b": startup grant unavailable\n");
     }
 
+    // J981_r48_001: the removable volume at `/media/<label>`, when one is mounted now, as a
+    // session of the child's own (read-write unless the device is read-only) plus, for a
+    // read-write grant, the mount's control channel so the child's libc can mint sessions for
+    // its own granted children. Best-effort: no stick, or a refused session, grants nothing
+    // and never refuses the launch. A stick mounted later reaches the next login shell.
+    let media_grant = if grant_media { media_grant() } else { None };
+
     // Assemble the tagged set: [stdin], stdout, [argv], [cap0=initrd], [fs], [fs_mount],
-    // [bin_fs], [bin_fs_mount], [tty], [net], [env], [signal].
-    let mut tags: [(u8, Handle); 12] = [(0, Handle(0)); 12];
+    // [bin_fs], [bin_fs_mount], [media_fs_mount], [tty], [net], [env], [signal]; the
+    // `[b'M'][label]` media session follows them.
+    let mut tags: [(u8, Handle); 13] = [(0, Handle(0)); 13];
     let mut expected = 0usize;
     if let Some(stdin_read) = stdin_read {
         tags[expected] = (STARTUP_TAG_STDIN, stdin_read);
@@ -14771,6 +14808,10 @@ fn run_with_startup_input_full(
         tags[expected] = (STARTUP_TAG_BIN_FS_MOUNT, control);
         expected += 1;
     }
+    if let Some((_, Some(control), _)) = media_grant {
+        tags[expected] = (STARTUP_TAG_MEDIA_FS_MOUNT, control);
+        expected += 1;
+    }
     if let Some(tty) = tty_child {
         tags[expected] = (STARTUP_TAG_TTY, tty);
         expected += 1;
@@ -14794,6 +14835,20 @@ fn run_with_startup_input_full(
             queued += 1;
         } else {
             let _ = handle_close(handle);
+        }
+    }
+    if let Some((session, _, name)) = media_grant {
+        let mut message = [0u8; 1 + sora::MEDIA_NAME_MAX];
+        let label = name.as_bytes();
+        message[0] = STARTUP_TAG_MEDIA_FS;
+        message[1..1 + label.len()].copy_from_slice(label);
+        expected += 1;
+        if channel_write_with_handle(bootstrap_send, message.as_ptr(), 1 + label.len(), session)
+            == Errno::Ok.status()
+        {
+            queued += 1;
+        } else {
+            let _ = handle_close(session);
         }
     }
 
@@ -15451,6 +15506,7 @@ fn start_brush_with_argv(initrd: Handle, slots: &[&[u8]]) -> bool {
         StdinMode::Interactive,
         false,
         Some(&env_pairs),
+        true,
         true,
         true,
     ) else {
