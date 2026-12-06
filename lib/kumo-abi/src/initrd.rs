@@ -128,6 +128,9 @@ pub const SDK_SMOKE_PATH: &str = "bin/sdk-smoke";
 /// The first third-party C program ported to KUMO: antirez's `kilo` editor,
 /// byte-identical to upstream, built against KUMO's own C sysroot.
 pub const KILO_PATH: &str = "bin/kilo";
+/// J986_r53_001 (PLAN/032 Q3): `dmesg`, which reads the kernel log from an admin login (also at
+/// `/bin/dmesg` in the shell's root). — TEAL
+pub const DMESG_PATH: &str = "bin/dmesg";
 /// PLAN/028 NS3: the native interactive shell (`crux161/brush`), optionally staged via
 /// `KUMO_BRUSH_ELF` and launched by Sora as an ordinary unprivileged terminal child. — PEREGRINE
 pub const BRUSH_PATH: &str = "bin/brush";

@@ -163,7 +163,8 @@ INITRD = {name: FIRST_PARTY for name in (
     "bin/asidpair", "bin/actorcall", "bin/ax4idle", "bin/persona-linux-shim", "bin/hello",
     "bin/gfx-client", "bin/gfx-keys", "bin/gfx-hold", "bin/gpu-client", "bin/gpu-contain-server",
     "bin/gpu-contain-client", "bin/ls", "bin/args", "bin/cat", "bin/wc", "bin/lua-repl", "bin/threads",
-    "bin/relibc-smoke", "bin/std-smoke", "bin/sdk-smoke", "bin/payloadd")}
+    "bin/relibc-smoke", "bin/std-smoke", "bin/sdk-smoke", "bin/payloadd",
+    "bin/dmesg")}
 INITRD.update({
     "bin/drv-fb": FIRST_PARTY + ["payload/maple-mono", "payload/gnu-unifont", "unresolved/console-psf"],
     "lib/firmware/mali_csffw.bin": ["payload/mali-csffw"],

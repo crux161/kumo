@@ -64,13 +64,19 @@ def load_module(name, path):
 ns3 = load_module("ns3_smoke", ROOT / "scripts/native-shell-ns3-smoke.py")
 
 
-def patch_ns4_esp(esp_dir, manifest_extra="", use_zstd=False):
+def patch_ns4_esp(esp_dir, manifest_extra="", use_zstd=False, identity=None):
+    """`identity`, when given, maps etc/passwd, etc/group and etc/shadow to the proof's own
+    bytes instead of the shelltest-only fixture (J986_r53_001: Q3 keeps the shipped accounts
+    and groups, so crux's `wheel` membership is the image's own). — TEAL"""
     initrd = esp_dir / "EFI/KUMO/initrd.img"
     files = ns3.unpack_initrd(initrd.read_bytes())
     assert "bin/brush" in files, "bin/brush missing from built initrd"
+    shipped = {name: files.get(name, b"") for name in ("etc/passwd", "etc/group", "etc/shadow")}
     files["etc/passwd"] = FIXTURE_PASSWD
     files["etc/group"] = FIXTURE_GROUP
     files["etc/shadow"] = FIXTURE_SHADOW
+    if identity is not None:
+        files.update(identity(shipped))
     files["etc/autoexec"] = b""
     ns3.repack_initrd(initrd, files)
     raw_len = initrd.stat().st_size

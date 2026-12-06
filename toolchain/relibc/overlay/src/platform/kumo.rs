@@ -206,6 +206,16 @@ const STARTUP_TAG_MEDIA_FS_MOUNT: u8 = b'N';
 /// Sora's `MEDIA_NAME_MAX`: the longest `/media/<label>` component.
 const MEDIA_LABEL_MAX: usize = 32;
 const STARTUP_TAG_TTY: u8 = b't';
+/// J986_r53_001 (PLAN/032 Q3, D4 a): mirror of `kumo-rt`'s `STARTUP_TAG_KLOG` and its read
+/// protocol: an admin login's kernel-log channel, which `klogctl` reads through and spawn hands
+/// to every child. A read is `[KLOG_OP_READ]` + a reply channel; the reply is
+/// `[KLOG_STATUS_OK][len u32 le]` + a read-only VMO of the log, oldest first. — TEAL
+const STARTUP_TAG_KLOG: u8 = b'k';
+const KLOG_OP_READ: u8 = b'R';
+const KLOG_STATUS_OK: u8 = 0;
+const KLOG_REPLY_LEN: usize = 5;
+/// The kernel's log ring (`kmsg::RING_BYTES`): the most one snapshot holds.
+pub(crate) const KLOG_SNAPSHOT_MAX: usize = 64 * 1024;
 /// Mirror of `kumo-rt`'s `STARTUP_TAG_NET` (userland/kumo-rt/src/sys.rs). Only `net`
 /// launches receive the client end of a `kns1` session channel; absent, sockets do not
 /// exist in this process (DESIGN/026 §4). — TIMBERDOODLE
@@ -508,6 +518,9 @@ static MEDIA_LABEL_LEN: AtomicUsize = AtomicUsize::new(0);
 static MEDIA_LABEL: [AtomicU8; MEDIA_LABEL_MAX] = [const { AtomicU8::new(0) }; MEDIA_LABEL_MAX];
 /// The explicitly granted client end of this process's `ttyd` control channel.
 static TTY_HANDLE: AtomicU32 = AtomicU32::new(0);
+/// J986_r53_001: this process's end of its admin login's kernel-log channel (0 = none, so
+/// `klogctl` answers EPERM).
+static KLOG_HANDLE: AtomicU32 = AtomicU32::new(0);
 /// The explicitly granted client end of this process's `kns1` netstack session, or `0`
 /// when the launcher granted none — in which case no socket can exist at all.
 static NET_HANDLE: AtomicU32 = AtomicU32::new(0);
@@ -1820,6 +1833,17 @@ fn spawn_image(
             {
                 let duplicate = handle_duplicate_raw(tty).ok_or(Errno(EIO))?;
                 if channel_write_tag(sender, STARTUP_TAG_TTY, duplicate) != 0 {
+                    close_handle(duplicate);
+                    return Err(Errno(EIO));
+                }
+            }
+            // J986_r53_001 (PLAN/032 Q3): an admin login's kernel-log channel follows every
+            // child, piped or not (`dmesg | tail`): it says who the session is, not where its
+            // output goes. A Linux persona child gets none, as it gets no tty. — TEAL
+            let klog = KLOG_HANDLE.load(Ordering::Relaxed);
+            if klog != 0 {
+                let duplicate = handle_duplicate_raw(klog).ok_or(Errno(EIO))?;
+                if channel_write_tag(sender, STARTUP_TAG_KLOG, duplicate) != 0 {
                     close_handle(duplicate);
                     return Err(Errno(EIO));
                 }
@@ -3221,6 +3245,58 @@ fn close_handle(handle: u32) {
     }
 }
 
+/// J986_r53_001 (PLAN/032 Q3, D4 a): whether this process holds an admin login's kernel-log
+/// channel, the only way to read the log (`klogctl`).
+pub(crate) fn klog_granted() -> bool {
+    KLOG_HANDLE.load(Ordering::Relaxed) != 0
+}
+
+/// One snapshot of the kernel log from Sora over the kernel-log channel: up to `out.len()` of
+/// its newest bytes, copied into `out` in order; returns the count. EPERM without the channel,
+/// or once the login session that granted it has ended (Sora closed it); EIO when Sora could
+/// not read the log. — TEAL
+pub(crate) fn klog_read_tail(out: &mut [u8]) -> Result<usize> {
+    use crate::header::errno::{EIO, EPERM};
+    let klog = KLOG_HANDLE.load(Ordering::Relaxed);
+    if klog == 0 {
+        return Err(Errno(EPERM));
+    }
+    let (ours, theirs) = channel_pair().ok_or(Errno(EIO))?;
+    if channel_write_bytes_with_handle(klog, &[KLOG_OP_READ], theirs) != 0 {
+        close_handle(theirs);
+        close_handle(ours);
+        return Err(Errno(EPERM));
+    }
+    let mut reply = [0u8; KLOG_REPLY_LEN];
+    let (count, vmo) = channel_read_with_handle(ours, &mut reply);
+    close_handle(ours);
+    let vmo = vmo as u32;
+    let ok = count == KLOG_REPLY_LEN as u64 && reply[0] == KLOG_STATUS_OK && vmo != 0;
+    if !ok {
+        if vmo != 0 {
+            close_handle(vmo);
+        }
+        // No reply at all means Sora closed the channel's server end: the session is over.
+        return Err(Errno(if count > KLOG_REPLY_LEN as u64 { EPERM } else { EIO }));
+    }
+    let len = (u32::from_le_bytes([reply[1], reply[2], reply[3], reply[4]]) as usize)
+        .min(KLOG_SNAPSHOT_MAX);
+    let take = len.min(out.len());
+    let mut offset = len - take;
+    let mut copied = 0;
+    // VmoRead copies at most 256 bytes a call.
+    for chunk in out[..take].chunks_mut(256) {
+        if vmo_read(vmo, offset as u64, chunk.as_mut_ptr(), chunk.len()) != 0 {
+            close_handle(vmo);
+            return Err(Errno(EIO));
+        }
+        offset += chunk.len();
+        copied += chunk.len();
+    }
+    close_handle(vmo);
+    Ok(copied)
+}
+
 fn install_startup_handle(slot: &AtomicU32, handle: u32) {
     let old = slot.swap(handle, Ordering::Relaxed);
     if old != 0 && old != handle {
@@ -3781,6 +3857,7 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
                 redirect_count += 1;
             }
             STARTUP_TAG_TTY => install_startup_handle(&TTY_HANDLE, handle),
+            STARTUP_TAG_KLOG => install_startup_handle(&KLOG_HANDLE, handle),
             STARTUP_TAG_NET => install_startup_handle(&NET_HANDLE, handle),
             STARTUP_TAG_SIGNAL => install_startup_handle(&SIGNAL_HANDLE, handle),
             STARTUP_TAG_ENV => {

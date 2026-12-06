@@ -643,6 +643,9 @@ pub struct SessionUser {
     pub uid: u32,
     pub gid: u32,
     pub root: bool,
+    /// J986_r53_001 (PLAN/032 Q3): root or a `wheel` member, so the login shell gets the
+    /// kernel-log channel (`dmesg`). — TEAL
+    pub admin: bool,
 }
 
 impl SessionUser {
@@ -655,6 +658,7 @@ impl SessionUser {
             uid: subject.uid,
             gid: subject.gid,
             root: subject.root,
+            admin: subject.admin,
         })
     }
 
@@ -668,6 +672,7 @@ impl SessionUser {
             shell: self.shell.as_str(),
             root: self.root,
             may_log_in: true,
+            admin: self.admin,
         }
     }
 }
@@ -1950,6 +1955,7 @@ mod tests {
             shell: "/bin/kumoza",
             root: false,
             may_log_in: true,
+            admin: false,
         };
         let mut out = alloc::string::String::new();
         write_id(&subject, &mut out).unwrap();
@@ -2008,6 +2014,7 @@ mod tests {
             shell: "/bin/kumoza",
             root: true,
             may_log_in: true,
+            admin: true,
         };
         let user = SessionUser::new(&subject).unwrap();
         assert_eq!(user.subject(), subject);
@@ -2221,6 +2228,7 @@ mod intensity_tests {
             uid: 1000,
             gid: 1000,
             root: false,
+            admin: true,
         };
         let env = ShellEnv::for_session(Some(user));
         assert_eq!(env.pairs()[0], b"HOME=/home/crux");

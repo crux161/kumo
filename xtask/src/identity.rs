@@ -31,7 +31,9 @@ pub const PASSWD: &str = "root:x:0:0:root:/root:/bin/brush\n\
 crux:x:1000:1000:crux:/home/crux:/bin/brush\n\
 nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n";
 
-pub const GROUP: &str = "root:x:0:\ncrux:x:1000:\nnogroup:x:65534:\n";
+/// J986_r53_001 (PLAN/032 Q3): `wheel` (gid 10, as on the BSDs and Red Hat) names the admins;
+/// an admin login may read the kernel log (`dmesg`). root is one by uid alone. — TEAL
+pub const GROUP: &str = "root:x:0:\nwheel:x:10:root,crux\ncrux:x:1000:\nnogroup:x:65534:\n";
 
 fn shadow_source() -> Result<PathBuf, String> {
     if let Some(path) = env::var_os("KUMO_SHADOW") {

@@ -91,6 +91,7 @@ impl<'a> Identity<'a> {
             shell: account.shell,
             root: account.is_root(),
             may_log_in: account.may_log_in(),
+            admin: crate::is_admin(&account, self.group),
         }
     }
 
@@ -204,7 +205,7 @@ mod tests {
             passwd: "root:x:0:0:root:/root:/bin/kumoza\n\
                      crux:x:1000:1000:crux:/home/crux:/bin/kumoza\n\
                      nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n",
-            group: "root:x:0:\ncrux:x:1000:\nnogroup:x:65534:\n",
+            group: "root:x:0:\nwheel:x:10:crux\ncrux:x:1000:\nnogroup:x:65534:\n",
             shadow: &shadow,
         };
         let mut mem = memory(identity.blocks_needed());
@@ -214,7 +215,7 @@ mod tests {
             (crux.uid, crux.group, crux.home),
             (1000, "crux", "/home/crux")
         );
-        assert!(!crux.root);
+        assert!(!crux.root && crux.admin);
         assert!(
             identity
                 .verify("root", b"root-pass", &mut mem)

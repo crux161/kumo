@@ -39,6 +39,9 @@ const FAT32_IMG_PATH: &str = "bin/fat32.img";
 /// The vendored upstream source for the `kilo` port (`userland/ports/kilo/README.md`
 /// records its revision and licence).
 const KILO_SOURCE: &str = "userland/ports/kilo/kilo.c";
+/// J986_r53_001 (PLAN/032 Q3): `/bin/dmesg`, which reads the kernel log through libc's
+/// `klogctl` from an admin login. — TEAL
+const DMESG_SOURCE: &str = "userland/dmesg/dmesg.c";
 
 /// Staged kernel image + initrd locations on the ESP (must match the paths
 /// `niji-uefi` opens at runtime).
@@ -1445,6 +1448,7 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
             let std_smoke = build_std_smoke_image(&workspace_root()?)?;
             let sdk_smoke = build_sdk_smoke_image(&workspace_root()?)?;
             let kilo = build_kilo_image(&workspace_root()?)?;
+            let dmesg = build_dmesg_image(&workspace_root()?)?;
             let brush = load_optional_brush_elf(&workspace_root()?)?;
             let coreutils = load_optional_coreutils(&workspace_root()?)?;
             let coreutils_paths: Vec<(String, &str)> = coreutils
@@ -1470,6 +1474,7 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
                 .collect();
             linux_files.push(("/bin/m10-hello", persona_linux_hello.as_slice()));
             linux_files.push(("/bin/kilo", kilo.as_slice()));
+            linux_files.push(("/bin/dmesg", dmesg.as_slice()));
             // J973_r39_001 (PLAN/029): uutils, when built, owns the names it provides; the
             // kumo-rt `ls`/`cat` stay only where it does not.
             let from_uutils = |name: &str| coreutils_paths.iter().any(|(_, u)| *u == name);
@@ -1569,6 +1574,7 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
                 (STD_SMOKE_PATH, std_smoke.as_slice()),
                 (SDK_SMOKE_PATH, sdk_smoke.as_slice()),
                 (KILO_PATH, kilo.as_slice()),
+                (kumo_abi::initrd::DMESG_PATH, dmesg.as_slice()),
                 (AUTOEXEC_PATH, autoexec.as_slice()),
                 (HOSTNAME_PATH, identity::HOSTNAME.as_bytes()),
                 (PASSWD_PATH, identity::PASSWD.as_bytes()),
@@ -2227,6 +2233,21 @@ fn build_kilo_image(root: &Path) -> Result<Vec<u8>, String> {
         fs::read(&source_path).map_err(|err| format!("read {}: {err}", source_path.display()))?;
     validate_aarch64_kernel_elf(&bytes)
         .map_err(|err| format!("validate {} as kilo ELF: {err}", source_path.display()))?;
+    Ok(bytes)
+}
+
+/// J986_r53_001: `/bin/dmesg`, built like kilo (the sysroot already exists). — TEAL
+fn build_dmesg_image(root: &Path) -> Result<Vec<u8>, String> {
+    run_tool(
+        root,
+        "sh",
+        &["scripts/kumo-cc.sh", "target/dmesg/dmesg", DMESG_SOURCE],
+    )?;
+    let source_path = root.join("target/dmesg/dmesg");
+    let bytes =
+        fs::read(&source_path).map_err(|err| format!("read {}: {err}", source_path.display()))?;
+    validate_aarch64_kernel_elf(&bytes)
+        .map_err(|err| format!("validate {} as dmesg ELF: {err}", source_path.display()))?;
     Ok(bytes)
 }
 

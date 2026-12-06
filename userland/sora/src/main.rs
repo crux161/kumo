@@ -33,8 +33,8 @@ use kumo_rt::{
     resource_mint_mmio, syscall_handle, thread_create, thread_start, timer_create, vmar_map,
     vmo_create, vmo_read, vmo_write, STARTUP_TAG_ARGV, STARTUP_TAG_BIN_FS,
     STARTUP_TAG_BIN_FS_MOUNT, STARTUP_TAG_CAP0, STARTUP_TAG_ENV, STARTUP_TAG_FS,
-    STARTUP_TAG_FS_MOUNT, STARTUP_TAG_MEDIA_FS, STARTUP_TAG_MEDIA_FS_MOUNT, STARTUP_TAG_NET,
-    STARTUP_TAG_SIGNAL, STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_TTY,
+    STARTUP_TAG_FS_MOUNT, STARTUP_TAG_KLOG, STARTUP_TAG_MEDIA_FS, STARTUP_TAG_MEDIA_FS_MOUNT,
+    STARTUP_TAG_NET, STARTUP_TAG_SIGNAL, STARTUP_TAG_STDIN, STARTUP_TAG_STDOUT, STARTUP_TAG_TTY,
 };
 use kumoza::{parse, DirectoryError, WorkingDirectory};
 use persona_linux::elf as linux_elf;
@@ -7203,6 +7203,13 @@ extern "C" fn sora_main(
             // signal-mask, and process termination are all bound to the serve port so Sora never
             // blocks on empty control channels or misses a fast child exit coalesced with final
             // stdout output. — PEREGRINE
+            // J986_r53_001 (PLAN/032 Q3): a kernel-log read from the admin shell's `dmesg`. It
+            // stays a background wake: Sora writes nothing to the terminal for it. — TEAL
+            let klog_koid = TERMINAL_KLOG_KOID.load(Ordering::Relaxed);
+            if klog_koid != 0 && source.0 as u64 == klog_koid {
+                terminal_serve_klog();
+                continue;
+            }
             if terminal_session_active() {
                 // The terminal child's output, mode, signals and exit are the user's screen.
                 BACKGROUND.store(0, Ordering::Relaxed);
@@ -14686,6 +14693,7 @@ fn run_with_startup_input_with_env(
         false,
         false,
         false,
+        false,
     )
 }
 
@@ -14704,6 +14712,7 @@ fn run_with_startup_input_full(
     grant_signal: bool,
     grant_bin_fs: bool,
     grant_media: bool,
+    grant_klog: bool,
 ) -> Option<InteractiveChild> {
     let fs = effective_grant(fs);
     let refused = |reason: &[u8]| {
@@ -14925,10 +14934,32 @@ fn run_with_startup_input_full(
     // and never refuses the launch. A stick mounted later reaches the next login shell.
     let media_grant = if grant_media { media_grant() } else { None };
 
+    // J986_r53_001 (PLAN/032 Q3, D4 a): an admin login shell's kernel-log channel. Sora keeps
+    // one end and answers reads on it (`terminal_serve_klog`); the child's libc hands the other
+    // to every process it starts. Best-effort like the media grant: no channel, no `dmesg`,
+    // never a refused launch. — TEAL
+    let mut klog_ours = None;
+    let klog_child = if grant_klog {
+        let (ours_raw, theirs_raw) = channel_create_pair();
+        if ours_raw != u64::MAX && theirs_raw != u64::MAX {
+            klog_ours = Some(Handle(ours_raw as u32));
+            Some(Handle(theirs_raw as u32))
+        } else {
+            for raw in [ours_raw, theirs_raw] {
+                if raw != u64::MAX {
+                    let _ = handle_close(Handle(raw as u32));
+                }
+            }
+            None
+        }
+    } else {
+        None
+    };
+
     // Assemble the tagged set: [stdin], stdout, [argv], [cap0=initrd], [fs], [fs_mount],
-    // [bin_fs], [bin_fs_mount], [media_fs_mount], [tty], [net], [env], [signal]; the
+    // [bin_fs], [bin_fs_mount], [media_fs_mount], [tty], [net], [env], [signal], [klog]; the
     // `[b'M'][label]` media session follows them.
-    let mut tags: [(u8, Handle); 13] = [(0, Handle(0)); 13];
+    let mut tags: [(u8, Handle); 14] = [(0, Handle(0)); 14];
     let mut expected = 0usize;
     if let Some(stdin_read) = stdin_read {
         tags[expected] = (STARTUP_TAG_STDIN, stdin_read);
@@ -14980,6 +15011,10 @@ fn run_with_startup_input_full(
         tags[expected] = (STARTUP_TAG_SIGNAL, sig);
         expected += 1;
     }
+    if let Some(klog) = klog_child {
+        tags[expected] = (STARTUP_TAG_KLOG, klog);
+        expected += 1;
+    }
 
     let mut queued = 0usize;
     for &(tag, handle) in &tags[..expected] {
@@ -15018,6 +15053,9 @@ fn run_with_startup_input_full(
         if let Some(notify) = tty_mode_notify {
             let _ = handle_close(notify);
         }
+        if let Some(klog) = klog_ours {
+            let _ = handle_close(klog);
+        }
         return refused(b": startup queue failed\n");
     }
 
@@ -15042,6 +15080,9 @@ fn run_with_startup_input_full(
             }
             if let Some(notify) = tty_mode_notify {
                 let _ = handle_close(notify);
+            }
+            if let Some(klog) = klog_ours {
+                let _ = handle_close(klog);
             }
             return refused(b": stdout bind failed\n");
         }
@@ -15072,6 +15113,7 @@ fn run_with_startup_input_full(
                 process,
                 signal: signal_ours,
                 tty_mode_notify,
+                klog: klog_ours,
             });
         }
         pump_to_console(stdout_read);
@@ -15091,6 +15133,9 @@ fn run_with_startup_input_full(
     if let Some(notify) = tty_mode_notify {
         let _ = handle_close(notify);
     }
+    if let Some(klog) = klog_ours {
+        let _ = handle_close(klog);
+    }
     if let Some(process) = process {
         let _ = handle_close(process);
     }
@@ -15107,6 +15152,8 @@ struct InteractiveChild {
     process: Option<Handle>,
     signal: Option<Handle>,
     tty_mode_notify: Option<Handle>,
+    /// J986_r53_001: Sora's end of an admin login shell's kernel-log channel (PLAN/032 Q3).
+    klog: Option<Handle>,
 }
 
 /// Recover handles from a startup message that could not be delivered. `Some(n)` drains
@@ -15265,6 +15312,104 @@ fn bind_terminal_watch(handle: Option<Handle>, koid_slot: &AtomicU64) {
     }
 }
 
+/// J986_r53_001 (PLAN/032 Q3, D4 a): Sora's end of the admin login shell's kernel-log channel
+/// (`STARTUP_TAG_KLOG`) and its koid on the serve port; 0 without one.
+static TERMINAL_KLOG_CHAN: AtomicU64 = AtomicU64::new(0);
+static TERMINAL_KLOG_KOID: AtomicU64 = AtomicU64::new(0);
+
+/// Answer every kernel-log read queued on the admin shell's channel. A read is
+/// `[KLOG_OP_READ]` with a reply channel, which gets one snapshot of the log and is closed.
+/// Once the shell and everything it started have dropped their ends, the channel is released.
+/// Nothing here writes the terminal: `dmesg` prints the snapshot itself. — TEAL
+fn terminal_serve_klog() {
+    let chan = Handle(TERMINAL_KLOG_CHAN.load(Ordering::Relaxed) as u32);
+    if chan.0 == 0 {
+        return;
+    }
+    loop {
+        let mut request = [0u8; 8];
+        let Some((n, reply)) =
+            kumo_rt::channel_try_read_with_handle(chan, request.as_mut_ptr(), request.len())
+        else {
+            return;
+        };
+        let reply = Handle(reply as u32);
+        if n == 0 || n > request.len() {
+            // Empty and peer-closed (or failed): no reader is left.
+            if reply.0 != 0 {
+                let _ = handle_close(reply);
+            }
+            release_klog_channel();
+            return;
+        }
+        if reply.0 == 0 {
+            continue;
+        }
+        if n == 1 && request[0] == kumo_rt::KLOG_OP_READ {
+            klog_answer(reply);
+        }
+        let _ = handle_close(reply);
+    }
+}
+
+/// One snapshot of the kernel log into a fresh read-only VMO, sent on `reply` as
+/// `[KLOG_STATUS_OK][len u32 le]`, or `[KLOG_STATUS_UNAVAILABLE]` alone.
+fn klog_answer(reply: Handle) {
+    let resource = Handle(ROOT_RESOURCE.load(Ordering::Relaxed) as u32);
+    let mut message = [kumo_rt::KLOG_STATUS_UNAVAILABLE, 0, 0, 0, 0];
+    let mut grant = Handle(0);
+    if let Some(vmo) = syscall_handle(vmo_create(kumo_rt::KLOG_SNAPSHOT_MAX as u64)) {
+        // VmoWrite takes at most `VMO_TRANSFER_MAX` (256) bytes a call.
+        let mut buf = [0u8; kumo_abi::sys::VMO_TRANSFER_MAX];
+        let (mut offset, mut len, mut ok) = (0u64, 0usize, resource.0 != 0);
+        while ok && len < kumo_rt::KLOG_SNAPSHOT_MAX {
+            let (n, next) = kumo_rt::log_read(resource, offset, &mut buf);
+            if n == u64::MAX {
+                ok = false;
+            } else if n == 0 {
+                break;
+            } else {
+                let n = (n as usize).min(kumo_rt::KLOG_SNAPSHOT_MAX - len);
+                ok = vmo_write(vmo, len as u64, buf.as_ptr(), n) == 0;
+                len += n;
+                offset = next;
+            }
+        }
+        if ok {
+            let raw = handle_duplicate(vmo, Rights::READ | Rights::TRANSFER);
+            if raw != 0 && raw != u64::MAX {
+                grant = Handle(raw as u32);
+                message[0] = kumo_rt::KLOG_STATUS_OK;
+                message[1..].copy_from_slice(&(len as u32).to_le_bytes());
+            }
+        }
+        let _ = handle_close(vmo);
+    }
+    let bytes = if grant.0 == 0 {
+        1
+    } else {
+        kumo_rt::KLOG_REPLY_LEN
+    };
+    if channel_write_with_handle(reply, message.as_ptr(), bytes, grant) != Errno::Ok.status()
+        && grant.0 != 0
+    {
+        let _ = handle_close(grant);
+    }
+}
+
+/// Close the admin shell's kernel-log channel: its readers' ends go dead with it.
+fn release_klog_channel() {
+    let chan = TERMINAL_KLOG_CHAN.swap(0, Ordering::Relaxed);
+    TERMINAL_KLOG_KOID.store(0, Ordering::Relaxed);
+    if chan != 0 {
+        let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
+        if port.0 != 0 {
+            let _ = port_unbind(port, Handle(chan as u32));
+        }
+        let _ = handle_close(Handle(chan as u32));
+    }
+}
+
 fn terminal_consume_mode_update() {
     let mode_chan = Handle(TERMINAL_TTY_MODE_CHAN.load(Ordering::Relaxed) as u32);
     if mode_chan.0 == 0 {
@@ -15329,6 +15474,9 @@ fn terminal_handle_process_exit() {
 /// that may still be alive. Closing its stdin alone is not enough for `kilo` (which spins on
 /// EOF at child priority, J555). A child that already exited only needs its handle closed.
 fn end_terminal_session(kill: bool) {
+    // J986_r53_001: the session's kernel-log channel ends with it, so no process left behind
+    // (or a later, unprivileged login) can read the log through it. — TEAL
+    release_klog_channel();
     let kind = sora::TerminalSessionKind::from_raw(TERMINAL_KIND.swap(0, Ordering::Relaxed));
     let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
     let process = TERMINAL_PROCESS.swap(0, Ordering::Relaxed);
@@ -15646,6 +15794,8 @@ fn start_brush_with_argv(initrd: Handle, slots: &[&[u8]]) -> bool {
     }
     let env = sora::ShellEnv::for_session(session());
     let env_pairs = env.pairs();
+    // J986_r53_001 (PLAN/032 Q3, D4 a): only an admin's shell may read the kernel log. — TEAL
+    let admin = session().is_some_and(|user| user.admin);
     let Some(child) = run_with_startup_input_full(
         initrd,
         BRUSH_PATH.as_bytes(),
@@ -15661,6 +15811,7 @@ fn start_brush_with_argv(initrd: Handle, slots: &[&[u8]]) -> bool {
         true,
         true,
         true,
+        admin,
     ) else {
         debug_write(b"brush: session unavailable\n".as_ptr(), 27);
         return false;
@@ -15681,6 +15832,11 @@ fn start_brush_with_argv(initrd: Handle, slots: &[&[u8]]) -> bool {
     bind_terminal_watch(child.process, &TERMINAL_PROCESS_KOID);
     bind_terminal_watch(child.signal, &TERMINAL_SIGNAL_KOID);
     bind_terminal_watch(child.tty_mode_notify, &TERMINAL_TTY_MODE_KOID);
+    release_klog_channel();
+    if let Some(klog) = child.klog {
+        TERMINAL_KLOG_CHAN.store(u64::from(klog.0), Ordering::Relaxed);
+        bind_terminal_watch(Some(klog), &TERMINAL_KLOG_KOID);
+    }
     true
 }
 

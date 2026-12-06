@@ -132,6 +132,21 @@ pub fn account<'a>(passwd: &'a str, name: &str) -> Option<Account<'a>> {
         .find(|account| account.name == name)
 }
 
+/// J986_r53_001 (PLAN/032 Q3, D4 a): the group whose members administer the system, as on the
+/// BSDs and Red Hat. An admin login may read the kernel log (`dmesg`); nothing else follows from
+/// it yet. — TEAL
+pub const ADMIN_GROUP: &str = "wheel";
+
+/// Whether `account` administers the system: uid 0, or a member of [`ADMIN_GROUP`] in `group`
+/// (listed in its member field, or with it as the primary group).
+pub fn is_admin(account: &Account<'_>, group: &str) -> bool {
+    account.is_root()
+        || lines(group)
+            .filter_map(Group::parse)
+            .filter(|g| g.name == ADMIN_GROUP)
+            .any(|g| g.gid == account.gid || g.members.split(',').any(|m| m == account.name))
+}
+
 /// The `/etc/shadow` entry for `name`, if the file has a valid one.
 pub fn shadow<'a>(shadow: &'a str, name: &str) -> Option<Shadow<'a>> {
     lines(shadow)
@@ -231,6 +246,24 @@ mod tests {
                 hash: "!"
             })
         );
+    }
+
+    #[test]
+    fn root_and_wheel_members_are_admins() {
+        let group = "root:x:0:\nwheel:x:10:root,crux\ncrux:x:1000:\nops:x:20:\n";
+        let passwd = "root:x:0:0:root:/root:/bin/brush\n\
+            crux:x:1000:1000:crux:/home/crux:/bin/brush\n\
+            shelltest:x:1001:1001:shell test:/:/bin/brush\n\
+            ops:x:1002:10:ops:/home/ops:/bin/brush\n";
+        let admin = |name| is_admin(&account(passwd, name).unwrap(), group);
+        assert!(admin("root") && admin("crux") && admin("ops"));
+        assert!(!admin("shelltest"));
+        // Without a wheel group only root administers; a member list never names a prefix.
+        assert!(!is_admin(
+            &account(passwd, "crux").unwrap(),
+            "wheel:x:10:cruxy\n"
+        ));
+        assert!(is_admin(&account(passwd, "root").unwrap(), ""));
     }
 
     #[test]

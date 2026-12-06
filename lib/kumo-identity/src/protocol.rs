@@ -7,6 +7,7 @@
 //! lookup:  [OP_LOOKUP][name...]
 //! reply:   [status] then, for STATUS_OK:
 //!          [uid u32 le][gid u32 le][flags][name_len][name][group_len][group]
+//!          (flags: 1 root, 2 may log in, 4 admin)
 //!          [home_len][home][shell_len][shell]
 //! ```
 //!
@@ -72,6 +73,8 @@ pub fn bundle_files(bytes: &[u8]) -> Option<[&str; 3]> {
 
 const FLAG_ROOT: u8 = 1;
 const FLAG_MAY_LOG_IN: u8 = 2;
+/// J986_r53_001: [`Subject::admin`]. — TEAL
+const FLAG_ADMIN: u8 = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Request<'a> {
@@ -136,6 +139,9 @@ pub struct Subject<'a> {
     pub shell: &'a str,
     pub root: bool,
     pub may_log_in: bool,
+    /// J986_r53_001 (PLAN/032 Q3): root, or a member of `wheel` ([`crate::is_admin`]): the
+    /// session may read the kernel log. — TEAL
+    pub admin: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -163,7 +169,8 @@ impl<'a> Reply<'a> {
                 FLAG_MAY_LOG_IN
             } else {
                 0
-            };
+            }
+            | if subject.admin { FLAG_ADMIN } else { 0 };
         writer.put(&[flags])?;
         for field in [subject.name, subject.group, subject.home, subject.shell] {
             writer.put(&[u8::try_from(field.len()).ok()?])?;
@@ -200,6 +207,7 @@ impl<'a> Reply<'a> {
             shell,
             root: flags & FLAG_ROOT != 0,
             may_log_in: flags & FLAG_MAY_LOG_IN != 0,
+            admin: flags & FLAG_ADMIN != 0,
         }))
     }
 }
@@ -271,9 +279,14 @@ mod tests {
             shell: "/bin/kumoza",
             root: false,
             may_log_in: true,
+            admin: true,
         };
         for reply in [
             Reply::Ok(subject),
+            Reply::Ok(Subject {
+                admin: false,
+                ..subject
+            }),
             Reply::Denied,
             Reply::NotFound,
             Reply::BadRequest,

@@ -3,7 +3,8 @@
 #J984_r51_002
 # Interrupted continuation and proof repair — KESTREL 2026-12-05
 #J985_r52_001
-"""PLAN/032 Q0/Q1/Q2: what an ordinary login session puts on the console besides its own output.
+#J986_r53_001
+"""PLAN/032 Q0/Q1/Q2/Q3: what an ordinary login session puts on the console besides its own output.
 
 CRUX, 2026-12-05: `ls`, `cat` and friends must print only their output; the low-level chatter
 belongs in `dmesg`. This proof boots one image, logs in as the shelltest fixture, and runs a fixed
@@ -28,6 +29,12 @@ Modes:
                      (fatfs sessions, std start-up, the CPU census, scheduler samples, launches);
                      at serial level 7 each of the session's DEBUG records still reaches serial.
                      Always: the built image's etc/autoexec (before this proof empties it) runs nothing.
+  --gate q3          `dmesg` for admin logins (D4 a), instead of the Q0 session. The image keeps
+                     its shipped passwd and group (crux is in `wheel`), adds the shelltest fixture,
+                     and gives crux the fixture's blank test password in this proof's copy only.
+                     shelltest's `dmesg` is refused (EPERM, exit 1); then crux's `dmesg | tail -n 5`
+                     prints five kernel-log lines; then shelltest is refused again, so nothing of
+                     crux's session outlives its logout.
   --gate none        record only: the Q0 baseline.
 
     python3 scripts/shell-normalcy-smoke.py --out <new dir> [--target opi5] [--serial-level 6]
@@ -249,7 +256,7 @@ def build_only(dest, metal, serial_level, options, brush, log_path):
     shutil.copytree(ROOT / "build/images" / hw, dest)
 
 
-def build_image(out, metal, serial_level, options, brush, prebuilt=None):
+def build_image(out, metal, serial_level, options, brush, prebuilt=None, identity=None):
     """The ESP this proof boots: a fresh build, or a copy of `prebuilt` (an earlier
     `--build-only`, so a baseline can boot trunk's image while the tree changes)."""
     esp = out / ("tftp" if metal else "esp")
@@ -259,7 +266,7 @@ def build_image(out, metal, serial_level, options, brush, prebuilt=None):
         shutil.copytree(prebuilt, esp)
         (out / "image-prebuilt.txt").write_text(f"{prebuilt}\n")
     (out / "built-autoexec.txt").write_text("\n".join(built_autoexec(esp)) + "\n")
-    ns4.patch_ns4_esp(esp, use_zstd=metal)
+    ns4.patch_ns4_esp(esp, use_zstd=metal, identity=identity)
     if metal:
         shutil.copyfile(esp / "EFI/BOOT/BOOTAA64.EFI", esp / "bootaa64.efi")
     return esp
@@ -319,6 +326,100 @@ def gate_q2(report, serial_level):
     return bad
 
 
+# J986_r53_001 (Q3): a kernel-log line as `dmesg` prints it, Linux's `[sssss.uuuuuu] ` stamp first,
+# and the refusal in util-linux's words.
+KMSG_LINE = re.compile(r"^\[ *\d+\.\d{6}\] ")
+Q3_REFUSED = "dmesg: read kernel buffer failed: Operation not permitted"
+
+
+def q3_identity(shipped):
+    """The Q3 image's identity files: the shipped passwd and group (so crux's `wheel` membership
+    is the image's own) plus the shelltest fixture; in shadow, crux and shelltest both get the
+    fixture's blank test password. Only this proof's disposable copy carries it. — TEAL"""
+    blank = ns4.FIXTURE_SHADOW.split(b":")[1]
+    passwd, group = shipped["etc/passwd"], shipped["etc/group"]
+    if b"\ncrux:" not in b"\n" + passwd or not re.search(rb"(?m)^wheel:x:\d+:(?:[a-z_,-]*,)?crux(?:,|$)", group):
+        raise RuntimeError(f"the shipped image has no admin crux: {passwd!r} {group!r}")
+    return {
+        "etc/passwd": passwd + ns4.FIXTURE_PASSWD,
+        "etc/group": group + ns4.FIXTURE_GROUP,
+        "etc/shadow": (b"root:!:20500:0:99999:7:::\n"
+                       + b"crux:" + blank + b":20500:0:99999:7:::\n"
+                       + b"nobody:*:20500:0:99999:7:::\n"
+                       + ns4.FIXTURE_SHADOW),
+    }
+
+
+def login_as(console, user, metal, first=False):
+    """Log in as `user` (blank fixture password) and land at brush; retried once, as qcp.login
+    is, for a password the console dropped."""
+    if first:
+        console.wait_for("INDRA login:", timeout=120.0)
+    for attempt in (1, 2):
+        m = console.mark()
+        console.send(f"{user}\n".encode())
+        console.wait_for("Password:", since=m, timeout=20.0)
+        m = console.mark()
+        console.send(f"{ns4.FIXTURE_PASS}\n".encode())
+        try:
+            # After a logout only a successful login draws a brush prompt.
+            console.wait_for("brush-", since=m, timeout=60.0)
+            time.sleep(1.0 if metal else 0.5)
+            return attempt
+        except RuntimeError:
+            if attempt == 2:
+                raise
+            m = console.mark()
+            console.send(b"\r")
+            console.wait_for("INDRA login:", since=m, timeout=20.0)
+    return 2
+
+
+def logout(console):
+    """From the login brush: back to kumoza, then `logout` to the login prompt."""
+    qcp.to_recovery(console)
+    m = console.mark()
+    console.send(b"logout\r")
+    console.wait_for("INDRA login:", since=m, timeout=30.0)
+
+
+def q3_refused(console, metal, marker):
+    body, rc = measured(console, "dmesg", marker, metal)
+    lines = [l for l in body.splitlines() if l.strip()]
+    return {"rc": rc, "refused": Q3_REFUSED in lines,
+            "log_lines": [l for l in lines if KMSG_LINE.match(l)]}
+
+
+def run_q3(console, metal):
+    """Q3's sessions in one boot: shelltest, crux, shelltest. Returns their record."""
+    record = {"shelltest": q3_refused(console, metal, "Q3_SHELLTEST")}
+    print(f"  shelltest dmesg: {record['shelltest']}", flush=True)
+    logout(console)
+    login_as(console, "crux", metal)
+    body, rc = measured(console, "dmesg | tail -n 5", "Q3_CRUX", metal)
+    lines = [l for l in body.splitlines() if l.strip()]
+    record["crux"] = {"rc": rc, "lines": lines, "log_lines": sum(bool(KMSG_LINE.match(l)) for l in lines)}
+    print(f"  crux dmesg | tail -n 5: rc {rc}, {record['crux']['log_lines']} log line(s)", flush=True)
+    logout(console)
+    login_as(console, ns4.FIXTURE_USER, metal)
+    record["shelltest_after"] = q3_refused(console, metal, "Q3_SHELLTEST_AFTER")
+    print(f"  shelltest dmesg after crux: {record['shelltest_after']}", flush=True)
+    return record
+
+
+def gate_q3(report):
+    """Q3's gate (PLAN/032): `dmesg | tail` works for crux (wheel) and is refused for shelltest,
+    before and after crux's session."""
+    q3, bad = report["q3"], []
+    for who in ("shelltest", "shelltest_after"):
+        if q3[who]["rc"] != 1 or not q3[who]["refused"] or q3[who]["log_lines"]:
+            bad.append(f"{who}'s dmesg was not refused: {q3[who]}")
+    crux = q3["crux"]
+    if crux["rc"] != 0 or len(crux["lines"]) != 5 or crux["log_lines"] != 5:
+        bad.append(f"crux's dmesg | tail -n 5 did not print five log lines: {crux}")
+    return bad
+
+
 def built_autoexec(esp):
     """The built image's etc/autoexec, read from its initrd before `patch_ns4_esp` empties it for
     the session (the proof logs in as its fixture and must run nothing at boot itself)."""
@@ -358,7 +459,7 @@ def main():
     p.add_argument("--options", default="", help="KUMO_BOOT_OPTIONS for the image's manifest")
     p.add_argument("--label", default="auto", help="the /media name to use (default: the first listed)")
     p.add_argument("--idle", type=float, default=30.0, help="seconds the session sits idle at the end")
-    p.add_argument("--gate", choices=["none", "q1", "q2"], default="none")
+    p.add_argument("--gate", choices=["none", "q1", "q2", "q3"], default="none")
     p.add_argument("--image", type=Path, help="boot this image directory (from --build-only) instead of building")
     p.add_argument("--build-only", action="store_true",
                    help="build the image into --out (a new directory) and stop; boot it later with --image")
@@ -370,7 +471,7 @@ def main():
     out.mkdir(parents=True)
     metal = a.target == "opi5"
     report = {
-        "schema": 1, "limb": "r52", "target": a.target, "gate": a.gate,
+        "schema": 1, "limb": "r53", "target": a.target, "gate": a.gate,
         "serial_level_build": a.serial_level, "options": a.options,
         "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"],
@@ -398,7 +499,8 @@ def main():
         a.serial_level = built["serial_level_build"]
     console = None
     try:
-        esp = build_image(out, metal, a.serial_level, a.options, a.brush.resolve(), prebuilt)
+        esp = build_image(out, metal, a.serial_level, a.options, a.brush.resolve(), prebuilt,
+                          q3_identity if a.gate == "q3" else None)
         if metal:
             console = ns3.Opi5Console(esp, out, a.pxehost)
         else:
@@ -415,23 +517,30 @@ def main():
         # qcp.login's metal mode wakes the board itself, and a second wake reboots a board that
         # already shows its login prompt; it is awake here, so log in as on QEMU.
         report["login_tries"] = qcp.login(console, False)
-        # Leave the login brush for kumoza, read the levels, then start the measured session.
-        qcp.to_recovery(console)
-        report["levels_before"] = levels(console)
-        enter_brush(console, metal)
-        report["session"] = run_session(console, metal, a.label, a.idle)
-        qcp.to_recovery(console)
-        report["levels_after"] = levels(console)
-        report["autoexec"] = (out / "built-autoexec.txt").read_text().splitlines()
-        lines = [l for ls in report["session"]["steps"].values() for l in ls] + report["session"]["idle"]
-        report["noise_total"] = len(lines)
-        report["noise_by_source"] = dict(Counter(source(l) for l in lines).most_common())
-        level = proof_serial_level(report["serial_level_build"], report["options"])
-        bad = {"q1": gate_q1, "q2": gate_q2}.get(a.gate, lambda *_: [])(report, level)
-        if not report["session"]["q0_file_removed"]:
-            bad.append("r48-q0.txt was left on the volume")
-        report["failures"] = bad
-        report["passed"] = not bad
+        if a.gate == "q3":
+            report["q3"] = run_q3(console, metal)
+            report["levels_before"] = report["levels_after"] = None
+            report["noise_total"], report["noise_by_source"] = 0, {}
+            report["failures"] = gate_q3(report)
+            report["passed"] = not report["failures"]
+        else:
+            # Leave the login brush for kumoza, read the levels, then start the measured session.
+            qcp.to_recovery(console)
+            report["levels_before"] = levels(console)
+            enter_brush(console, metal)
+            report["session"] = run_session(console, metal, a.label, a.idle)
+            qcp.to_recovery(console)
+            report["levels_after"] = levels(console)
+            report["autoexec"] = (out / "built-autoexec.txt").read_text().splitlines()
+            lines = [l for ls in report["session"]["steps"].values() for l in ls] + report["session"]["idle"]
+            report["noise_total"] = len(lines)
+            report["noise_by_source"] = dict(Counter(source(l) for l in lines).most_common())
+            level = proof_serial_level(report["serial_level_build"], report["options"])
+            bad = {"q1": gate_q1, "q2": gate_q2}.get(a.gate, lambda *_: [])(report, level)
+            if not report["session"]["q0_file_removed"]:
+                bad.append("r48-q0.txt was left on the volume")
+            report["failures"] = bad
+            report["passed"] = not bad
     except BaseException as exc:
         report["passed"] = False
         report["error"] = repr(exc)

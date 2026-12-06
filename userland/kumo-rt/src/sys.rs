@@ -719,6 +719,23 @@ pub const STARTUP_TAG_MEDIA_FS: u8 = b'M';
 pub const STARTUP_TAG_MEDIA_FS_MOUNT: u8 = b'N';
 /// The longest media label (Sora's `MEDIA_NAME_MAX`).
 pub const STARTUP_MEDIA_LABEL_MAX: usize = 32;
+/// J986_r53_001 (PLAN/032 Q3, D4 a): the client end of an admin login's kernel-log channel.
+/// Sora sends it only to the login shell of an admin (root, or a `wheel` member); libc hands
+/// every child a duplicate, as it does the tty, so the shell's commands can read the log and
+/// nobody else's can. The channel dies with the shell's session.
+///
+/// A reader writes `[KLOG_OP_READ]` with the client end of a fresh reply channel. Sora answers
+/// on it once, `[status][len u32 le]` with a read-only VMO holding `len` bytes of the log,
+/// oldest first (`KLOG_STATUS_OK`), or the status alone, then closes it. A bare program has no
+/// reader, so `startup` closes the handle quietly. — TEAL
+pub const STARTUP_TAG_KLOG: u8 = b'k';
+pub const KLOG_OP_READ: u8 = b'R';
+pub const KLOG_STATUS_OK: u8 = 0;
+pub const KLOG_STATUS_UNAVAILABLE: u8 = 1;
+/// The reply's fixed bytes: status, then the snapshot's length.
+pub const KLOG_REPLY_LEN: usize = 5;
+/// The most a snapshot holds: the kernel's log ring (`kmsg::RING_BYTES`).
+pub const KLOG_SNAPSHOT_MAX: usize = 64 * 1024;
 pub use crate::process::STARTUP_TAG_PROC;
 
 /// Explicit capabilities supplied to a newly started program. Each present field came

@@ -1772,13 +1772,15 @@ diff --git a/src/header/pthread/tls.rs b/src/header/pthread/tls.rs
 diff --git a/src/header/mod.rs b/src/header/mod.rs
 --- a/src/header/mod.rs
 +++ b/src/header/mod.rs
-@@ -209,3 +209,6 @@
+@@ -209,3 +209,8 @@
  pub mod wctype;
  // TODO: wordexp.h
  // TODO: xti.h (deprecated)
 +
 +#[cfg(target_os = "kumo")]
 +mod kumo_compat;
++#[cfg(target_os = "kumo")]
++pub mod sys_klog;
 diff --git a/src/header/spawn/spawn_attr.rs b/src/header/spawn/spawn_attr.rs
 --- a/src/header/spawn/spawn_attr.rs
 +++ b/src/header/spawn/spawn_attr.rs
