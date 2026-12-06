@@ -628,8 +628,12 @@ def check(log, proof):
         hits = [line for line in failure if expected in line]
         assert hits, f"{expected!r} never appears in the proof window"
         print(f"{expected!r}: {len(hits)} times")
+    # J985_r52_001: the stage's serial 6 now shows drv-gpu's per-point success line (INFO since
+    # J722), so only its failure form may match the `absent` prefix, as check_sessions already
+    # filters (RE4). re.search: a serial-only line may interleave ahead of it. — TEAL
+    failures = [line for line in failure if not re.search(r"drv-gpu: client point \d+ complete on JOB: ", line)]
     for unwanted in proof["absent"]:
-        assert not any(unwanted in line for line in failure), f"{unwanted!r} in the failure window"
+        assert not any(unwanted in line for line in failures), f"{unwanted!r} in the failure window"
     for bad in ("TOWER", "FAILED", "ABEND"):
         assert not any(bad in line for line in live), f"{bad} in the boot"
     for line in window:
