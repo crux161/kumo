@@ -1,10 +1,8 @@
-//J947_r13_001
-//J971_r37_019
-//J972_r38_002
 //J976_r43_001
 //J974_r41_001
 //J975_r42_001
 //J981_r48_001
+//J984_r51_001
 
 use kumo_abi::{Handle, Rights, Status, Syscall};
 
@@ -1473,6 +1471,67 @@ pub fn log_read(resource: Handle, offset: u64, buf: &mut [u8]) -> (u64, u64) {
 /// Returns the previous level, or `u64::MAX` when refused. Needs `resource` with `MANAGE`.
 pub fn log_level(resource: Handle, level: u64) -> u64 {
     syscall(Syscall::LogLevel, resource.0 as u64, level, 0, 0)
+}
+
+/// J984_r51_001: set or report serial's own level (`kumo_abi::sys::LOG_SINK_SERIAL`); `level`
+/// may be `LOG_LEVEL_QUERY` or `LOG_LEVEL_FOLLOW`. The reply is the previous level, with
+/// `LOG_LEVEL_FOLLOWS` set while serial followed the console, or `u64::MAX` when refused.
+pub fn log_serial_level(resource: Handle, level: u64) -> u64 {
+    syscall(
+        Syscall::LogLevel,
+        resource.0 as u64,
+        level,
+        kumo_abi::sys::LOG_SINK_SERIAL,
+        0,
+    )
+}
+
+/// J984_r51_001: how many log pieces the console and serial have echoed since boot, or `None`
+/// when refused.
+#[cfg(target_arch = "aarch64")]
+pub fn log_echoes(resource: Handle) -> Option<(u64, u64)> {
+    let console: u64;
+    let serial: u64;
+    unsafe {
+        core::arch::asm!(
+            "svc #0",
+            in("x8") Syscall::LogLevel as u64,
+            inlateout("x0") resource.0 as u64 => console,
+            inlateout("x1") kumo_abi::sys::LOG_LEVEL_QUERY => serial,
+            in("x2") kumo_abi::sys::LOG_SINK_ECHOES,
+            in("x3") 0u64,
+            clobber_abi("C"),
+            options(nostack),
+        );
+    }
+    (console != u64::MAX).then_some((console, serial))
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "none"))]
+pub fn log_echoes(resource: Handle) -> Option<(u64, u64)> {
+    let r = syscall_full(
+        Syscall::LogLevel,
+        [
+            resource.0 as u64,
+            kumo_abi::sys::LOG_LEVEL_QUERY,
+            kumo_abi::sys::LOG_SINK_ECHOES,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    (r[0] != u64::MAX).then_some((r[0], r[1]))
+}
+
+/// Without a second return register here, the counts are not reported.
+#[cfg(not(any(
+    target_arch = "aarch64",
+    all(target_arch = "x86_64", target_os = "none")
+)))]
+pub fn log_echoes(_resource: Handle) -> Option<(u64, u64)> {
+    None
 }
 
 /// End a process this caller manages (J556). Needs `MANAGE` on `process`, which the handle

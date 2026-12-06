@@ -1,11 +1,11 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j823
 //j881
 //j905
 //j907
 //j912
+//J984_r51_001
 
 mod fpsimd;
 mod gdt;
@@ -674,6 +674,15 @@ pub fn early_console_write(bytes: &[u8]) {
     // glass; QEMU and a cabled board also see COM1. The glass self-gates on a configured
     // framebuffer the kernel still owns.
     kumo_fbcon::write::<Glass>(bytes);
+    early_serial_write(bytes);
+}
+
+/// J984_r51_001 (PLAN/032 Q1): the serial half of [`early_console_write`] alone (COM1 and the
+/// PCI serial-over-LAN mirror).
+pub fn early_serial_write(bytes: &[u8]) {
+    if CONSOLE_FROZEN.load(core::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     // On the freestanding kernel, drive the 16550 UART at COM1 (0x3F8) — the console
     // GRUB/QEMU leaves usable — so `klog!` produces real output. On the host (CI test
     // build) port I/O is privileged and meaningless, so this is a no-op there.

@@ -1,8 +1,8 @@
-<!-- j904 -->
 <!-- j906 -->
 <!-- j907 -->
 <!-- j908 -->
 <!-- j909 -->
+<!-- J984_r51_001 -->
 
 <p align="center">
   <img src="resources/kumo_full-color.jpg" alt="KUMO cloud logo" width="180" />
@@ -182,8 +182,8 @@ Target notes:
   Nijigumo prints its own progress (GOP mode, kernel placement, TFTP fetches) on screen,
   then KUMO draws its console on the same screen, write-combined, and mirrors it to COM1
   at 115200 baud for when a serial header is wired up. The kernel is built at
-  `KUMO_CONSOLE_LOGLEVEL=7` unless you set another level, because the screen shows only
-  lines at or above it. Legacy BIOS PXE needs `i686-elf-grub` from Homebrew; without it
+  `KUMO_CONSOLE_LOGLEVEL=7 KUMO_GLASS_LOGLEVEL=7` unless you set another level,
+  so the NUC’s screen carries its diagnostics even without a serial cable. Legacy BIOS PXE needs `i686-elf-grub` from Homebrew; without it
   the tree is UEFI-only.
 - **Watching the NUC over the network** (it has no serial header wired): its vPro AMT
   shows the screen remotely — provision AMT once in MEBx (Ctrl+P at power-on), then use
@@ -207,6 +207,15 @@ Target notes:
 
   Without either, the console shows warnings and worse. `dmesg -n` in the recovery
   shell changes the level until the next boot.
+
+  Serial follows that level by default. Proofs raise serial alone with
+  `options = kumo.serial_loglevel=7` (Linux’s meaning: INFO and worse), or build with
+  `KUMO_CONSOLE_LOGLEVEL=6` (KUMO’s inclusive 0–7 levels). The HDMI screen keeps its
+  warning level. `KUMO_GLASS_LOGLEVEL` sets the screen’s build default; the NUC build
+  scripts set it explicitly because the NUC has no serial cable. In the recovery shell,
+  `dmesg --serial-level` reports serial’s level, `dmesg --serial-level follow` restores
+  following, and `dmesg --echoes` reports each sink’s log echo count. Serial always
+  carries at least what the screen carries.
 - **Without the hardware**: `scripts/netboot-smoke.sh --uefi` netboots the staged tree in
   QEMU the way the NUC does (OVMF's own PXE → Nijigumo → KUMO) and saves the screen;
   `scripts/netboot-smoke.sh` does the legacy BIOS path.

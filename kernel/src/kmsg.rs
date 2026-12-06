@@ -1,5 +1,6 @@
 //j559
 //j748
+//J984_r51_001
 
 //! The kernel log (J559): one ring of timestamped lines that `dmesg` reads, fed by the kernel's
 //! `klog!` and by userland `LogWrite`, with a console level deciding which lines also reach the
@@ -13,6 +14,13 @@
 //! Lines are assembled per source before they are kept, because a source writes one line in
 //! several pieces (Sora's `ls` + `: proc koid=` + `0xf8` + `\n`). A line's level and timestamp
 //! are those of its first piece. — TIMBERDOODLE
+//!
+//! J984_r51_001 (PLAN/032 Q1, D1): the echo has two sinks with a level each. The console level
+//! governs the glass, the terminal the user reads. Serial follows it unless serial's own level is
+//! pinned, by `KUMO_CONSOLE_LOGLEVEL` at build time or `kumo.serial_loglevel=` on the boot command
+//! line, so a proof reads every line from serial while the glass shows only what the user should
+//! see. A pinned level is a floor: serial always shows at least what the glass shows, so a
+//! `dmesg -n debug` still reaches the proof reading serial. Each sink counts what it echoed. — TEAL
 
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -32,17 +40,42 @@ const LINE_BYTES: usize = 240;
 pub const KERNEL_SOURCE: u64 = 0;
 const FREE: u64 = u64::MAX;
 
-/// The console level a build starts with: WARNING and more urgent reach the screen. Building with
-/// `KUMO_CONSOLE_LOGLEVEL=7` puts back the full output every boot printed before J559.
-pub const DEFAULT_CONSOLE_LEVEL: u8 = match option_env!("KUMO_CONSOLE_LOGLEVEL") {
-    Some(level) => match level.as_bytes() {
-        [digit @ b'0'..=b'7'] => *digit - b'0',
-        _ => WARNING,
-    },
+/// A digit 0-7 from a build variable, else `None`.
+const fn build_level(value: Option<&str>) -> Option<u8> {
+    match value {
+        Some(level) => match level.as_bytes() {
+            [digit @ b'0'..=b'7'] => Some(*digit - b'0'),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// The console level a build starts with: WARNING and more urgent reach the glass, the console
+/// the user reads. `KUMO_GLASS_LOGLEVEL` changes it; the NUC, with no serial header, builds with
+/// 7 so its first light reaches the screen.
+pub const DEFAULT_CONSOLE_LEVEL: u8 = match build_level(option_env!("KUMO_GLASS_LOGLEVEL")) {
+    Some(level) => level,
     None => WARNING,
 };
 
+/// J984_r51_001 (PLAN/032 Q1, D1): serial's level at boot. `KUMO_CONSOLE_LOGLEVEL`, which every
+/// proof script sets to read its lines, now pins serial alone, so a proof image no longer puts
+/// its chatter on the glass. Without it serial follows the console. Before J984_r51_001 this
+/// variable set the console level itself (J559).
+pub const DEFAULT_SERIAL_LEVEL: Option<u8> = build_level(option_env!("KUMO_CONSOLE_LOGLEVEL"));
+
 static CONSOLE_LEVEL: AtomicU8 = AtomicU8::new(DEFAULT_CONSOLE_LEVEL);
+/// Serial's own level while it is pinned (a floor under the console's); [`FOLLOWS`] means
+/// serial uses the console's.
+static SERIAL_LEVEL: AtomicU8 = AtomicU8::new(match DEFAULT_SERIAL_LEVEL {
+    Some(level) => level,
+    None => FOLLOWS,
+});
+const FOLLOWS: u8 = u8::MAX;
+/// Log pieces each sink has echoed since boot (PLAN/032 Q1's measure of what the user saw).
+static CONSOLE_ECHOES: AtomicU64 = AtomicU64::new(0);
+static SERIAL_ECHOES: AtomicU64 = AtomicU64::new(0);
 
 /// Host tests that change the console level hold this, since the test harness runs in threads.
 #[cfg(test)]
@@ -51,18 +84,85 @@ pub(crate) static LEVEL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(
 #[cfg(test)]
 extern crate std;
 
-/// Whether a line at `level` is echoed to the console now.
+/// Which sinks echo one log piece: the console (the glass, the user's terminal) and serial.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Echo {
+    pub console: bool,
+    pub serial: bool,
+}
+
+impl Echo {
+    pub const NONE: Echo = Echo {
+        console: false,
+        serial: false,
+    };
+
+    pub fn any(self) -> bool {
+        self.console || self.serial
+    }
+}
+
+/// Whether a line at `level` is echoed to the console the user reads now.
 pub fn visible(level: u8) -> bool {
     level <= CONSOLE_LEVEL.load(Ordering::Relaxed)
+}
+
+/// Whether a line at `level` reaches either sink: work done only to be logged at `level` (the
+/// engine census) is worth doing.
+pub fn visible_anywhere(level: u8) -> bool {
+    echo_for(level).any()
+}
+
+/// The sinks a line at `level` reaches now.
+pub fn echo_for(level: u8) -> Echo {
+    Echo {
+        console: visible(level),
+        serial: level <= serial_level(),
+    }
 }
 
 pub fn console_level() -> u8 {
     CONSOLE_LEVEL.load(Ordering::Relaxed)
 }
 
-/// Set the console level; returns the previous one, or `None` for a level past DEBUG.
+/// Set the console level; returns the previous one, or `None` for a level past DEBUG. Serial
+/// follows it unless serial's own level is pinned.
 pub fn set_console_level(level: u8) -> Option<u8> {
     (level <= DEBUG).then(|| CONSOLE_LEVEL.swap(level, Ordering::Relaxed))
+}
+
+/// Serial's level now: the console's, raised to serial's own while that is pinned higher.
+/// Serial never shows less than the glass.
+pub fn serial_level() -> u8 {
+    match SERIAL_LEVEL.load(Ordering::Relaxed) {
+        FOLLOWS => console_level(),
+        level => level.max(console_level()),
+    }
+}
+
+/// Whether serial follows the console rather than keeping a level of its own.
+pub fn serial_follows() -> bool {
+    SERIAL_LEVEL.load(Ordering::Relaxed) == FOLLOWS
+}
+
+/// Pin serial at `level` (`Some`; serial still shows whatever the console shows above it), or
+/// make it follow the console (`None`). Returns serial's previous level and whether it was
+/// following, or `None` for a level past DEBUG.
+pub fn set_serial_level(level: Option<u8>) -> Option<(u8, bool)> {
+    if level.is_some_and(|level| level > DEBUG) {
+        return None;
+    }
+    let previous = (serial_level(), serial_follows());
+    SERIAL_LEVEL.store(level.unwrap_or(FOLLOWS), Ordering::Relaxed);
+    Some(previous)
+}
+
+/// Log pieces the console and serial have echoed since boot.
+pub fn echo_counts() -> (u64, u64) {
+    (
+        CONSOLE_ECHOES.load(Ordering::Relaxed),
+        SERIAL_ECHOES.load(Ordering::Relaxed),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -274,18 +374,25 @@ fn with_log<R>(f: impl FnOnce(&mut Log) -> R) -> Option<R> {
     Some(result)
 }
 
-/// Keep `bytes` from `source` at `level`. Returns whether the caller should also echo them to
-/// the console now. The caller echoes, so this never touches the console or the Sora borrow.
-pub fn record(source: u64, level: u8, bytes: &[u8]) -> bool {
+/// Keep `bytes` from `source` at `level`. Returns which sinks the caller should also echo them
+/// to now. The caller echoes, so this never touches the console or the Sora borrow. Only what
+/// the console shows is kept for drv-fb's replay: the replay is the glass's.
+pub fn record(source: u64, level: u8, bytes: &[u8]) -> Echo {
     let now = since_first_record(kumo_hal::active::monotonic_nanos());
-    let shown = visible(level);
+    let echo = echo_for(level);
+    if echo.console {
+        CONSOLE_ECHOES.fetch_add(1, Ordering::Relaxed);
+    }
+    if echo.serial {
+        SERIAL_ECHOES.fetch_add(1, Ordering::Relaxed);
+    }
     let _ = with_log(|log| {
         log.append(source, bytes, now);
-        if shown {
+        if echo.console {
             log.keep_early(bytes);
         }
     });
-    shown
+    echo
 }
 
 /// The console's first lines, for drv-fb when it claims the screen (J559). drv-fb starts by
@@ -331,9 +438,8 @@ pub fn kernel_fmt(level: u8, args: core::fmt::Arguments<'_>) {
             if self.pos == 0 {
                 return;
             }
-            if record(KERNEL_SOURCE, self.level, &self.buf[..self.pos]) {
-                crate::bootstrap::console::write(&self.buf[..self.pos]);
-            }
+            let echo = record(KERNEL_SOURCE, self.level, &self.buf[..self.pos]);
+            crate::bootstrap::console::write_log(&self.buf[..self.pos], echo);
             self.pos = 0;
         }
     }
@@ -493,9 +599,117 @@ mod tests {
 
     #[test]
     fn the_default_is_warning_unless_the_build_asks() {
-        if option_env!("KUMO_CONSOLE_LOGLEVEL").is_none() {
+        if option_env!("KUMO_GLASS_LOGLEVEL").is_none() {
             assert_eq!(DEFAULT_CONSOLE_LEVEL, WARNING);
         }
+        if option_env!("KUMO_CONSOLE_LOGLEVEL").is_none() {
+            assert_eq!(
+                DEFAULT_SERIAL_LEVEL, None,
+                "serial follows the console by default"
+            );
+        }
+        assert_eq!(build_level(Some("6")), Some(INFO));
+        assert_eq!(build_level(Some("8")), None);
+        assert_eq!(build_level(Some("")), None);
         assert_eq!(WARNING, 4);
+    }
+
+    #[test]
+    fn serial_follows_the_console_until_pinned() {
+        let _level = LEVEL_TEST_LOCK.lock().unwrap();
+        let (console_before, serial_before) = (console_level(), serial_level());
+        let pinned_before = (!serial_follows()).then_some(serial_before);
+
+        set_serial_level(None);
+        set_console_level(WARNING);
+        assert!(serial_follows());
+        assert_eq!(
+            echo_for(WARNING),
+            Echo {
+                console: true,
+                serial: true
+            }
+        );
+        assert_eq!(echo_for(INFO), Echo::NONE);
+        set_console_level(ERR);
+        assert_eq!(
+            serial_level(),
+            ERR,
+            "a following serial moves with the console"
+        );
+
+        // A proof's level: serial alone carries INFO, the glass stays quiet.
+        assert_eq!(set_serial_level(Some(INFO)), Some((ERR, true)));
+        assert!(!serial_follows());
+        assert_eq!(
+            echo_for(INFO),
+            Echo {
+                console: false,
+                serial: true
+            }
+        );
+        assert_eq!(
+            echo_for(ERR),
+            Echo {
+                console: true,
+                serial: true
+            }
+        );
+        assert!(visible_anywhere(INFO) && !visible_anywhere(DEBUG));
+        set_console_level(ERR);
+        assert_eq!(serial_level(), INFO, "a pinned serial keeps its own level");
+        // The pin is a floor: what the glass shows, serial shows too.
+        set_console_level(DEBUG);
+        assert_eq!(serial_level(), DEBUG);
+        assert_eq!(
+            echo_for(DEBUG),
+            Echo {
+                console: true,
+                serial: true
+            }
+        );
+        set_console_level(WARNING);
+        assert_eq!(
+            serial_level(),
+            INFO,
+            "and returns to its pin when the glass drops"
+        );
+
+        assert_eq!(set_serial_level(Some(8)), None);
+        assert_eq!(set_serial_level(None), Some((INFO, false)));
+        assert_eq!(serial_level(), WARNING);
+
+        set_console_level(console_before);
+        set_serial_level(pinned_before);
+    }
+
+    #[test]
+    fn each_sink_counts_what_it_echoed() {
+        let _level = LEVEL_TEST_LOCK.lock().unwrap();
+        let (console_before, serial_before) = (console_level(), serial_level());
+        let pinned_before = (!serial_follows()).then_some(serial_before);
+        set_console_level(WARNING);
+        set_serial_level(Some(INFO));
+        let (c0, s0) = echo_counts();
+        assert_eq!(
+            record(4243, INFO, b"q1 info\n"),
+            Echo {
+                console: false,
+                serial: true
+            }
+        );
+        assert_eq!(
+            record(4243, ERR, b"q1 err\n"),
+            Echo {
+                console: true,
+                serial: true
+            }
+        );
+        assert_eq!(record(4243, DEBUG, b"q1 debug\n"), Echo::NONE);
+        let (c1, s1) = echo_counts();
+        // Other tests may record at the same time; these three add at least this much.
+        assert!(c1 - c0 >= 1 && s1 - s0 >= 2);
+        set_console_level(console_before);
+        set_serial_level(pinned_before);
     }
 }

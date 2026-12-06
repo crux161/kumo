@@ -1,9 +1,3 @@
-//J966_r33_001
-//J966_r33_006
-//J971_r37_001
-//J971_r37_002
-//J971_r37_010
-//J978_r44_001
 //! P5-sora: two-party root channel + kernel-held Sora recipe + supervised restart.
 //!
 //! The kernel creates a root channel: one endpoint goes to Sora as a bootstrap handle
@@ -19,7 +13,6 @@ use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 //j725
-//j725
 // IRQ-path instrument: the sweep instrument from J723/J724 needed kernel-side numbers to see
 // whether the serve wake is late because the timer sweep itself runs late. Counts are cheap
 // relaxed atomics; the record prints every 1024 sweeps at NOTICE. — TIMBERDOODLE
@@ -31,6 +24,7 @@ static SWEEP_MAX_LATE_NS: AtomicU64 = AtomicU64::new(0);
 //j731
 //j924
 //j822
+//J984_r51_001
 // Engine census is opt-in through `dmesg -n debug`; lower the level to stop it. Once enabled,
 // print list lengths and dispatch window maxima at most every 10 s as Sora enters `PortWait`.
 // Ordinary login and shell input must not start periodic diagnostics. — TIMBERDOODLE
@@ -39,7 +33,7 @@ static CENSUS_AT_NS: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(target_os = "none")]
 fn log_engine_census_if_due() {
-    if !crate::kmsg::visible(crate::kmsg::DEBUG) {
+    if !crate::kmsg::visible_anywhere(crate::kmsg::DEBUG) {
         return;
     }
     let now = kumo_hal::active::monotonic_nanos();
@@ -699,15 +693,40 @@ fn serial_mirror(bytes: &[u8], drv_fb_answers: bool) {
     SERIAL_QUERY_BUSY.store(false, Ordering::Release);
 }
 
+/// J984_r51_001 (PLAN/032 Q1): serial alone, for a log piece serial's level shows and the
+/// console's does not. Whatever the status-query filter holds goes out first, to serial only.
+pub(crate) fn serial_only(bytes: &[u8]) {
+    if SERIAL_QUERY_BUSY.swap(true, Ordering::Acquire) {
+        kumo_hal::active::early_serial_write(bytes);
+        return;
+    }
+    let mut strip =
+        crate::termquery::QueryStrip::unpack(SERIAL_QUERY_STRIP.load(Ordering::Relaxed));
+    strip.flush(kumo_hal::active::early_serial_write);
+    kumo_hal::active::early_serial_write(bytes);
+    SERIAL_QUERY_STRIP.store(strip.pack(), Ordering::Relaxed);
+    SERIAL_QUERY_BUSY.store(false, Ordering::Release);
+}
+
+/// J984_r51_001: echo a log piece to the sinks its level reached (see `kmsg::Echo`). Serial's
+/// level is a floor under the console's, so a piece the console shows is shown on both.
+fn console_write_sinks_in_state(sora: &mut SoraState, bytes: &[u8], echo: crate::kmsg::Echo) {
+    if echo.console {
+        console_write_in_state(sora, bytes);
+    } else if echo.serial {
+        serial_only(bytes);
+    }
+}
+
 /// Largest piece the boot replay sends drv-fb at once (J559): the size of every other console
 /// write. drv-fb used to read its channel 256 bytes at a time, and a channel read drops what
 /// does not fit, so a 4 KiB replay showed only the banner's first 256 bytes on the glass.
 const FRAMEBUFFER_CONSOLE_PIECE: usize = 256;
 
 /// `LogWrite` (J559): keep `(level, ptr, len)` from `source` in the kernel log, and echo it the
-/// way `DebugWrite` writes when the console level allows. The caller checks the buffer against
-/// its own address space (`readable`). Returns the byte count, or `u64::MAX` for a bad level or
-/// buffer.
+/// way `DebugWrite` writes to each sink whose level allows (J984_r51_001: the console and
+/// serial each have one). The caller checks the buffer against its own address space
+/// (`readable`). Returns the byte count, or `u64::MAX` for a bad level or buffer.
 fn log_write_in_state(sora: &mut SoraState, source: KoId, readable: bool, r: &[u64]) -> u64 {
     let level = r[0];
     let user_ptr = r[1];
@@ -717,14 +736,12 @@ fn log_write_in_state(sora: &mut SoraState, source: KoId, readable: bool, r: &[u
     }
     let bytes = unsafe { core::slice::from_raw_parts(user_ptr as *const u8, len) };
     let started = kumo_hal::active::monotonic_nanos();
-    let echoed = crate::kmsg::record(source.0, level as u8, bytes);
-    if echoed {
-        console_write_in_state(sora, bytes);
-    }
+    let echo = crate::kmsg::record(source.0, level as u8, bytes);
+    console_write_sinks_in_state(sora, bytes, echo);
     // j882: the boot CPU census also times LogWrite. It found each echoed line costing
     // 35-170 ms in the kernel framebuffer console's per-line whole-glass scroll. — TEAL
     crate::user_thread::census_log_write(
-        echoed,
+        echo.any(),
         kumo_hal::active::monotonic_nanos().saturating_sub(started),
     );
     len as u64
@@ -2319,14 +2336,47 @@ fn dispatch_object_syscall(
         {
             r[0] = u64::MAX;
         } else if num == Syscall::LogLevel as u64 {
-            r[0] = if r[1] == kumo_abi::sys::LOG_LEVEL_QUERY {
-                u64::from(crate::kmsg::console_level())
-            } else {
-                u8::try_from(r[1])
-                    .ok()
-                    .and_then(crate::kmsg::set_console_level)
-                    .map_or(u64::MAX, u64::from)
-            };
+            // J984_r51_001 (PLAN/032 Q1): x2 names the sink; older callers pass 0, the console.
+            match r[2] {
+                kumo_abi::sys::LOG_SINK_CONSOLE => {
+                    r[0] = if r[1] == kumo_abi::sys::LOG_LEVEL_QUERY {
+                        u64::from(crate::kmsg::console_level())
+                    } else {
+                        u8::try_from(r[1])
+                            .ok()
+                            .and_then(crate::kmsg::set_console_level)
+                            .map_or(u64::MAX, u64::from)
+                    };
+                }
+                kumo_abi::sys::LOG_SINK_SERIAL => {
+                    let reply = |(level, follows): (u8, bool)| {
+                        u64::from(level)
+                            | if follows {
+                                kumo_abi::sys::LOG_LEVEL_FOLLOWS
+                            } else {
+                                0
+                            }
+                    };
+                    r[0] = match r[1] {
+                        kumo_abi::sys::LOG_LEVEL_QUERY => {
+                            reply((crate::kmsg::serial_level(), crate::kmsg::serial_follows()))
+                        }
+                        kumo_abi::sys::LOG_LEVEL_FOLLOW => {
+                            crate::kmsg::set_serial_level(None).map_or(u64::MAX, reply)
+                        }
+                        level => u8::try_from(level)
+                            .ok()
+                            .and_then(|level| crate::kmsg::set_serial_level(Some(level)))
+                            .map_or(u64::MAX, reply),
+                    };
+                }
+                kumo_abi::sys::LOG_SINK_ECHOES => {
+                    let (console, serial) = crate::kmsg::echo_counts();
+                    r[0] = console;
+                    r[1] = serial;
+                }
+                _ => r[0] = u64::MAX,
+            }
         } else {
             let offset = r[1];
             let user_buf = r[2];
@@ -4972,6 +5022,70 @@ mod tests {
             .0,
             7
         );
+
+        // J984_r51_001: serial's own level and the echo counts, through x2.
+        use kumo_abi::sys::{
+            LOG_LEVEL_FOLLOW, LOG_LEVEL_FOLLOWS, LOG_SINK_ECHOES, LOG_SINK_SERIAL,
+        };
+        let pinned_before = (!crate::kmsg::serial_follows()).then(crate::kmsg::serial_level);
+        crate::kmsg::set_serial_level(None);
+        let serial = |engine: &mut SyscallEngine, process: &mut Process, value| {
+            call(
+                engine,
+                process,
+                level,
+                [root.0 as u64, value, LOG_SINK_SERIAL, 0],
+            )
+            .0
+        };
+        assert_eq!(
+            serial(&mut engine, &mut process, query),
+            before as u64 | LOG_LEVEL_FOLLOWS,
+            "serial follows the console by default"
+        );
+        assert_eq!(
+            serial(&mut engine, &mut process, 6),
+            before as u64 | LOG_LEVEL_FOLLOWS
+        );
+        assert_eq!(serial(&mut engine, &mut process, query), 6);
+        assert_eq!(serial(&mut engine, &mut process, 8), u64::MAX);
+        assert_eq!(serial(&mut engine, &mut process, LOG_LEVEL_FOLLOW), 6);
+        assert_eq!(
+            serial(&mut engine, &mut process, query),
+            before as u64 | LOG_LEVEL_FOLLOWS
+        );
+        for denied in [child, 0x7777] {
+            assert_eq!(
+                call(
+                    &mut engine,
+                    &mut process,
+                    level,
+                    [denied, query, LOG_SINK_SERIAL, 0]
+                )
+                .0,
+                u64::MAX
+            );
+        }
+        let (console_echoes, serial_echoes) = crate::kmsg::echo_counts();
+        let (c, s) = call(
+            &mut engine,
+            &mut process,
+            level,
+            [root.0 as u64, query, LOG_SINK_ECHOES, 0],
+        );
+        assert!(c >= console_echoes && s >= serial_echoes);
+        assert_eq!(
+            call(
+                &mut engine,
+                &mut process,
+                level,
+                [root.0 as u64, query, 9, 0]
+            )
+            .0,
+            u64::MAX,
+            "an unknown sink is refused"
+        );
+        crate::kmsg::set_serial_level(pinned_before);
     }
 
     #[test]

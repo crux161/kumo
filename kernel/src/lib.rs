@@ -1,12 +1,11 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j933
-//J947_r13_001
 //J966_r33_001
 //J966_r33_006
 //J971_r37_010
 //J978_r44_001
+//J984_r51_001
 
 extern crate alloc;
 
@@ -1064,6 +1063,21 @@ fn apply_cmdline_console_level(boot: &BootInfo) {
             "CONSOLE LEVEL      Check     {} from the boot command line (was {})\n",
             level,
             previous.unwrap_or(level)
+        );
+    }
+    // J984_r51_001 (PLAN/032 Q1): `kumo.serial_loglevel=N` pins serial alone, after the console
+    // level, so a proof can read serial at any level without changing what the glass shows.
+    if let Some(level) = kumo_abi::boot::serial_console_level(&line[..len]) {
+        let previous = kmsg::set_serial_level(Some(level));
+        klog!(
+            "SERIAL LEVEL       Check     {} from the boot command line (was {}{})\n",
+            level,
+            previous.map_or(level, |(level, _)| level),
+            if previous.is_some_and(|(_, follows)| follows) {
+                ", following the console"
+            } else {
+                ""
+            }
         );
     }
 }

@@ -1,3 +1,4 @@
+//J984_r51_001
 use core::fmt;
 
 pub struct Writer;
@@ -26,6 +27,18 @@ pub fn write(bytes: &[u8]) {
 
 pub fn write_str(text: &str) {
     write(text.as_bytes());
+}
+
+/// J984_r51_001 (PLAN/032 Q1): echo one kernel-log piece to the sinks its level reached. A piece
+/// the console shows takes the ordinary path above (routing included) and reaches serial too,
+/// whose level is a floor under the console's; a piece only serial shows goes to the UART
+/// directly, so it never reaches the glass through Sora's or drv-fb's rendering.
+pub fn write_log(bytes: &[u8], echo: crate::kmsg::Echo) {
+    if echo.console {
+        write(bytes);
+    } else if echo.serial {
+        crate::usermode::serial_only(bytes);
+    }
 }
 
 /// Collects formatted output into a fixed buffer, flushing only when full.

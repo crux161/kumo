@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #j904
 #j906
+#J984_r51_001
 # refresh-netboot.sh - rebuild and atomically repopulate KUMO's PXE/TFTP root for one
 # hardware target (or all of them).
 #
@@ -125,6 +126,9 @@ if [ "$WANT_X86" -eq 1 ]; then
 fi
 
 X86_LOGLEVEL="${KUMO_CONSOLE_LOGLEVEL:-7}"
+# J984_r51_001 (PLAN/032 Q1): KUMO_CONSOLE_LOGLEVEL is serial's level now; the NUC's screen is
+# the glass, so it gets the same level through KUMO_GLASS_LOGLEVEL unless that is set.
+X86_GLASS_LOGLEVEL="${KUMO_GLASS_LOGLEVEL:-$X86_LOGLEVEL}"
 X86_LOGLEVEL_BUILT="$X86_LOGLEVEL"
 [ "$BUILD" -eq 1 ] || X86_LOGLEVEL_BUILT=as-built
 
@@ -133,10 +137,10 @@ if [ "$BUILD" -eq 1 ]; then
     # The NUC's only output is its screen, so first light must clear the console level.
     # Scoped to the x86 builds: an `all` tree's Orange Pi image keeps its own level.
     echo "==> [nuc] Building the x86_64 UEFI image (Nijigumo + kernel + initrd), console level $X86_LOGLEVEL"
-    (cd "$ROOT" && KUMO_CONSOLE_LOGLEVEL="$X86_LOGLEVEL" cargo xtask image --arch x86_64 --hardware generic-uefi-x86_64 >/dev/null)
+    (cd "$ROOT" && KUMO_CONSOLE_LOGLEVEL="$X86_LOGLEVEL" KUMO_GLASS_LOGLEVEL="$X86_GLASS_LOGLEVEL" cargo xtask image --arch x86_64 --hardware generic-uefi-x86_64 >/dev/null)
     if [ -n "$MKNETDIR_BIOS" ]; then
       echo "==> [nuc] Building the Multiboot2 kernel and initrd for legacy BIOS clients"
-      (cd "$ROOT" && KUMO_CONSOLE_LOGLEVEL="$X86_LOGLEVEL" ./scripts/x86-multiboot.sh build)
+      (cd "$ROOT" && KUMO_CONSOLE_LOGLEVEL="$X86_LOGLEVEL" KUMO_GLASS_LOGLEVEL="$X86_GLASS_LOGLEVEL" ./scripts/x86-multiboot.sh build)
     fi
   fi
   if [ "$WANT_ARM64" -eq 1 ]; then

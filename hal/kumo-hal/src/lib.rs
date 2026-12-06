@@ -1,11 +1,11 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j881
 //j905
 //j907
 //j912
 //j887
+//J984_r51_001
 
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
@@ -39,26 +39,27 @@ pub mod active {
         console_set_dw8250_base, console_set_pl011_base, console_use_physmap,
         device_aperture_blocked, device_mmio_read_only, device_power_status, device_power_unit,
         device_power_up, device_register_valid, device_register_window, device_register_write,
-        device_reset_set, device_reset_unit, early_console_write, el0_exit, enable_kernel_mmu,
-        fb_fill, fb_geometry, fb_paint_band, framebuffer_console_owned_by_kernel, freeze_console,
-        gic_set_no_dtb_fallback, gic_timer_gate_report, halt, halt_cpu,
-        handoff_framebuffer_console, init_timer_interrupts, install_exception_vectors,
-        interrupted_at_el0, interrupted_pc, invalidate_user_aspace, iommu_create_device_context,
-        iommu_destroy_device_context, iommu_init, iommu_map_device_page, iommu_unmap_device_range,
-        irq_unmask, mali_g610_status_from_dtb, map_user_device_block, map_user_page,
-        mask_spi_interrupt, mask_tlmm_gpio_interrupt, mmu600_pcie_status_from_dtb, monotonic_nanos,
-        pcie30x4_endpoint_status, pcie30x4_mmu_status, pcie30x4_nvme_status,
-        pcie30x4_status_from_dtb, read_phys, read_user_aspace_root, reclaim_framebuffer_console,
-        render_qr_diag, render_qr_diag_once, retire_user_aspace, run_el0_image, run_el0_smoke,
-        set_fault_hook, set_fault_resume_hook, set_framebuffer, set_interrupt_hook,
-        set_preempt_hook, set_svc_hook, set_tower_context_hook, set_user_aspace_root,
-        set_user_kernel_stack, smmu_apps_discover_from_dtb, spin_once, switch_context,
-        sync_icache_to_pou, syscall_count, system_off, system_reset, timer_irq_count,
-        unmap_user_span, unmask_spi_interrupt, user_device_page_desc, user_entry_context,
-        user_nc_page_desc, user_page_desc, wait_for_timer_irqs, AppsSmmuTopology, DevicePowerError,
-        DevicePowerReadout, DevicePowerUnitInfo, DevicePowerUpOutcome, El0Report,
-        GicTimerGateReport, PowerStep, ThreadContext, TowerContext, TowerThreadRole, UserImage,
-        UserImageError, UserLoadSegment, UserMapping, UserState, ARCH, KERNEL_PHYSMAP_BASE,
+        device_reset_set, device_reset_unit, early_console_write, early_serial_write, el0_exit,
+        enable_kernel_mmu, fb_fill, fb_geometry, fb_paint_band,
+        framebuffer_console_owned_by_kernel, freeze_console, gic_set_no_dtb_fallback,
+        gic_timer_gate_report, halt, halt_cpu, handoff_framebuffer_console, init_timer_interrupts,
+        install_exception_vectors, interrupted_at_el0, interrupted_pc, invalidate_user_aspace,
+        iommu_create_device_context, iommu_destroy_device_context, iommu_init,
+        iommu_map_device_page, iommu_unmap_device_range, irq_unmask, mali_g610_status_from_dtb,
+        map_user_device_block, map_user_page, mask_spi_interrupt, mask_tlmm_gpio_interrupt,
+        mmu600_pcie_status_from_dtb, monotonic_nanos, pcie30x4_endpoint_status,
+        pcie30x4_mmu_status, pcie30x4_nvme_status, pcie30x4_status_from_dtb, read_phys,
+        read_user_aspace_root, reclaim_framebuffer_console, render_qr_diag, render_qr_diag_once,
+        retire_user_aspace, run_el0_image, run_el0_smoke, set_fault_hook, set_fault_resume_hook,
+        set_framebuffer, set_interrupt_hook, set_preempt_hook, set_svc_hook,
+        set_tower_context_hook, set_user_aspace_root, set_user_kernel_stack,
+        smmu_apps_discover_from_dtb, spin_once, switch_context, sync_icache_to_pou, syscall_count,
+        system_off, system_reset, timer_irq_count, unmap_user_span, unmask_spi_interrupt,
+        user_device_page_desc, user_entry_context, user_nc_page_desc, user_page_desc,
+        wait_for_timer_irqs, AppsSmmuTopology, DevicePowerError, DevicePowerReadout,
+        DevicePowerUnitInfo, DevicePowerUpOutcome, El0Report, GicTimerGateReport, PowerStep,
+        ThreadContext, TowerContext, TowerThreadRole, UserImage, UserImageError, UserLoadSegment,
+        UserMapping, UserState, ARCH, KERNEL_PHYSMAP_BASE,
     };
     pub use kumo_hal_aarch64::{
         display_controller_activate, display_controller_detach, display_controller_new,
@@ -81,11 +82,12 @@ pub mod active {
         device_aperture_blocked, device_mmio_read_only, device_power_status, device_power_unit,
         device_power_up, device_register_valid, device_register_window, device_register_write,
         device_reset_set, device_reset_unit, discover_acpi_madt, discover_acpi_root,
-        discover_pci_serial_console, early_console_write, el0_exit, enable_kernel_mmu,
-        exceptions_seen, fb_fill, fb_geometry, fb_paint_band, framebuffer_console_owned_by_kernel,
-        framebuffer_map_report, freeze_console, gic_set_no_dtb_fallback, gic_timer_gate_report,
-        halt, halt_cpu, handoff_framebuffer_console, init_local_timer_from_reference,
-        init_timer_interrupts, inspect_acpi_rsdp, inspect_boot_io_apic, install_descriptor_tables,
+        discover_pci_serial_console, early_console_write, early_serial_write, el0_exit,
+        enable_kernel_mmu, exceptions_seen, fb_fill, fb_geometry, fb_paint_band,
+        framebuffer_console_owned_by_kernel, framebuffer_map_report, freeze_console,
+        gic_set_no_dtb_fallback, gic_timer_gate_report, halt, halt_cpu,
+        handoff_framebuffer_console, init_local_timer_from_reference, init_timer_interrupts,
+        inspect_acpi_rsdp, inspect_boot_io_apic, install_descriptor_tables,
         install_exception_vectors, interrupted_at_el0, interrupted_pc, invalidate_user_aspace,
         io_apic_timer_irq_count, iommu_create_device_context, iommu_destroy_device_context,
         iommu_init, iommu_map_device_page, iommu_unmap_device_range, irq_unmask,

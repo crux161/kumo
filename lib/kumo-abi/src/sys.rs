@@ -1,9 +1,8 @@
-//J947_r13_001
-//J966_r33_001
 //J971_r37_001
 //J971_r37_002
 //J971_r37_010
 //J973_r39_002
+//J984_r51_001
 
 pub mod clock {
     pub const MONOTONIC: u64 = 0;
@@ -123,6 +122,12 @@ pub enum Syscall {
     LogRead = 48,
     /// Set the console log level: `(resource, level)` returns the previous level;
     /// [`LOG_LEVEL_QUERY`] only reports it. Needs a Resource handle with `MANAGE`.
+    /// J984_r51_001 (PLAN/032 Q1): a third argument names the sink. [`LOG_SINK_CONSOLE`] (0, what
+    /// every older caller passes) is the console the user reads: the glass, and serial while
+    /// serial follows it. [`LOG_SINK_SERIAL`] sets or reports serial's own level, a floor (serial
+    /// always shows what the console shows);
+    /// [`LOG_LEVEL_FOLLOW`] makes it follow the console again. [`LOG_SINK_ECHOES`] reports how many
+    /// log pieces each sink has echoed: the console's in `x0`, serial's in `x1`.
     LogLevel = 49,
     /// Raise the power domain of the device whose register aperture starts at `aperture_base`:
     /// `(resource, aperture_base)` returns a status. The kernel runs the device's whole power-up
@@ -309,6 +314,18 @@ pub const SORA_SERVING: [u8; 4] = *b"\0SRV";
 
 /// `LogLevel`'s level argument that reports the console level without changing it.
 pub const LOG_LEVEL_QUERY: u64 = u64::MAX;
+
+/// J984_r51_001: `LogLevel`'s level argument, with [`LOG_SINK_SERIAL`], that makes serial follow
+/// the console's level again.
+pub const LOG_LEVEL_FOLLOW: u64 = u64::MAX - 1;
+/// J984_r51_001: set in a [`LOG_SINK_SERIAL`] reply when serial is following the console.
+pub const LOG_LEVEL_FOLLOWS: u64 = 0x100;
+/// J984_r51_001: `LogLevel`'s sink argument: the console the user reads (the glass).
+pub const LOG_SINK_CONSOLE: u64 = 0;
+/// J984_r51_001: `LogLevel`'s sink argument: the serial line, which proofs read.
+pub const LOG_SINK_SERIAL: u64 = 1;
+/// J984_r51_001: `LogLevel`'s sink argument that reports each sink's echo count.
+pub const LOG_SINK_ECHOES: u64 = 2;
 
 pub const IRQ_KIND_TLMM_GPIO: u32 = 0x8000_0000;
 pub const TLMM_GPIO_PIN_MASK: u32 = 0x0000_0fff;

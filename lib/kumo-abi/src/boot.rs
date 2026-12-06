@@ -1,10 +1,10 @@
 use core::marker::PhantomData;
 
-//j480
 //j622
 //j932
 //J947_r13_001
 //J971_r37_010
+//J984_r51_001
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -345,6 +345,24 @@ pub fn console_level(cmdline: &[u8]) -> Option<u8> {
     level
 }
 
+/// J984_r51_001 (PLAN/032 Q1, D1): serial's own level, `kumo.serial_loglevel=N` with Linux's
+/// meaning (as [`console_level`]'s `loglevel=N`). It raises serial alone (serial never shows less
+/// than the console), so a proof can read every line from serial while the glass the user reads
+/// keeps the console level. `None` when the line
+/// does not name it; serial then follows the console. The last such word wins.
+pub fn serial_console_level(cmdline: &[u8]) -> Option<u8> {
+    let mut level = None;
+    for word in cmdline.split(|b| b.is_ascii_whitespace()) {
+        if let Some(n) = word
+            .strip_prefix(b"kumo.serial_loglevel=")
+            .and_then(parse_decimal)
+        {
+            level = Some(linux_console_level(n));
+        }
+    }
+    level
+}
+
 /// Linux's `console_loglevel` N (shows levels below N) as KUMO's (shows levels up to and
 /// including it). Shared with Sora's `/etc/sysctl.conf` `kernel.printk`.
 pub const fn linux_console_level(linux: u32) -> u8 {
@@ -477,7 +495,35 @@ mod tests {
             console_level(b"loglevel= loglevel=x loglevel=1234 quieter"),
             None
         );
+        assert_eq!(
+            console_level(b"kumo.serial_loglevel=8"),
+            None,
+            "serial's word leaves the console alone"
+        );
         assert_eq!(linux_console_level(3), ERR - 1);
+    }
+
+    #[test]
+    fn serial_console_level_reads_its_own_word() {
+        use crate::sys::log_level::{DEBUG, INFO, WARNING};
+        assert_eq!(serial_console_level(b""), None);
+        assert_eq!(serial_console_level(b"quiet loglevel=3 debug"), None);
+        assert_eq!(serial_console_level(b"kumo.serial_loglevel=7"), Some(INFO));
+        assert_eq!(
+            serial_console_level(
+                b"quiet kumo.serial_loglevel=8 root=uuid:00112233445566778899aabbccddeeff"
+            ),
+            Some(DEBUG)
+        );
+        assert_eq!(
+            serial_console_level(b"kumo.serial_loglevel=8 kumo.serial_loglevel=5"),
+            Some(WARNING),
+            "the last word wins"
+        );
+        assert_eq!(
+            serial_console_level(b"kumo.serial_loglevel= kumo.serial_loglevel=x serial_loglevel=7"),
+            None
+        );
     }
 
     #[test]

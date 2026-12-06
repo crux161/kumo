@@ -1,9 +1,9 @@
 #!/bin/sh
-#j330
 #j467
 #j468
 #j475
 #j909
+#J984_r51_001
 
 # build.sh — quick staging, deploy, and boot-media entry point.
 #
@@ -167,7 +167,10 @@ build_media() {
             artifact="build/kumo-amd64.${format}"
             x86_level="${KUMO_CONSOLE_LOGLEVEL:-7}"
             echo "==> Building x86_64 (Generic UEFI staging tree), console level $x86_level..."
-            KUMO_CONSOLE_LOGLEVEL="$x86_level" cargo xtask image --arch x86_64 --hardware generic-uefi-x86_64
+            # J984_r51_001 (PLAN/032 Q1): the console level is serial's now, so the NUC's screen
+            # gets the same level through its own knob.
+            KUMO_CONSOLE_LOGLEVEL="$x86_level" KUMO_GLASS_LOGLEVEL="${KUMO_GLASS_LOGLEVEL:-$x86_level}" \
+                cargo xtask image --arch x86_64 --hardware generic-uefi-x86_64
             if [ "$format" = "iso" ]; then
                 echo "==> Building AMD64 UEFI ISO (Nijigumo): $artifact"
                 ./scripts/mkiso.sh amd64 "$artifact" "$X86_DIR"

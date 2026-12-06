@@ -1,11 +1,11 @@
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-//j882
 //j905
 //j912
 //j887
 //J960_r26_001
+//J984_r51_001
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -1164,6 +1164,15 @@ pub fn early_console_write(bytes: &[u8]) {
         }
         // Once userspace owns the glass the framebuffer half goes quiet, but the UART below keeps
         // carrying kernel diagnostics — strictly better than the drop this used to do.
+    }
+    early_serial_write(bytes);
+}
+
+/// J984_r51_001 (PLAN/032 Q1): the serial half of [`early_console_write`] alone — every UART this
+/// board names, each self-gating — for a kernel-log piece only the serial level reached.
+pub fn early_serial_write(bytes: &[u8]) {
+    if CONSOLE_FROZEN.load(ORD) {
+        return;
     }
 
     // DW-APB (16550-class) sink — the RK3588 debug UART (uart2, the Orange Pi 5 Plus). Same

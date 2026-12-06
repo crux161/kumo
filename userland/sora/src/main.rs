@@ -1,12 +1,11 @@
 #![no_std]
 #![no_main]
 
-//J971_r37_018
-//J971_r37_019
 //J971_r37_020
 //J972_r38_001
 //J972_r38_002
 //J981_r48_001
+//J984_r51_001
 
 extern crate alloc;
 
@@ -12899,7 +12898,9 @@ fn id(cmd: &kumoza::Command) {
 
 /// `dmesg` prints the kernel log; `dmesg -n LEVEL` sets which levels the console also shows,
 /// as Linux's does (J559). LEVEL is 0-7 or a name from `emerg` to `debug`; `dmesg -n` alone
-/// reports the current one.
+/// reports the current one. J984_r51_001 (PLAN/032 Q1): the console is the glass, and serial
+/// has its own level: `dmesg --serial-level [LEVEL|follow]` reports or sets it, and
+/// `dmesg --echoes` counts the log pieces each sink has shown since boot.
 fn dmesg(cmd: &kumoza::Command) {
     let resource = Handle(ROOT_RESOURCE.load(Ordering::Relaxed) as u32);
     match cmd.args.as_slice() {
@@ -12953,7 +12954,74 @@ fn dmesg(cmd: &kumoza::Command) {
                 b"dmesg: level is 0-7 or emerg, alert, crit, err, warn, notice, info, debug\n",
             ),
         },
-        _ => usage(b"usage: dmesg [-n level]\n"),
+        // J984_r51_001 (PLAN/032 Q1): serial has its own level, which follows the console's
+        // until something pins it (`KUMO_CONSOLE_LOGLEVEL`, `kumo.serial_loglevel=`, or this).
+        // A pin is a floor: serial still shows whatever the console shows above it.
+        [flag] if flag == "--serial-level" => {
+            report_serial_level(kumo_rt::log_serial_level(
+                resource,
+                kumo_abi::sys::LOG_LEVEL_QUERY,
+            ));
+        }
+        [flag, level] if flag == "--serial-level" => {
+            let level = if level == "follow" {
+                Some(kumo_abi::sys::LOG_LEVEL_FOLLOW)
+            } else {
+                sora::parse_log_level(level.as_bytes()).map(u64::from)
+            };
+            match level {
+                Some(level) => {
+                    if kumo_rt::log_serial_level(resource, level) == u64::MAX {
+                        log(b"dmesg: kernel log unavailable\n");
+                        fail_status(1);
+                    }
+                }
+                None => usage(
+                    b"dmesg: serial level is follow, 0-7, or emerg, alert, crit, err, warn, notice, info, debug\n",
+                ),
+            }
+        }
+        // J984_r51_001: how many kernel-log pieces each sink has echoed since boot, so a proof
+        // can tell what reached the glass without a camera.
+        [flag] if flag == "--echoes" => match kumo_rt::log_echoes(resource) {
+            Some((glass, serial)) => {
+                log(b"echoes glass ");
+                log_dec(glass);
+                log(b" serial ");
+                log_dec(serial);
+                log(b"\n");
+            }
+            None => {
+                log(b"dmesg: kernel log unavailable\n");
+                fail_status(1);
+            }
+        },
+        _ => usage(b"usage: dmesg [-n level | --serial-level [level|follow] | --echoes]\n"),
+    }
+}
+
+/// `dmesg --serial-level`'s report of a `LogLevel` reply for the serial sink (J984_r51_001).
+fn report_serial_level(reply: u64) {
+    let follows = reply != u64::MAX && reply & kumo_abi::sys::LOG_LEVEL_FOLLOWS != 0;
+    let level = if reply == u64::MAX {
+        None
+    } else {
+        sora::log_level_name(reply & !kumo_abi::sys::LOG_LEVEL_FOLLOWS)
+    };
+    match level {
+        Some(name) => {
+            log(b"serial level ");
+            log(name);
+            log(if follows {
+                b" (follows the console)\n".as_slice()
+            } else {
+                b"\n".as_slice()
+            });
+        }
+        None => {
+            log(b"dmesg: kernel log unavailable\n");
+            fail_status(1);
+        }
     }
 }
 
