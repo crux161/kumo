@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J984_r51_001
+#J984_r51_002
 # Interrupted continuation and proof repair — KESTREL 2026-12-05
 """PLAN/032 Q0/Q1: what an ordinary login session puts on the console besides its own output.
 
@@ -283,6 +284,29 @@ def gate_q1(report, serial_level):
     return bad
 
 
+def metal_login(console, timeout=240.0):
+    """Let an observed PXE boot finish. A board powered on while this proof starts is already
+    fetching our image; steering it as a static firmware menu interrupts that boot. — KESTREL"""
+    def booting(text):
+        return bool(re.search(r"Nijigumo|tftp\s*:|initrd zstd|U-Boot SPL|DDR |BL31:", text))
+
+    classify = console.board.classify
+    # The board can power on inside wake_board's observation window, after its caller's first
+    # state read. Classify its live boot as running at the decision itself. — KESTREL
+    def state(text):
+        return "running" if booting(text) else classify(text)
+
+    console.board.classify = state
+    try:
+        console.send(b"\n")
+        time.sleep(2.0)
+        if booting(console.text()):
+            return console.wait_for("INDRA login:", timeout=timeout)
+        return console.wake_and_wait_login(timeout=timeout)
+    finally:
+        console.board.classify = classify
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", type=Path, required=True, help="new evidence directory")
@@ -340,7 +364,7 @@ def main():
             media.make_fat_image(disk, "DISK")
             console = ns3.QemuConsole(esp, out / "serial.log", disk=disk)
         if metal:
-            text = console.wake_and_wait_login(timeout=240.0)
+            text = metal_login(console, timeout=240.0)
             sizes = re.findall(r"initrd zstd\s*:\s*(\d+) ->", text)
             ours = (esp / "EFI/KUMO/initrd.img.zst").stat().st_size
             if not sizes or int(sizes[-1]) != ours:
