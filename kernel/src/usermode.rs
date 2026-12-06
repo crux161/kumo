@@ -435,8 +435,9 @@ extern "C" fn signal_irq(irq: u32) {
         }
         let sweeps = SWEEP_COUNT.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         if sweeps & 0x3ff == 0 {
+            // A sampling record: DEBUG (PLAN/032 Q2). — TEAL (J985_r52_001)
             crate::klog_at!(
-                kumo_abi::sys::log_level::NOTICE,
+                kumo_abi::sys::log_level::DEBUG,
                 "sched: sweeps={} max-late={}ns busy-skips={} timer-skips={}\n",
                 sweeps,
                 SWEEP_MAX_LATE_NS.load(Ordering::Relaxed),
@@ -1673,8 +1674,9 @@ fn teardown_process_and_signal(koid: KoId) {
         if !primary {
             let (released, kept) = sora.engine.release_process_mappings(koid);
             if kept != 0 {
+                // A kernel object id: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
                 crate::klog_at!(
-                    kumo_abi::sys::log_level::NOTICE,
+                    kumo_abi::sys::log_level::INFO,
                     "teardown: process {} kept {} of {} mappings (clear refused)\n",
                     koid.0,
                     kept,
@@ -1901,8 +1903,10 @@ extern "C" fn fault_resume_hook(esr: u64, far: u64, frame: *mut u64) -> u64 {
     };
     let process = crate::user_thread::current_process_koid().map_or(0, |koid| koid.0);
     let thread = crate::user_thread::current_thread_koid().map_or(0, |koid| koid.0);
+    // Once per delivered signal, with object ids and addresses: DEBUG (PLAN/032 §3.1).
+    // — TEAL (J985_r52_001)
     crate::klog_at!(
-        crate::kmsg::NOTICE,
+        crate::kmsg::DEBUG,
         "signal: process {:#x} thread {:#x} sig {} addr {:#x} pc {:#x} lr {:#x} sp {:#x} -> handler\n",
         process,
         thread,
@@ -3774,8 +3778,9 @@ fn attempt_sora(
     if boot.board_id() == "orange-pi-5-plus" {
         let unit = kumo_hal::active::display_iommu_from_dtb(boot.platform.dtb)
             .ok_or(UsermodeError::DisplayIoMmuTopology)?;
+        // Physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
         crate::klog_at!(
-            kumo_abi::sys::log_level::NOTICE,
+            kumo_abi::sys::log_level::INFO,
             "DISPLAY IOMMU     Check     live DT banks {:#x}+{:#x}/{:#x}+{:#x}, VOP attachment, IRQ {}; topology only\n",
             unit.banks[0].0,
             unit.banks[0].1,

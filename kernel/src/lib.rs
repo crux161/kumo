@@ -440,11 +440,15 @@ pub fn stage_a(boot: &BootInfo) -> ! {
         }
         Ok(None) => klog!("DEVICE TREE       Check     absent                  --\n"),
         Err(error) => {
+            // PLAN/032 leak rule: the failure at ERR, its address only at INFO. — TEAL
             klog_at!(
                 kmsg::ERR,
-                "DEVICE TREE       Check     rejected {:#x}: {:?}   FAIL\n",
-                boot.platform.dtb,
+                "DEVICE TREE       Check     rejected: {:?}   FAIL\n",
                 error
+            );
+            klog!(
+                "DEVICE TREE       Check     rejected blob at {:#x}\n",
+                boot.platform.dtb
             );
             sanitized_boot.platform.dtb = 0;
         }
@@ -838,8 +842,8 @@ pub fn stage_a(boot: &BootInfo) -> ! {
         match bootstrap::user::plan_sora_from_initrd(&mut objects, initrd) {
             Ok(plan) => {
                 let mapped_bytes: u64 = plan.image_mappings.iter().map(|mapping| mapping.len).sum();
-                klog_at!(
-                    kmsg::NOTICE,
+                // Addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
+                klog!(
                     "SORA INITRD        Check     {} seg  {}b  entry {:#x}  sp {:#x}   OK\n",
                     plan.image_mappings.len(),
                     mapped_bytes,
@@ -1963,11 +1967,15 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
         X86Entry::Nijigumo { boot } => match unsafe { x86_loader_boot_info(boot) } {
             Ok(boot) => (0, 0, Some(boot)),
             Err(err) => {
+                // PLAN/032 leak rule: the failure at ERR, its address only at INFO. — TEAL
                 klog_at!(
                     kmsg::ERR,
-                    "NIJIGUMO BOOTINFO Check     handoff @{:#x} {:?}   FAIL\n",
-                    boot as u64,
+                    "NIJIGUMO BOOTINFO Check     handoff {:?}   FAIL\n",
                     err
+                );
+                klog!(
+                    "NIJIGUMO BOOTINFO Check     handoff at {:#x}\n",
+                    boot as u64
                 );
                 kumo_hal::active::halt();
             }
@@ -2252,12 +2260,16 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
             report
         }
         report => {
+            // PLAN/032 leak rule: the failure at ERR, its addresses only at INFO. — TEAL
             klog_at!(
                 kmsg::ERR,
-                "KERNEL CR3 / PHYSMAP Check     old {:#x} new {:#x} report {:?} frames {:?}   FAIL\n",
+                "KERNEL CR3 / PHYSMAP Check     report {:?}   FAIL\n",
+                report
+            );
+            klog!(
+                "KERNEL CR3 / PHYSMAP Check     old {:#x} new {:#x} frames {:?}\n",
                 old_root,
                 new_root,
-                report,
                 paging_frames
             );
             kumo_hal::active::halt();
@@ -2282,12 +2294,16 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
         let observed = unsafe { pointer.read_volatile() };
         unsafe { pointer.write_volatile(original) };
         if observed != pattern {
+            // PLAN/032 leak rule: the failure at ERR, the probed address only at INFO. — TEAL
             klog_at!(
                 kmsg::ERR,
-                "KERNEL CR3 / PHYSMAP Check     high RAM probe {:#x} read {:#x} wanted {:#x}   FAIL\n",
-                address,
+                "KERNEL CR3 / PHYSMAP Check     high RAM probe read {:#x} wanted {:#x}   FAIL\n",
                 observed,
                 pattern
+            );
+            klog!(
+                "KERNEL CR3 / PHYSMAP Check     high RAM probe at {:#x}\n",
+                address
             );
             kumo_hal::active::halt();
         }
@@ -2329,15 +2345,18 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
                 map.split_tables
             ),
             // Not fatal: the uncached first-light mapping still draws, only slowly.
-            report => klog_at!(
-                kmsg::WARNING,
-                "FRAMEBUFFER CONSOLE Check     {}x{} @{:#x} {} KiB  map {:?}   UNCACHED\n",
-                fb.width,
-                fb.height,
-                fb.phys,
-                pages >> 10,
-                report
-            ),
+            // PLAN/032 leak rule: the warning without the address, which goes to INFO. — TEAL
+            report => {
+                klog_at!(
+                    kmsg::WARNING,
+                    "FRAMEBUFFER CONSOLE Check     {}x{} {} KiB  map {:?}   UNCACHED\n",
+                    fb.width,
+                    fb.height,
+                    pages >> 10,
+                    report
+                );
+                klog!("FRAMEBUFFER CONSOLE Check     uncached at {:#x}\n", fb.phys);
+            }
         }
     }
 
@@ -2401,9 +2420,13 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
         match kumo_hal::active::inspect_acpi_rsdp(bytes, loader_rsdp) {
             Some(acpi) => Some(acpi),
             None => {
+                // PLAN/032 leak rule: the failure at ERR, the address only at INFO. — TEAL
                 klog_at!(
                     kmsg::ERR,
-                    "ACPI TABLES        Check     Nijigumo RSDP {:#x} invalid   FAIL\n",
+                    "ACPI TABLES        Check     Nijigumo RSDP invalid   FAIL\n"
+                );
+                klog!(
+                    "ACPI TABLES        Check     Nijigumo RSDP at {:#x}\n",
                     loader_rsdp
                 );
                 kumo_hal::active::halt();

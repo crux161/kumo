@@ -331,7 +331,9 @@ def main():
         work = Path(tempfile.mkdtemp(prefix="run-", dir=parent))
     print(f"NET2/AXH artifacts: {work}", flush=True)
     default_env = {k: v for k, v in os.environ.items() if k not in CONTROLS}
-    proof_env = dict(default_env, KUMO_CONSOLE_LOGLEVEL="6", KUMO_NET_RESTART_PROOF="1")
+    # J985_r52_001: serial at DEBUG; a command's program launch (`proc koid=`) is a per-operation
+    # record since PLAN/032 Q2. — TEAL
+    proof_env = dict(default_env, KUMO_CONSOLE_LOGLEVEL="7", KUMO_NET_RESTART_PROOF="1")
     source = root / "build/images/qemu-virt-aarch64"
     manifest = {"script_sha256": sha(Path(__file__).read_bytes()), "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip(),
                 "qemu": subprocess.check_output([qemu, "--version"]).decode().splitlines()[0], "cases": {}, "firmware": {p: sha((firmware / p).read_bytes()) for p in ("edk2-aarch64-code.fd", "edk2-arm-vars.fd")}}

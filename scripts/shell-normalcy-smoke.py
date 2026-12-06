@@ -2,7 +2,8 @@
 #J984_r51_001
 #J984_r51_002
 # Interrupted continuation and proof repair — KESTREL 2026-12-05
-"""PLAN/032 Q0/Q1: what an ordinary login session puts on the console besides its own output.
+#J985_r52_001
+"""PLAN/032 Q0/Q1/Q2: what an ordinary login session puts on the console besides its own output.
 
 CRUX, 2026-12-05: `ls`, `cat` and friends must print only their output; the low-level chatter
 belongs in `dmesg`. This proof boots one image, logs in as the shelltest fixture, and runs a fixed
@@ -22,6 +23,11 @@ Modes:
   --options WORDS    boot options for the image's manifest, e.g. `kumo.serial_loglevel=7`.
   --gate q1          fail unless the session's glass delta is 0, and (with a serial level of 6
                      or more from either knob) serial still carried the session's INFO lines.
+  --gate q2          Q1's gate, plus level discipline: at the default level the session shows no
+                     line at all; at serial level 6 none of the per-operation records Q2 made DEBUG
+                     (fatfs sessions, std start-up, the CPU census, scheduler samples, launches);
+                     at serial level 7 each of the session's DEBUG records still reaches serial.
+                     Always: the built image's etc/autoexec (before this proof empties it) runs nothing.
   --gate none        record only: the Q0 baseline.
 
     python3 scripts/shell-normalcy-smoke.py --out <new dir> [--target opi5] [--serial-level 6]
@@ -59,6 +65,11 @@ media = load("media", "scripts/brush-media-smoke.py")
 RECOVERY = qcp.RECOVERY_PROMPT
 ECHOES = re.compile(r"echoes glass (\d+) serial (\d+)")
 SERIAL_LEVEL = re.compile(r"serial level (\w+)( \(follows the console\))?")
+# Q2 (J985_r52_001): the per-operation records a brush session produces, now DEBUG. A raised
+# serial level of 7 must still carry each; 6 must carry none, nor any other DEBUG source below.
+Q2_SESSION_DEBUG = ("fatfs: session granted", "fatfs: session closed", "std: entry",
+                    "std: tls done", "std: startup intake done")
+Q2_DEBUG_SOURCE = re.compile(r"^(?:fatfs: session |redoxfsd: session |std: |cpu: |sched: )|: proc koid=")
 # A log line's source: the tag before its first ": " (`fatfs: session granted`, `std: entry`).
 SOURCE = re.compile(r"^([A-Za-z][A-Za-z0-9 ._/-]{0,30}?):\s")
 
@@ -225,7 +236,8 @@ def build_only(dest, metal, serial_level, options, brush, log_path):
     """Build the image this proof boots and copy it to `dest` (also `--build-only`)."""
     hw = "orange-pi-5-plus" if metal else "qemu-virt-aarch64"
     env = dict(os.environ, KUMO_BRUSH_ELF=str(brush))
-    for key in ("KUMO_CONSOLE_LOGLEVEL", "KUMO_GLASS_LOGLEVEL", "KUMO_BOOT_OPTIONS", "KUMO_SYSCTL_CONF"):
+    for key in ("KUMO_CONSOLE_LOGLEVEL", "KUMO_GLASS_LOGLEVEL", "KUMO_BOOT_OPTIONS", "KUMO_SYSCTL_CONF",
+                "KUMO_AUTOEXEC"):
         env.pop(key, None)
     if serial_level is not None:
         env["KUMO_CONSOLE_LOGLEVEL"] = str(serial_level)
@@ -246,6 +258,7 @@ def build_image(out, metal, serial_level, options, brush, prebuilt=None):
     else:
         shutil.copytree(prebuilt, esp)
         (out / "image-prebuilt.txt").write_text(f"{prebuilt}\n")
+    (out / "built-autoexec.txt").write_text("\n".join(built_autoexec(esp)) + "\n")
     ns4.patch_ns4_esp(esp, use_zstd=metal)
     if metal:
         shutil.copyfile(esp / "EFI/BOOT/BOOTAA64.EFI", esp / "bootaa64.efi")
@@ -284,6 +297,35 @@ def gate_q1(report, serial_level):
     return bad
 
 
+def gate_q2(report, serial_level):
+    """Q2's gate (PLAN/032): Q1's, then the levels the session's lines came out at, then the
+    default autoexec. `serial_level` is `proof_serial_level`'s."""
+    bad = gate_q1(report, serial_level)
+    lines = [l for ls in report["session"]["steps"].values() for l in ls] + report["session"]["idle"]
+    if serial_level is None:
+        if lines:
+            bad.append(f"the default level showed {len(lines)} line(s) during the session")
+    elif serial_level <= 6:
+        debug = [l for l in lines if Q2_DEBUG_SOURCE.search(l)]
+        if debug:
+            bad.append(f"{len(debug)} per-operation line(s) above DEBUG, e.g. {debug[0]!r}")
+    else:
+        missing = [d for d in Q2_SESSION_DEBUG if not any(d in l for l in lines)]
+        if missing:
+            bad.append(f"serial level 7 lost DEBUG record(s): {missing}")
+    commands = [l for l in report["autoexec"] if l.strip() and not l.lstrip().startswith("#")]
+    if not any(l.startswith("# /etc/autoexec") for l in report["autoexec"]) or commands:
+        bad.append(f"etc/autoexec is not a comment-only file: {commands or report['autoexec']}")
+    return bad
+
+
+def built_autoexec(esp):
+    """The built image's etc/autoexec, read from its initrd before `patch_ns4_esp` empties it for
+    the session (the proof logs in as its fixture and must run nothing at boot itself)."""
+    files = ns3.unpack_initrd((esp / "EFI/KUMO/initrd.img").read_bytes())
+    return files.get("etc/autoexec", b"").decode(errors="replace").splitlines()
+
+
 def metal_login(console, timeout=240.0):
     """Let an observed PXE boot finish. A board powered on while this proof starts is already
     fetching our image; steering it as a static firmware menu interrupts that boot. — KESTREL"""
@@ -316,7 +358,7 @@ def main():
     p.add_argument("--options", default="", help="KUMO_BOOT_OPTIONS for the image's manifest")
     p.add_argument("--label", default="auto", help="the /media name to use (default: the first listed)")
     p.add_argument("--idle", type=float, default=30.0, help="seconds the session sits idle at the end")
-    p.add_argument("--gate", choices=["none", "q1"], default="none")
+    p.add_argument("--gate", choices=["none", "q1", "q2"], default="none")
     p.add_argument("--image", type=Path, help="boot this image directory (from --build-only) instead of building")
     p.add_argument("--build-only", action="store_true",
                    help="build the image into --out (a new directory) and stop; boot it later with --image")
@@ -328,7 +370,7 @@ def main():
     out.mkdir(parents=True)
     metal = a.target == "opi5"
     report = {
-        "schema": 1, "limb": "r51", "target": a.target, "gate": a.gate,
+        "schema": 1, "limb": "r52", "target": a.target, "gate": a.gate,
         "serial_level_build": a.serial_level, "options": a.options,
         "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"],
@@ -380,10 +422,12 @@ def main():
         report["session"] = run_session(console, metal, a.label, a.idle)
         qcp.to_recovery(console)
         report["levels_after"] = levels(console)
+        report["autoexec"] = (out / "built-autoexec.txt").read_text().splitlines()
         lines = [l for ls in report["session"]["steps"].values() for l in ls] + report["session"]["idle"]
         report["noise_total"] = len(lines)
         report["noise_by_source"] = dict(Counter(source(l) for l in lines).most_common())
-        bad = gate_q1(report, proof_serial_level(report["serial_level_build"], report["options"])) if a.gate == "q1" else []
+        level = proof_serial_level(report["serial_level_build"], report["options"])
+        bad = {"q1": gate_q1, "q2": gate_q2}.get(a.gate, lambda *_: [])(report, level)
         if not report["session"]["q0_file_removed"]:
             bad.append("r48-q0.txt was left on the volume")
         report["failures"] = bad

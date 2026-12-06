@@ -43,12 +43,14 @@ fn log(level: u8, args: fmt::Arguments<'_>) {
 fn map(resource: Handle, base: u64, len: u64, va: u64, writable: bool) -> bool {
     let raw = kumo_rt::resource_mint_mmio(resource, base, len);
     let Some(vmo) = valid_handle(raw) else {
+        // PLAN/032 leak rule: the failure without its addresses, which go to INFO. — TEAL (J985_r52_001)
         log(
             log_level::ERR,
-            format_args!(
-                "drv-thermal: MMIO mint base=0x{base:x} len=0x{len:x} errno {}\n",
-                raw as u32 as i32
-            ),
+            format_args!("drv-thermal: MMIO mint errno {}\n", raw as u32 as i32),
+        );
+        log(
+            log_level::INFO,
+            format_args!("drv-thermal: MMIO mint base=0x{base:x} len=0x{len:x}\n"),
         );
         return false;
     };
@@ -59,12 +61,14 @@ fn map(resource: Handle, base: u64, len: u64, va: u64, writable: bool) -> bool {
     let status = kumo_rt::vmar_map(Handle(0), vmo, 0, va, len, flags.0);
     let _ = kumo_rt::handle_close(vmo);
     if status != 0 {
+        // PLAN/032 leak rule: the failure without its addresses, which go to INFO. — TEAL (J985_r52_001)
         log(
             log_level::ERR,
-            format_args!(
-                "drv-thermal: MMIO map base=0x{base:x} va=0x{va:x} len=0x{len:x} errno {}\n",
-                status as u32 as i32
-            ),
+            format_args!("drv-thermal: MMIO map errno {}\n", status as u32 as i32),
+        );
+        log(
+            log_level::INFO,
+            format_args!("drv-thermal: MMIO map base=0x{base:x} va=0x{va:x} len=0x{len:x}\n"),
         );
     }
     status == 0

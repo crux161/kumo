@@ -7,7 +7,7 @@
                 a GPU client around toolchain/mesa/sage-vk.c.
   --present     S1b: the same client also holds SAGE's Vulkan pong frame in view 1 on HDMI
                 (adds the etc/gpu-lane `view` marker when staged).
-  --stage DIR   as scripts/mesa-device-metal.py --stage: a KUMO_CONSOLE_LOGLEVEL=5 image copy in
+  --stage DIR   as scripts/mesa-device-metal.py --stage: a KUMO_CONSOLE_LOGLEVEL=6 image copy in
                 DIR (which must not exist) with only bin/gpu-client (and the marker) replaced.
   --check LOG   check a tio log of the board's boot for the S1 lines, in order.
   --metal OUT   stage into OUT/stage, netboot it on the OPI5 (pxehost + tio, as the media proof

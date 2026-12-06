@@ -2190,7 +2190,8 @@ pub fn census_log_write(echoed: bool, ns: u64) {
     LOG_MAX_NS.fetch_max(ns, Relaxed);
 }
 
-/// Write a finished census window, if one is waiting (syscall context).
+/// Write a finished census window, if one is waiting (syscall context). Every line is DEBUG: a
+/// sampling record, and its pcs are user virtual addresses (PLAN/032 Q2). — TEAL (J985_r52_001)
 pub fn census_report_if_due() {
     let c = unsafe { &mut *CENSUS.0.get() };
     let Some((total, window)) = c.report.take() else {
@@ -2214,11 +2215,17 @@ pub fn census_report_if_due() {
         for pc in &window.pcs[index][..n] {
             let _ = write!(pcs, " {:#x}", pc);
         }
-        crate::klog!("cpu: pcs {:#x}:{}\n", window.slots[index].0, pcs);
+        crate::klog_at!(
+            kumo_abi::sys::log_level::DEBUG,
+            "cpu: pcs {:#x}:{}\n",
+            window.slots[index].0,
+            pcs
+        );
     }
     {
         use core::sync::atomic::Ordering::Relaxed;
-        crate::klog!(
+        crate::klog_at!(
+            kumo_abi::sys::log_level::DEBUG,
             "cpu: logwrite calls={} echoed={} total_us={} max_us={}\n",
             LOG_CALLS.swap(0, Relaxed),
             LOG_ECHOED.swap(0, Relaxed),
@@ -2226,7 +2233,8 @@ pub fn census_report_if_due() {
             LOG_MAX_NS.swap(0, Relaxed) / 1000
         );
     }
-    crate::klog!(
+    crate::klog_at!(
+        kumo_abi::sys::log_level::DEBUG,
         "cpu: ticks {}-{} of {}: kernel(incl. dropped)={} idle={} sora={} other={} |{}\n",
         total - CENSUS_WINDOW_TICKS,
         total,
@@ -2345,8 +2353,9 @@ pub fn reschedule_if_pending_after_svc() {
                     .fetch_add(1, Ordering::Relaxed)
                     .wrapping_add(1);
                 if readies & 0x3f == 0 {
+                    // A sampling record: DEBUG (PLAN/032 Q2). — TEAL (J985_r52_001)
                     crate::klog_at!(
-                        kumo_abi::sys::log_level::NOTICE,
+                        kumo_abi::sys::log_level::DEBUG,
                         "sched: user-wake readies={} kept-child={} ready-to-run-max={}ms over1s={}\n",
                         readies,
                         USER_WAKE_KEPT_CHILD.load(Ordering::Relaxed),

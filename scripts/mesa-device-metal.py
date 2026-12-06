@@ -8,7 +8,7 @@
 and check a serial log of the hardware run.
 
   --proof NAME  select the native device, sync, heap, GL lifecycle, query or compute client.
-  --stage DIR   rebuild the Orange Pi image with KUMO_CONSOLE_LOGLEVEL=5, then copy it to DIR
+  --stage DIR   rebuild the Orange Pi image with KUMO_CONSOLE_LOGLEVEL=6, then copy it to DIR
                 (which must not exist) with only bin/gpu-client replaced. A proof that needs a
                 presentation lane (GL3-b) also adds the etc/gpu-lane marker, and nothing else
                 differs. Never installs or serves it; that is the operator's pxehost step.
@@ -539,10 +539,13 @@ def stage(destination, elf, marker=None, autoexec=None):
     assert not destination.exists(), f"refusing to replace existing image copy: {destination}"
     # The console level is a kernel build constant (J748), so the copy is taken from an image
     # built for it, and the kernel identity check below covers that build. — TIMBERDOODLE
+    # J985_r52_001: serial at INFO (glass untouched since J985's two sinks): PLAN/032's leak
+    # rule moved drv-gpu's address-bearing records (client heap, AS faults, CS status) and
+    # Sora's gpu-client lifecycle records from NOTICE to INFO. — TEAL
     subprocess.run(["cargo", "xtask", "image", "--arch", "aarch64", "--hardware", "orange-pi-5-plus"],
-                   cwd=ROOT, check=True, env={**os.environ, "KUMO_CONSOLE_LOGLEVEL": "5"})
+                   cwd=ROOT, check=True, env={**os.environ, "KUMO_CONSOLE_LOGLEVEL": "6"})
     shutil.copytree(IMAGE, destination)
-    info = f"KUMO_CONSOLE_LOGLEVEL=5\ngpu-client sha256 {hashlib.sha256(elf.read_bytes()).hexdigest()}\n"
+    info = f"KUMO_CONSOLE_LOGLEVEL=6\ngpu-client sha256 {hashlib.sha256(elf.read_bytes()).hexdigest()}\n"
     if marker is not None:
         info += f"{LANE.decode()} {marker.decode().strip()}\n"
     if autoexec is not None:
@@ -600,7 +603,7 @@ def check(log, proof):
     live = live[boot:]
     begin = proof["begin"]
     start = next((i for i, line in enumerate(live) if begin in line), None)
-    assert start is not None, f"{begin!r} never appeared live; was the image built with KUMO_CONSOLE_LOGLEVEL=5?"
+    assert start is not None, f"{begin!r} never appeared live; was the image built with KUMO_CONSOLE_LOGLEVEL=6?"
     for expected in proof.get("boot", []):
         hits = [line for line in live[:start] if expected in line]
         assert len(hits) == 1, f"{expected!r} appears {len(hits)} times before {begin!r}"

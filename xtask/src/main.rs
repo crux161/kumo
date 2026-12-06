@@ -1456,7 +1456,7 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
                         .collect()
                 })
                 .unwrap_or_default();
-            let autoexec = build_autoexec();
+            let autoexec = build_autoexec()?;
             let sysctl_conf = sysctl_conf()?;
             let shadow = identity::shadow_file()?;
             // SH7-d2: the Linux tree the persona shim reads through its filesystem grant.
@@ -1789,13 +1789,6 @@ fn build_ttyd_image(root: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The boot autoexec manifest shipped at `etc/autoexec`: one shell command per line,
-/// `#` comments and blanks ignored (`kumoza::autoexec_lines`), each dispatched by Sora's
-/// shared `eval_command`. `echo` proves a builtin runs at boot, `ls` lists what's
-/// installed, `run hello` launches a program, and `run args alpha beta` proves argument
-/// passing (the program echoes its argv), and `cat` combines argv with a granted read-only
-/// initrd capability — together exercising the shared evaluator end to end; the comment
-/// line proves comment-skipping.
 /// J978_r46_001: the image's `/etc/sysctl.conf`. By default a commented file that sets
 /// nothing, as a fresh Linux install ships; `KUMO_SYSCTL_CONF=<file>` stages that file
 /// instead (e.g. one holding `kernel.printk = 4 4 1 7` for a quiet console).
@@ -1821,22 +1814,24 @@ fn sysctl_conf() -> Result<Vec<u8>, String> {
     }
 }
 
-fn build_autoexec() -> Vec<u8> {
-    b"# KUMO autoexec: shell command lines; '#' comments and blank lines ignored\n\
-      echo kumo autoexec online\n\
-      ls\n\
-      run hello\n\
-      run args alpha beta\n\
-      cat etc/autoexec\n\
-      wc etc/autoexec\n\
-      relibc i-a3\n\
-      run relibc-smoke udp-nogrant\n\
-      net relibc-smoke udp\n\
-      net relibc-smoke tcp\n\
-      net relibc-smoke tcp-edges\n\
-      ruststd\n\
-      run sdk-smoke\n"
-        .to_vec()
+//J985_r52_001
+/// The image's `etc/autoexec`: shell command lines Sora runs once at boot, before the first
+/// prompt, through the same `eval_command` as typed input (`kumoza::autoexec_lines`: `#`
+/// comments and blank lines skipped). PLAN/032 D3: by default a commented file that runs
+/// nothing, like `rc.local`; the boot proofs it used to run (`ls`, `run hello`, the relibc and
+/// std smokes) are commands a proof passes as `KUMO_AUTOEXEC=<file>`, staged instead. It stays
+/// short because several proofs append to it under a 256-byte budget. — TEAL
+const DEFAULT_AUTOEXEC: &str = "\
+# /etc/autoexec - shell commands Sora runs once at boot, before the first
+# prompt (like rc.local). '#' starts a comment. Runs nothing by default.
+";
+
+fn build_autoexec() -> Result<Vec<u8>, String> {
+    match env::var_os("KUMO_AUTOEXEC") {
+        Some(path) if !path.is_empty() => fs::read(&path)
+            .map_err(|err| format!("KUMO_AUTOEXEC {}: {err}", Path::new(&path).display())),
+        _ => Ok(DEFAULT_AUTOEXEC.as_bytes().to_vec()),
+    }
 }
 
 fn build_hello_image(root: &Path) -> Result<Vec<u8>, String> {

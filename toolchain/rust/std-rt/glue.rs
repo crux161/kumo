@@ -109,8 +109,10 @@ const ARGV_MAX: usize = 256;
 static mut ARGV_IMAGE: [u8; ARGV_BYTES] = [0; ARGV_BYTES];
 static mut ARGV_PTRS: [*const u8; ARGV_MAX + 1] = [core::ptr::null(); ARGV_MAX + 1];
 
+/// Start-up milestones, once per program start: DEBUG (PLAN/032 §3.1's per-operation rule).
+/// — TEAL (J985_r52_001)
 fn klog(line: &str) {
-    let _ = kumo_rt::log_write(kumo_abi::sys::log_level::NOTICE, line.as_bytes());
+    let _ = kumo_rt::log_write(kumo_abi::sys::log_level::DEBUG, line.as_bytes());
 }
 
 /// The kumo-rt-style entry: one startup consumer (the relibc overlay installs the fd

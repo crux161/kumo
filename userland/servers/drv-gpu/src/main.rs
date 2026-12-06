@@ -672,8 +672,9 @@ fn report_stream_stall(
             STATUS_UPDATE_TIMEOUT_NS,
         );
         let status = read_cs_status(&mut glb_io, cs.output_va);
+        // Carries GPU/physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
         log(
-            log_level::NOTICE,
+            log_level::INFO,
             format_args!(
                 "drv-gpu: CS status ({}) cmd_ptr=0x{:x} blocked={} wait=0x{:08x} sync=0x{:x}@0x{:x} fault=0x{:08x} fatal=0x{:08x}\n",
                 if fresh { "refreshed" } else { "stale" },
@@ -721,8 +722,9 @@ fn report_stream_stall(
     // fault is actually latched.
     if rawstat & (1u32 << GROUP_AS) != 0 {
         if let Some(fault) = read_fault_as(device, GROUP_AS) {
+            // Carries GPU/physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
             log(
-                log_level::NOTICE,
+                log_level::INFO,
                 format_args!(
                     "drv-gpu: AS{} fault at VA=0x{:016x}: {} {:?} (raw=0x{:08x})\n",
                     GROUP_AS,
@@ -945,8 +947,13 @@ fn run_mali(
             return Err(1);
         }
         let Some(mapping) = map_contiguous(section.len) else {
+            // PLAN/032 leak rule: the failure without its address, which goes to INFO. — TEAL (J985_r52_001)
             log(
                 log_level::ERR,
+                format_args!("drv-gpu: firmware section allocation failed\n"),
+            );
+            log(
+                log_level::INFO,
                 format_args!(
                     "drv-gpu: section at VA=0x{:016x} allocation failed\n",
                     section.va
@@ -968,12 +975,14 @@ fn run_mali(
             section.len,
             attrs,
         ) {
+            // PLAN/032 leak rule: the failure without its address, which goes to INFO. — TEAL (J985_r52_001)
             log(
                 log_level::ERR,
-                format_args!(
-                    "drv-gpu: section at VA=0x{:016x} map failed: {:?}\n",
-                    section.va, error
-                ),
+                format_args!("drv-gpu: firmware section map failed: {:?}\n", error),
+            );
+            log(
+                log_level::INFO,
+                format_args!("drv-gpu: section at VA=0x{:016x} map failed\n", section.va),
             );
             let _ = soft_reset(device);
             return Err(1);
@@ -1011,8 +1020,9 @@ fn run_mali(
         );
         return Err(1);
     }
+    // Carries GPU/physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
     log(
-        log_level::NOTICE,
+        log_level::INFO,
         format_args!(
             "drv-gpu: AS0 online, transtab=0x{:x} sections={}\n",
             transtab, count
@@ -1033,15 +1043,19 @@ fn run_mali(
                 format_args!("drv-gpu: firmware boot failed: {:?}\n", error),
             );
             if let Some(fault) = latched_fault(device) {
+                // PLAN/032 leak rule: the failure without its address, which goes to INFO. — TEAL (J985_r52_001)
                 log(
                     log_level::ERR,
                     format_args!(
-                        "drv-gpu: AS0 fault at VA=0x{:016x}: {} {:?} (raw=0x{:08x})\n",
-                        fault.address,
+                        "drv-gpu: AS0 fault: {} {:?} (raw=0x{:08x})\n",
                         drv_gpu::exception_name(fault.exception),
                         fault.access,
                         fault.raw
                     ),
+                );
+                log(
+                    log_level::INFO,
+                    format_args!("drv-gpu: AS0 fault at VA=0x{:016x}\n", fault.address),
                 );
             }
             let _ = soft_reset(device);
@@ -1354,8 +1368,13 @@ fn run_mali(
                 (KUMO_PAINT_DATA_VA, data.as_slice(), false),
             ] {
                 let Some(mapping) = map_contiguous(PAGE_SIZE) else {
+                    // PLAN/032 leak rule: the failure without its address, which goes to INFO. — TEAL (J985_r52_001)
                     log(
                         log_level::ERR,
+                        format_args!("drv-gpu: kernel allocation failed\n"),
+                    );
+                    log(
+                        log_level::INFO,
                         format_args!("drv-gpu: kernel allocation failed at 0x{:x}\n", gpu_va),
                     );
                     let _ = soft_reset(device);
@@ -1377,18 +1396,21 @@ fn run_mali(
                         executable,
                     },
                 ) {
+                    // PLAN/032 leak rule: the failure without its address, which goes to INFO. — TEAL (J985_r52_001)
                     log(
                         log_level::ERR,
-                        format_args!(
-                            "drv-gpu: kernel map failed at 0x{:x}: {:?}\n",
-                            gpu_va, error
-                        ),
+                        format_args!("drv-gpu: kernel map failed: {:?}\n", error),
+                    );
+                    log(
+                        log_level::INFO,
+                        format_args!("drv-gpu: kernel map failed at 0x{:x}\n", gpu_va),
                     );
                     let _ = soft_reset(device);
                     return Err(1);
                 }
             }
-            log(log_level::NOTICE, format_args!(
+            // Carries GPU/physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
+            log(log_level::INFO, format_args!(
                 "drv-gpu: kumo_paint executable at 0x{:x} ({} bytes), descriptors at 0x{:x}, workgroups={}x{}x{} local={}x{}x{}\n",
                 KUMO_PAINT_BINARY_VA, KUMO_PAINT_V10.binary.len(), KUMO_PAINT_DATA_VA,
                 KUMO_PAINT_WORKGROUPS[0], KUMO_PAINT_WORKGROUPS[1], KUMO_PAINT_WORKGROUPS[2],
@@ -1507,8 +1529,9 @@ fn run_mali(
                 protm_suspend_va: 0,
                 queue_mask: (1 << GROUP_QUEUES) - 1,
             };
+            // Carries GPU/physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
             log(
-                log_level::NOTICE,
+                log_level::INFO,
                 format_args!(
                     "drv-gpu: group masks compute=0x{:x} tiler=0x{:x} endpoint=0x{:08x} as={} ring=0x{:x} pages=0x{:x} suspend=0x{:x}\n",
                     shader_present,
@@ -1593,15 +1616,19 @@ fn run_mali(
                         );
                     }
                     if let Some(fault) = latched_fault(device) {
+                        // PLAN/032 leak rule: the failure without its address, which goes to INFO. — TEAL (J985_r52_001)
                         log(
                             log_level::ERR,
                             format_args!(
-                                "drv-gpu: AS0 fault at VA=0x{:016x}: {} {:?} (raw=0x{:08x})\n",
-                                fault.address,
+                                "drv-gpu: AS0 fault: {} {:?} (raw=0x{:08x})\n",
                                 drv_gpu::exception_name(fault.exception),
                                 fault.access,
                                 fault.raw
                             ),
+                        );
+                        log(
+                            log_level::INFO,
+                            format_args!("drv-gpu: AS0 fault at VA=0x{:016x}\n", fault.address),
                         );
                     }
                     let _ = soft_reset(device);
@@ -1701,8 +1728,9 @@ fn run_mali(
                 let status = read_cs_status(&mut glb_io, cs.output_va);
                 let req = cs_irq_req(&mut glb_io, csg.output_va);
                 let ack = glb_io.read32(csg.input_va + 0x0C);
+                // Carries GPU/physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
                 log(
-                    log_level::NOTICE,
+                    log_level::INFO,
                     format_args!(
                         "drv-gpu: queue drained extract=0x{:x} cmd_ptr=0x{:x} blocked={} irq=0x{:x}/0x{:x} pending=0x{:x}\n",
                         extract, status.cmd_ptr, status.blocked_reason, req, ack, req ^ ack
@@ -2172,8 +2200,9 @@ impl LiveUpdate {
     /// which the caller contains like any failed job. A job that finished before the edit makes
     /// the proof void, not the session wrong.
     fn report(&self, job_us: u64) -> bool {
+        // Carries GPU/physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
         log(
-            log_level::NOTICE,
+            log_level::INFO,
             format_args!(
                 "drv-gpu: job {} ran under a live AS1 edit: started={} after {} us; map+flush and unmap+flush of 0x{:x} took {} us; in flight after={} (seqno={}); job {} us; flush ids 0x{:x} 0x{:x} 0x{:x}; fault={:?}\n",
                 SPIN_JOB,

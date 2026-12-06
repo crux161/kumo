@@ -50,6 +50,10 @@ import tempfile
 import time
 import unittest
 
+# J985_r52_001: the default image's etc/autoexec is a commented file that runs nothing
+# (PLAN/032 D3); this is its first line. — TEAL
+DEFAULT_AUTOEXEC_MARK = b"# /etc/autoexec - shell commands Sora runs once at boot"
+
 
 AUTOEXEC_APPEND = b"ax4bench\n"
 AUTOEXEC_LIMIT = 256
@@ -587,7 +591,7 @@ def main():
             require(matches_[0] == (root / "target/aarch64-unknown-none/release" / name).read_bytes(),
                     f"{name} ELF mismatch")
             manifest["elf_sha256"][name] = sha(matches_[0])
-        require("etc/autoexec" in files and b"echo kumo autoexec online" in files["etc/autoexec"],
+        require("etc/autoexec" in files and DEFAULT_AUTOEXEC_MARK in files["etc/autoexec"],
                 "default autoexec missing from the proof image")
         manifest["source_initrd_sha256"] = sha((source / "EFI/KUMO/initrd.img").read_bytes())
         manifest["source_image_sha256"] = {str(p.relative_to(source)): sha(p.read_bytes())
@@ -606,7 +610,7 @@ def main():
                 subprocess.run(IMAGE_ARGS, cwd=root, env=default_env, stdout=log, stderr=log, check=True)
             files = unpack((source / "EFI/KUMO/initrd.img").read_bytes())
             require(b"ax4bench" not in files["etc/autoexec"]
-                    and b"echo kumo autoexec online" in files["etc/autoexec"],
+                    and DEFAULT_AUTOEXEC_MARK in files["etc/autoexec"],
                     "default autoexec not restored")
             manifest["default_restored"] = True
             manifest["default_initrd_sha256"] = sha((source / "EFI/KUMO/initrd.img").read_bytes())

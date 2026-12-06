@@ -280,8 +280,11 @@ impl drv_nvme::intx::Line for Irq {
         let (wake, skipped) = match result {
             Ok(value) => value,
             Err(e) => {
+                // PLAN/032 leak rule: the failure at ERR, the object ids only at INFO.
+                // — TEAL (J985_r52_001)
+                log(kumo_abi::sys::log_level::ERR, "NV8 IRQ unexpected source\n");
                 log(
-                    kumo_abi::sys::log_level::ERR,
+                    kumo_abi::sys::log_level::INFO,
                     &alloc::format!(
                         "NV8 IRQ unexpected source={} irq={} timer={}\n",
                         last,
@@ -488,8 +491,9 @@ fn media(io: &mut Registers, s: Startup, memory: Memory, resource: Handle) -> Re
         ),
     );
     let mut pair = IoPair::open(&mut admin, io, s, memory, ns, true)?;
+    // Queue physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
     log(
-        kumo_abi::sys::log_level::NOTICE,
+        kumo_abi::sys::log_level::INFO,
         &alloc::format!(
             "NV6 QUEUES session={} created qid=1 depth={} sq={:#x} cq={:#x} ien=1 iv=0 allocated-sq={} allocated-cq={}\n",
             s.session,

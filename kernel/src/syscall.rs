@@ -2275,7 +2275,8 @@ impl SyscallEngine {
         }
         drop(mappings);
         let fb = self.boot_info.ok_or(Errno::Internal)?.framebuffer;
-        crate::klog_at!(kumo_abi::sys::log_level::NOTICE,
+        // Addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
+        crate::klog_at!(kumo_abi::sys::log_level::INFO,
             "GOP DEVICE PIN    Check     {:#x}, visible {:#x}, mapped {:#x}, padding {:#x}; read-only, closed handle, offline unmap OK; no paging\n",
             span.start, fb.len, span.len, span.len - fb.len);
         Ok(())
@@ -2333,8 +2334,13 @@ impl SyscallEngine {
         {
             Ok(report) => report,
             Err(error) => {
-                crate::klog_at!(kumo_abi::sys::log_level::ERR,
-                    "DISPLAY ROOT RESET Refuse   {:?}; owned root {:#x}, tables and GOP pins retained\n", error, root);
+                // PLAN/032 leak rule: the refusal at ERR, the root's address only at INFO. — TEAL
+                crate::klog_at!(
+                    kumo_abi::sys::log_level::ERR,
+                    "DISPLAY ROOT RESET Refuse   {:?}; owned root, tables and GOP pins retained\n",
+                    error
+                );
+                crate::klog!("DISPLAY ROOT RESET Refuse   owned root {:#x}\n", root);
                 return Err(Errno::BadState);
             }
         };
@@ -2346,7 +2352,8 @@ impl SyscallEngine {
         if owner.upgrade().is_some() || !self.table_pages.all_free() {
             return Err(Errno::Internal);
         }
-        crate::klog_at!(kumo_abi::sys::log_level::NOTICE,
+        // Addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
+        crate::klog_at!(kumo_abi::sys::log_level::INFO,
             "DISPLAY ROOT RESET Check    owned {:#x}, both roots {:#x}/{:#x}->0/0, status {:#x}/{:#x}, hold {:#x}, BIU idle {:#x}; VP2 {:#x} resumed; closed-handle GOP pins/tables reclaimed; no paging\n",
             root, report.published[0], report.published[1], report.reset[0].status, report.reset[1].status,
             report.stop.hold, report.stop.bus.idle, report.resumed.ports[2]);
@@ -6372,7 +6379,8 @@ impl SyscallEngine {
         d.pending_epoch.set(0);
         binding.state.set(DeviceCtxState::Bound);
         #[cfg(target_os = "none")]
-        crate::klog_at!(kumo_abi::sys::log_level::NOTICE,"DISPLAY MAP UPDATE Check   generation {}, root {:#x}, both banks paging; old tables/pins reclaimed after hold/drain/reset\n",epoch,old.as_ref().unwrap().root());
+        // Addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
+        crate::klog_at!(kumo_abi::sys::log_level::INFO,"DISPLAY MAP UPDATE Check   generation {}, root {:#x}, both banks paging; old tables/pins reclaimed after hold/drain/reset\n",epoch,old.as_ref().unwrap().root());
         Ok(())
     }
 
@@ -6569,13 +6577,17 @@ impl SyscallEngine {
                         return Err(Errno::BadState);
                     }
                     #[cfg(target_os = "none")]
-                    crate::klog_at!(kumo_abi::sys::log_level::NOTICE,"DISPLAY ACTIVATE Check     generation {} owned root {:#x}, both roots {:#x}/{:#x}, paging/masks {:#x}/{:#x} {:#x}/{:#x}; bypass sealed, VP2 resumed\n",epoch,p.root(),report.banks[0].root,report.banks[1].root,report.banks[0].status,report.banks[1].status,report.banks[0].mask,report.banks[1].mask);
+                    // Addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
+                    crate::klog_at!(kumo_abi::sys::log_level::INFO,"DISPLAY ACTIVATE Check     generation {} owned root {:#x}, both roots {:#x}/{:#x}, paging/masks {:#x}/{:#x} {:#x}/{:#x}; bypass sealed, VP2 resumed\n",epoch,p.root(),report.banks[0].root,report.banks[1].root,report.banks[0].status,report.banks[1].status,report.banks[0].mask,report.banks[1].mask);
                     Ok(())
                 }
                 Err(error) => {
                     binding.state.set(DeviceCtxState::Quarantined);
                     #[cfg(target_os = "none")]
-                    crate::klog_at!(kumo_abi::sys::log_level::ERR,"DISPLAY ACTIVATE Refuse    {:?}; generation {}, root {:#x} tables and pins retained\n",error,epoch,p.root());
+                    // PLAN/032 leak rule: the refusal at ERR, the root's address only at INFO.
+                    crate::klog_at!(kumo_abi::sys::log_level::ERR,"DISPLAY ACTIVATE Refuse    {:?}; generation {}, tables and pins retained\n",error,epoch);
+                    #[cfg(target_os = "none")]
+                    crate::klog!("DISPLAY ACTIVATE Refuse    root {:#x}\n", p.root());
                     let _ = error;
                     Err(Errno::BadState)
                 }

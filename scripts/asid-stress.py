@@ -30,6 +30,10 @@ import tempfile
 import time
 import unittest
 
+# J985_r52_001: the default image's etc/autoexec is a commented file that runs nothing
+# (PLAN/032 D3); this is its first line. — TEAL
+DEFAULT_AUTOEXEC_MARK = b"# /etc/autoexec - shell commands Sora runs once at boot"
+
 
 AUTOEXEC = (
     b"echo AS1 conc begins\n"
@@ -192,6 +196,12 @@ def boot(root, source, work, qemu, firmware, timeout):
     work.mkdir()
     shutil.copytree(source, work / "esp")
     initrd_hash = stage(work / "esp/EFI/KUMO/initrd.img", AUTOEXEC)
+    # J985_r52_001: since PROPOSAL/025 Z1 the image's manifest names initrd.img.zst, which
+    # Nijigumo prefers; boot the staged initrd.img instead, as native-shell-ns4-smoke does. — TEAL
+    conf = work / "esp/EFI/KUMO/nijigumo.conf"
+    conf.write_text("".join(line for line in conf.read_text().splitlines(keepends=True)
+                            if not line.startswith(("initrd_zstd", "initrd_size"))))
+    (work / "esp/EFI/KUMO/initrd.img.zst").unlink(missing_ok=True)
     (work / "autoexec.txt").write_bytes(AUTOEXEC)
     shutil.copyfile(firmware / "edk2-arm-vars.fd", work / "vars.fd")
     serial = work / "serial.log"
@@ -270,7 +280,9 @@ def main():
         work = Path(tempfile.mkdtemp(prefix="run-", dir=parent))
     print(f"AX1 stress artifacts: {work}", flush=True)
     default_env = {k: v for k, v in os.environ.items() if k not in CONTROLS}
-    proof_env = dict(default_env, KUMO_CONSOLE_LOGLEVEL="6")
+    # J985_r52_001: serial at DEBUG; a command's program launch (`proc koid=`) is a per-operation
+    # record since PLAN/032 Q2. — TEAL
+    proof_env = dict(default_env, KUMO_CONSOLE_LOGLEVEL="7")
     source = root / "build/images/qemu-virt-aarch64"
     manifest = {"script_sha256": sha(Path(__file__).read_bytes()),
                 "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip(),
@@ -301,7 +313,7 @@ def main():
             with (work / "restore-default.log").open("wb") as log:
                 subprocess.run(IMAGE_ARGS, cwd=root, env=default_env, stdout=log, stderr=log, check=True)
             files = unpack((source / "EFI/KUMO/initrd.img").read_bytes())
-            require(b"AS1 " not in files["etc/autoexec"] and b"echo kumo autoexec online" in files["etc/autoexec"],
+            require(b"AS1 " not in files["etc/autoexec"] and DEFAULT_AUTOEXEC_MARK in files["etc/autoexec"],
                     "default autoexec not restored")
             manifest["default_restored"] = True
             manifest["default_initrd_sha256"] = sha((source / "EFI/KUMO/initrd.img").read_bytes())

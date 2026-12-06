@@ -39,6 +39,11 @@ fn log_info(message: &[u8]) {
     let _ = kumo_rt::log_write(kumo_abi::sys::log_level::INFO, message);
 }
 
+/// Per-operation records (a session opened or closed): DEBUG (PLAN/032 §3.1). — TEAL (J985_r52_001)
+fn log_debug(message: &[u8]) {
+    let _ = kumo_rt::log_write(kumo_abi::sys::log_level::DEBUG, message);
+}
+
 kumo_rt::entry!(main);
 
 /// Keep the image-header/FAT window beside a sliding file-data window. Large LLVM
@@ -338,7 +343,7 @@ fn serve_mount<D: SectorReader + SectorWriter>(
                         SESSION_READ_WRITE
                     },
                 );
-                log_info(b"fatfs: session granted\n");
+                log_debug(b"fatfs: session granted\n");
             } else if let Some(extra) = valid(raw) {
                 let _ = handle_close(extra);
             }
@@ -360,7 +365,7 @@ fn serve_mount<D: SectorReader + SectorWriter>(
                 let _ = handle_close(channel);
                 sessions[index] = None;
                 server.close_session(index);
-                log_info(b"fatfs: session closed\n");
+                log_debug(b"fatfs: session closed\n");
             } else {
                 let vmo = valid(carried).map_or(0, |handle| handle.0);
                 let reply_len = dispatch_shared_bulk(

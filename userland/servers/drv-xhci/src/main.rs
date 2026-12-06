@@ -421,14 +421,23 @@ extern "C" fn main(
     log(b" xecp=");
     log_hex(caps.extended_capabilities_offset() as u64);
     log(b"\n");
-    let (mut base, mut ports) = ([0u8; 18], [0u8; 20]);
+    // PLAN/032 leak rule: the milestone names the controller by its IRQ; its MMIO base (a
+    // physical address) goes to INFO. — TEAL (J985_r52_001)
+    let (mut irq, mut ports) = ([0u8; 20], [0u8; 20]);
     kumo_rt::boot_ok(&[
-        b"drv-xhci: online, controller ",
-        hex(config.mmio_base, &mut base),
+        b"drv-xhci: online, irq ",
+        decimal(config.irq as u64, &mut irq),
         b", ",
         decimal(caps.max_ports() as u64, &mut ports),
         b" ports\n",
     ]);
+    record(
+        kumo_abi::sys::log_level::INFO,
+        format_args!(
+            "drv-xhci: irq {} controller {:#x}\n",
+            config.irq, config.mmio_base
+        ),
+    );
 
     log(b"drv-xhci: layout raw dboff=");
     log_hex(dboff as u64);
@@ -678,10 +687,14 @@ fn create_custodied_dma(bytes: u64) -> (u64, u64) {
         return (u64::MAX, 0);
     }
     DMA_RETAINED.store(true, Ordering::Relaxed);
-    ax88_record(format_args!(
-        "XHCI DMA ACK controller={:#x} seq={} bytes={} phys={:#x}\n",
-        memory.controller, sequence, bytes, physical
-    ));
+    // Per allocation, with a physical address: DEBUG (PLAN/032 Q2). — TEAL (J985_r52_001)
+    record(
+        kumo_abi::sys::log_level::DEBUG,
+        format_args!(
+            "XHCI DMA ACK controller={:#x} seq={} bytes={} phys={:#x}\n",
+            memory.controller, sequence, bytes, physical
+        ),
+    );
     (raw, physical)
 }
 
@@ -1011,8 +1024,9 @@ fn inventory_ax88(
                 let _ = write!(encoded, "{:02x}", byte);
             }
             let _ = writeln!(encoded);
+            // Names the controller's MMIO base: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
             let _ = kumo_rt::log_write(
-                kumo_abi::sys::log_level::NOTICE,
+                kumo_abi::sys::log_level::INFO,
                 &encoded.bytes[..encoded.len],
             );
         }
@@ -1202,8 +1216,10 @@ impl core::fmt::Write for Ax88Record {
         Ok(())
     }
 }
+/// The NET proof records name controller MMIO bases, ring IOVAs and object ids, so they are INFO
+/// at most (PLAN/032 leak rule); they are boot detail and proof summaries. — TEAL (J985_r52_001)
 fn ax88_record(args: core::fmt::Arguments<'_>) {
-    record(kumo_abi::sys::log_level::NOTICE, args);
+    record(kumo_abi::sys::log_level::INFO, args);
 }
 /// One formatted log line, written in one call; lines over 256 bytes are dropped.
 fn record(level: u8, args: core::fmt::Arguments<'_>) {
@@ -4838,16 +4854,26 @@ fn configure_and_read_hub(
                                         report_buf,
                                     );
                                 }
-                                Err(fault) => record(
-                                    kumo_abi::sys::log_level::NOTICE,
-                                    format_args!(
-                                        "drv-xhci: hub status controller={:#x} slot={} dci={} quiesce failed {:?}; lane/DMA retained\n",
-                                        CONTROLLER_BASE.load(Ordering::Relaxed),
-                                        slot_id,
-                                        dci,
-                                        fault
-                                    ),
-                                ),
+                                // PLAN/032 leak rule: the failure at NOTICE, the controller's
+                                // MMIO base only at INFO. — TEAL (J985_r52_001)
+                                Err(fault) => {
+                                    record(
+                                        kumo_abi::sys::log_level::NOTICE,
+                                        format_args!(
+                                            "drv-xhci: hub status slot={} dci={} quiesce failed {:?}; lane/DMA retained\n",
+                                            slot_id,
+                                            dci,
+                                            fault
+                                        ),
+                                    );
+                                    record(
+                                        kumo_abi::sys::log_level::INFO,
+                                        format_args!(
+                                            "drv-xhci: hub status quiesce failed on controller={:#x}\n",
+                                            CONTROLLER_BASE.load(Ordering::Relaxed)
+                                        ),
+                                    );
+                                }
                             },
                         },
                     }
@@ -6236,7 +6262,9 @@ fn quiesce_proof(
     if !matches!(option_env!("KUMO_XHCI_QUIESCE_PROOF"), Some("1")) {
         return;
     }
-    let notice = kumo_abi::sys::log_level::NOTICE;
+    // The NET4c2 records name the controller's MMIO base: INFO (PLAN/032 leak rule).
+    // — TEAL (J985_r52_001)
+    let notice = kumo_abi::sys::log_level::INFO;
     let controller = CONTROLLER_BASE.load(Ordering::Relaxed);
     let before = completion_actors().stats();
     let lanes = completion_actors().occupied();

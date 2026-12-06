@@ -216,6 +216,19 @@ Target notes:
   `dmesg --serial-level` reports serial’s level, `dmesg --serial-level follow` restores
   following, and `dmesg --echoes` reports each sink’s log echo count. Serial always
   carries at least what the screen carries.
+
+  What goes at each level (PLAN/032 §3.1): anything that happens once per file session,
+  program start, command or DMA allocation is DEBUG, as are the CPU census and scheduler
+  samples; physical, DMA and virtual addresses and kernel object ids never appear above
+  INFO. To see DEBUG on serial, use `kumo.serial_loglevel=8` or `KUMO_CONSOLE_LOGLEVEL=7`.
+  While the shell serves, Sora’s own records about background events (a service restart,
+  a GPU client exiting) go to the log at INFO, or WARNING when something degraded; only
+  replies to what you typed reach your terminal.
+- **Boot commands**: `/etc/autoexec` holds shell commands Sora runs once before the first
+  prompt, like `rc.local`. The image ships it commented out, so a default boot runs
+  nothing. Build with `KUMO_AUTOEXEC=<file>` to stage your own;
+  [scripts/autoexec/boot-smoke](scripts/autoexec/boot-smoke) is the boot smoke the image
+  used to run (`ls`, `run hello`, the relibc and Rust std smokes).
 - **Without the hardware**: `scripts/netboot-smoke.sh --uefi` netboots the staged tree in
   QEMU the way the NUC does (OVMF's own PXE → Nijigumo → KUMO) and saves the screen;
   `scripts/netboot-smoke.sh` does the legacy BIOS path.

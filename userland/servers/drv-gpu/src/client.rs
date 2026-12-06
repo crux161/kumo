@@ -274,8 +274,9 @@ impl Backend for Hardware<'_> {
             });
             return Err(GpuStatus::DeviceLost);
         }
+        // Carries GPU/physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
         log(
-            log_level::NOTICE,
+            log_level::INFO,
             format_args!(
                 "drv-gpu: client heap {} context 0x{:x} chunks {}x{} head 0x{:x} (max {}, in flight {})\n",
                 id, base, count, chunk_bytes, head, spec.max_chunks, spec.target_in_flight
@@ -781,12 +782,14 @@ impl Hardware<'_> {
         let Some(index) = self.heaps.iter().position(|heap| {
             heap.pieces.first().map(|piece| piece.gpu_va) == Some(oom.heap_address)
         }) else {
+            // PLAN/032 leak rule: the failure without its address, which goes to INFO. — TEAL (J985_r52_001)
             log(
                 log_level::WARNING,
-                format_args!(
-                    "drv-gpu: tiler OOM names no heap (context 0x{:x}); answered with no chunk\n",
-                    oom.heap_address
-                ),
+                format_args!("drv-gpu: tiler OOM names no heap; answered with no chunk\n"),
+            );
+            log(
+                log_level::INFO,
+                format_args!("drv-gpu: tiler OOM context 0x{:x}\n", oom.heap_address),
             );
             return Ok(0);
         };
@@ -857,8 +860,9 @@ impl Hardware<'_> {
         dsb();
         // The stream is running: invalidate only the packed region, as J733's live edit did.
         flush_range(self.device, GROUP_AS, va, chunk_bytes).map_err(|_| GpuStatus::DeviceLost)?;
+        // Carries GPU/physical addresses: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
         log(
-            log_level::NOTICE,
+            log_level::INFO,
             format_args!(
                 "drv-gpu: client heap {} grew to {} chunks: 0x{:x} (in flight {}, pending {})\n",
                 id,

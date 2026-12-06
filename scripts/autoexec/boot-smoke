@@ -1,0 +1,16 @@
+# The boot smoke the default image ran until PLAN/032 Q2 (J985_r52_001). Stage it with
+# KUMO_AUTOEXEC=scripts/autoexec/boot-smoke: a builtin, a listing, program launch with
+# argv, read-only initrd grants, and the relibc and Rust std smokes.
+echo kumo autoexec online
+ls
+run hello
+run args alpha beta
+cat etc/autoexec
+wc etc/autoexec
+relibc i-a3
+run relibc-smoke udp-nogrant
+net relibc-smoke udp
+net relibc-smoke tcp
+net relibc-smoke tcp-edges
+ruststd
+run sdk-smoke

@@ -31,7 +31,8 @@ def set_autoexec(path):
         offset, size = struct.unpack_from("<QQ", original, entry + 64)
         data = original[offset:offset + size]
         if name == b"etc/autoexec":
-            data = b"dmesg -n 6\nthreads\nrelibc i-a2\necho thread-tls-smoke-after-launch\n"
+            # J985_r52_001: DEBUG, for the launches' `proc koid=` records (PLAN/032 Q2). — TEAL
+            data = b"dmesg -n 7\nthreads\nrelibc i-a2\necho thread-tls-smoke-after-launch\n"
             found = True
         struct.pack_into("<QQ", out, entry + 64, len(out), len(data))
         out.extend(data)

@@ -2133,14 +2133,40 @@ fn term(msg: &[u8]) {
 /// — TIMBERDOODLE
 static SERVING: AtomicBool = AtomicBool::new(false);
 
-/// Sora's console write: the kernel log while booting, the terminal once serving.
+//J985_r52_001
+/// PLAN/032 Q2: where Sora's own records go once serving. Zero while it answers a command or
+/// relays the terminal, whose output belongs on the screen. A log level while the serve loop
+/// handles a background event (a device, a supervised service, a timer): that event's records go
+/// to the kernel log at this level instead of across the user's terminal. Each serve-loop wake
+/// sets it before dispatching. — TEAL
+static BACKGROUND: AtomicU8 = AtomicU8::new(0);
+
+/// Sora's console write: the kernel log while booting; once serving, the terminal for a reply
+/// and the kernel log at [`BACKGROUND`]'s level for a background event.
 fn debug_write(ptr: *const u8, len: usize) -> u64 {
     let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
     if SERVING.load(Ordering::Relaxed) {
-        kumo_rt::debug_write(ptr, len)
+        match BACKGROUND.load(Ordering::Relaxed) {
+            0 => kumo_rt::debug_write(ptr, len),
+            level => kumo_rt::log_write(level, bytes),
+        }
     } else {
         kumo_rt::log_write(kumo_abi::sys::log_level::INFO, bytes)
     }
+}
+
+/// Run `f` as a reply: its records reach the terminal even inside a background wake.
+fn replying<R>(f: impl FnOnce() -> R) -> R {
+    let level = BACKGROUND.swap(0, Ordering::Relaxed);
+    let result = f();
+    BACKGROUND.store(level, Ordering::Relaxed);
+    result
+}
+
+/// A degraded-but-working event (a service died and is restarted, or given up): WARNING, which
+/// the console's default level shows.
+fn warn(msg: &[u8]) {
+    let _ = kumo_rt::log_write(kumo_abi::sys::log_level::WARNING, msg);
 }
 
 /// C3 S3-a: write shell output — prompts, ttyd echo and command output — to the console and
@@ -2154,7 +2180,13 @@ fn shell_write(ptr: *const u8, len: usize) -> u64 {
         seq = seq.wrapping_add(1);
     }
     SHELL_RING_SEQ.store(seq, Ordering::Relaxed);
-    debug_write(ptr, len)
+    // Shell output is the terminal's even when a background wake draws it (a prompt after a
+    // ttyd restart or a login pause). — TEAL (J985_r52_001)
+    if SERVING.load(Ordering::Relaxed) {
+        kumo_rt::debug_write(ptr, len)
+    } else {
+        debug_write(ptr, len)
+    }
 }
 
 fn shell_output(message: &[u8]) {
@@ -2403,15 +2435,44 @@ fn log_fb_geometry(fb: &Framebuffer) {
     log(b"\n");
 }
 
+/// A launch record. A program a command starts is per-operation, so DEBUG; a service Sora
+/// starts on its own (a driver, a supervised server) is boot detail, INFO (PLAN/032 §3.1).
+/// Both carry a kernel object id, which never rises above INFO. — TEAL (J985_r52_001)
 fn log_process_koid(name: &[u8], process: Handle) {
-    diag(name);
-    diag(b": proc koid=");
+    let level = if COMMANDS.load(Ordering::Relaxed) != 0 {
+        kumo_abi::sys::log_level::DEBUG
+    } else {
+        kumo_abi::sys::log_level::INFO
+    };
+    let mut line = alloc::vec::Vec::with_capacity(name.len() + 32);
+    line.extend_from_slice(name);
+    line.extend_from_slice(b": proc koid=");
     let koid = handle_koid(process);
     if koid == u64::MAX {
-        diag(b"fail\n");
+        line.extend_from_slice(b"fail");
     } else {
-        diag_hex(koid);
-        diag(b"\n");
+        line.extend_from_slice(alloc::format!("{koid:#x}").as_bytes());
+    }
+    line.push(b'\n');
+    let _ = kumo_rt::log_write(level, &line);
+}
+
+/// How many commands are being evaluated (autoexec or typed); see [`log_process_koid`].
+static COMMANDS: AtomicU32 = AtomicU32::new(0);
+
+/// Holds [`COMMANDS`] raised for one `eval_command`, whichever way it returns.
+struct CommandScope;
+
+impl CommandScope {
+    fn enter() -> Self {
+        COMMANDS.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for CommandScope {
+    fn drop(&mut self) {
+        COMMANDS.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -2637,6 +2698,7 @@ fn accept_usb_custody(index: usize, frame: &[u8], raw: u64, control: Handle) {
         };
     match result {
         Ok((ack, memory, count)) => {
+            // Per allocation, with a physical address: DEBUG (PLAN/032 Q2). — TEAL (J985_r52_001)
             let message = alloc::format!(
                 "XHCI DMA HOLD controller={:#x} seq={} bytes={} held={}\n",
                 memory.controller,
@@ -2644,7 +2706,7 @@ fn accept_usb_custody(index: usize, frame: &[u8], raw: u64, control: Handle) {
                 memory.bytes,
                 count
             );
-            notice(&[message.as_bytes()]);
+            let _ = kumo_rt::log_write(kumo_abi::sys::log_level::DEBUG, message.as_bytes());
             if channel_write(control, ack.as_ptr(), ack.len()) != 0 {
                 notice(&[b"xhci: custody ACK failed; parent VMO alias retained\n"]);
             }
@@ -3495,12 +3557,11 @@ impl DisplayBroker {
         for iova in [self.phys, front] {
             let status = kumo_rt::device_vmar_map(ctx, self.gop, 0, self.span, iova, Rights::READ);
             if status != 0 {
-                notice(&[alloc::format!(
-                    "display: GOP recovery map {:#x} refused {}\n",
-                    iova,
-                    status
-                )
-                .as_bytes()]);
+                notice(&[
+                    alloc::format!("display: GOP recovery map refused {}\n", status).as_bytes(),
+                ]);
+                // The address only at INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
+                diag(alloc::format!("display: GOP recovery map {iova:#x}\n").as_bytes());
                 let _ = handle_close(ctx);
                 return None;
             }
@@ -3704,7 +3765,8 @@ fn prepare_display_context(
         notice(&[b"display: D1d activation refused; checked VOP WRITE withheld; uncertain backing retained\n"]);
         return None;
     }
-    notice(&[b"display: D1d live final-close/recreate and activated READ-only GOP/A/B, A IOVA 0x60000000 and B 0x61000000 differ from backing; SVC SIMD preserved; VOP WRITE grant follows kernel ownership\n"]);
+    // Carries IOVAs: INFO (PLAN/032 leak rule). — TEAL (J985_r52_001)
+    diag(b"display: D1d live final-close/recreate and activated READ-only GOP/A/B, A IOVA 0x60000000 and B 0x61000000 differ from backing; SVC SIMD preserved; VOP WRITE grant follows kernel ownership\n");
     Some(grants)
 }
 
@@ -4251,14 +4313,15 @@ fn run_nvme_admin_owner(initrd: Handle, root: Handle, startup: drv_nvme::Startup
             let _ = handle_close(port);
             STORAGE_CONTROLS[sora::NVME_STORAGE].store(owner.client.0, Ordering::Relaxed);
             let process = handle_koid(owner.process);
-            notice(&[alloc::format!(
+            // A kernel object id: INFO at most (PLAN/032 leak rule). — TEAL (J985_r52_001)
+            diag(alloc::format!(
                 "NV7 OWNER session={} process={} resident; serving {} {}; DMA custody held while it serves\n",
                 startup.session,
                 process,
                 core::str::from_utf8(&sora::disk_path(sora::NVME_STORAGE)).unwrap_or("?"),
                 if ready.read_only {"read-only"} else {"read-write"}
             )
-            .as_bytes()]);
+            .as_bytes());
             let _ = media_ready(initrd, sora::NVME_STORAGE, owner.client, ready);
             NVME_CONTROL_KOID.store(handle_koid(owner.client), Ordering::Relaxed);
             let watch = NVME_WATCH_PORT.load(Ordering::Relaxed);
@@ -4300,12 +4363,15 @@ fn run_nvme_admin_owner(initrd: Handle, root: Handle, startup: drv_nvme::Startup
         notice(&[b"nvme: owner cleanup refused\n"]);
         return None;
     }
-    notice(&[alloc::format!(
-        "NV6 OWNER session={} process={} quiescent; DMA custody released after termination\n",
-        startup.session,
-        process
-    )
-    .as_bytes()]);
+    // A kernel object id: INFO at most (PLAN/032 leak rule). — TEAL (J985_r52_001)
+    diag(
+        alloc::format!(
+            "NV6 OWNER session={} process={} quiescent; DMA custody released after termination\n",
+            startup.session,
+            process
+        )
+        .as_bytes(),
+    );
     NVME_UNPROVEN.store(false, Ordering::Relaxed);
     Some(process)
 }
@@ -4399,11 +4465,14 @@ fn nvme_stop_owner() -> bool {
     STORAGE_CONTROLS[sora::NVME_STORAGE].store(0, Ordering::Relaxed);
     set_nvme_owner(None);
     NVME_UNPROVEN.store(false, Ordering::Relaxed);
-    notice(&[alloc::format!(
-        "NV8 STOP owner={} quiescent; DMA custody released after termination\n",
-        process
-    )
-    .as_bytes()]);
+    // A kernel object id: INFO at most (PLAN/032 leak rule). — TEAL (J985_r52_001)
+    diag(
+        alloc::format!(
+            "NV8 STOP owner={} quiescent; DMA custody released after termination\n",
+            process
+        )
+        .as_bytes(),
+    );
     true
 }
 
@@ -4477,11 +4546,15 @@ fn nvme_shutdown_owner() -> bool {
     owner.shutdown_ready = true;
     set_nvme_owner(Some(owner));
     NVME_UNPROVEN.store(false, Ordering::Relaxed);
-    notice(&[alloc::format!(
-        "NV8 SHUTDOWN owner={} ready; process and DMA custody retained through reset\n",
-        handle_koid(owner.process)
-    )
-    .as_bytes()]);
+    // A kernel object id: INFO at most (PLAN/032 leak rule). — TEAL (J985_r52_001)
+    let _ = kumo_rt::log_write(
+        kumo_abi::sys::log_level::INFO,
+        alloc::format!(
+            "NV8 SHUTDOWN owner={} ready; process and DMA custody retained through reset\n",
+            handle_koid(owner.process)
+        )
+        .as_bytes(),
+    );
     true
 }
 
@@ -6723,22 +6796,23 @@ extern "C" fn sora_main(
                 }
             }
             let raw_source = port_wait(port);
+            // Q2: every wake is a background event until a branch below says it answers the
+            // user (a key, the kernel shell's reply, the terminal child, a proof's own events).
+            // — TEAL (J985_r52_001)
+            BACKGROUND.store(kumo_abi::sys::log_level::INFO, Ordering::Relaxed);
             // PROPOSAL/025: mount a finished payload fetch as soon as any wake sees it (one
             // 4-byte read while a fetch runs; nothing at all otherwise).
             if PAYLOAD_VMO.load(Ordering::Relaxed) != 0 {
                 let _ = payload_layer();
             }
-            if actor_event(raw_source)
-                || ax2_event(raw_source)
-                || ax4_event(
-                    raw_source,
-                    gpu_client_process.is_some() || gpu_restart_timer.is_some(),
-                )
-                || ax4_gate_event(
-                    raw_source,
-                    gpu_client_process.is_some() || gpu_restart_timer.is_some(),
-                )
-                || netstack_event(raw_source)
+            // The actor proofs' records answer the command that armed them.
+            let gpu_busy = gpu_client_process.is_some() || gpu_restart_timer.is_some();
+            if replying(|| {
+                actor_event(raw_source)
+                    || ax2_event(raw_source)
+                    || ax4_event(raw_source, gpu_busy)
+                    || ax4_gate_event(raw_source, gpu_busy)
+            }) || netstack_event(raw_source)
                 || media_event(raw_source)
             {
                 continue;
@@ -6801,6 +6875,7 @@ extern "C" fn sora_main(
                 continue;
             }
             if login_pause_koid() == Some(source) {
+                BACKGROUND.store(0, Ordering::Relaxed);
                 end_login_pause();
                 continue;
             }
@@ -6818,7 +6893,7 @@ extern "C" fn sora_main(
                     log(b"ttyd: restart timer orphaned\n");
                     continue;
                 };
-                log(b"ttyd: restart required\n");
+                warn(b"ttyd: restart required\n");
                 if let Some(replacement) = spawn_ttyd_session(initrd, recipe) {
                     let mut reply = [0u8; ttyd::REPLY_BUF_BYTES];
                     let serves = ttyd_request_reply(
@@ -6840,7 +6915,7 @@ extern "C" fn sora_main(
                                     let mut login = LOGIN.get();
                                     login.restart();
                                     LOGIN.set(login);
-                                    log(b"\n");
+                                    shell_output(b"\n");
                                     write_login_prompt();
                                 }
                             } else {
@@ -6856,7 +6931,7 @@ extern "C" fn sora_main(
                         log(b"ttyd: restart serve fail\n");
                     }
                 } else {
-                    log(b"ttyd: restart spawn fail\n");
+                    warn(b"ttyd: restart spawn fail\n");
                 }
                 continue;
             }
@@ -6895,9 +6970,9 @@ extern "C" fn sora_main(
                         log(b"ttyd: restart timer fail\n");
                     }
                 } else if restart {
-                    log(b"ttyd: restart budget exhausted\n");
+                    warn(b"ttyd: restart budget exhausted\n");
                 } else {
-                    log(b"ttyd: terminated\n");
+                    warn(b"ttyd: terminated\n");
                 }
                 continue;
             }
@@ -6911,7 +6986,7 @@ extern "C" fn sora_main(
                 let _ = port_unbind(port, timer);
                 let _ = handle_close(timer);
                 if !gpu_restart_budget.try_consume() {
-                    log(b"gpu-client: restart budget exhausted; giving up\n");
+                    warn(b"gpu-client: restart budget exhausted; giving up\n");
                     continue;
                 }
                 match regrant_gpu_session(initrd) {
@@ -6928,7 +7003,7 @@ extern "C" fn sora_main(
                     }
                     None => {
                         if gpu_restart_budget.exhausted() {
-                            log(b"gpu-client: restart budget exhausted; giving up\n");
+                            warn(b"gpu-client: restart budget exhausted; giving up\n");
                         } else {
                             let delay_ns = gpu_restart_backoff.next_delay_ns();
                             match arm_gpu_restart(port, delay_ns) {
@@ -7006,8 +7081,9 @@ extern "C" fn sora_main(
                 }
                 continue;
             }
-            // console handler — output only (klog! → DebugWrite)
+            // console handler — output only (klog! → DebugWrite): the kernel shell's replies.
             if source == cons_koid {
+                BACKGROUND.store(0, Ordering::Relaxed);
                 let n = channel_read(console, serve_buf.as_mut_ptr(), 256) as usize;
                 if n > 0 {
                     debug_write(serve_buf.as_ptr(), n);
@@ -7128,6 +7204,8 @@ extern "C" fn sora_main(
             // blocks on empty control channels or misses a fast child exit coalesced with final
             // stdout output. — PEREGRINE
             if terminal_session_active() {
+                // The terminal child's output, mode, signals and exit are the user's screen.
+                BACKGROUND.store(0, Ordering::Relaxed);
                 if source.0 as u64 == TERMINAL_STDOUT_KOID.load(Ordering::Relaxed) {
                     let stdout = Handle(TERMINAL_STDOUT_READ.load(Ordering::Relaxed) as u32);
                     if stdout.0 != 0 && !terminal_relay_paint(stdout) {
@@ -7151,6 +7229,8 @@ extern "C" fn sora_main(
             }
             // keyboard handler — input only (keystrokes → ttyd → parsed command line)
             if source == kbd_k || (hid_kbd_koid != u64::MAX && source == hid_kbd_k) {
+                // Typing: echo, login, and every command line's replies.
+                BACKGROUND.store(0, Ordering::Relaxed);
                 let input = if source == kbd_k {
                     kbd
                 } else {
@@ -7347,6 +7427,7 @@ fn eval_command(
     root: Handle,
     cwd: &mut WorkingDirectory,
 ) -> bool {
+    let _command = CommandScope::enter();
     LAST_STATUS.store(0, Ordering::Relaxed);
     if cmd.name == "actorbench" {
         if !cmd.args.is_empty() {
@@ -12720,7 +12801,7 @@ fn end_login_pause() {
     let mut login = LOGIN.get();
     login.resume();
     LOGIN.set(login);
-    log(b"\n");
+    shell_output(b"\n");
     write_login_prompt();
 }
 
@@ -13706,12 +13787,15 @@ fn boot_root_uuid() -> Option<[u8; 16]> {
     let boot: kumo_abi::BootInfo = unsafe { core::ptr::read_unaligned(raw.as_ptr().cast()) };
     let len = boot.cmdline.len as usize;
     if len != 0 {
-        notice(&[alloc::format!(
-            "root: boot command line at {:#x}, {} bytes\n",
-            boot.cmdline.ptr,
-            len
-        )
-        .as_bytes()]);
+        // An address: INFO at most (PLAN/032 leak rule). — TEAL (J985_r52_001)
+        diag(
+            alloc::format!(
+                "root: boot command line at {:#x}, {} bytes\n",
+                boot.cmdline.ptr,
+                len
+            )
+            .as_bytes(),
+        );
     }
     if boot.cmdline.ptr != kumo_abi::boot::SNAPSHOT_CMDLINE_OFFSET as u64
         || len == 0

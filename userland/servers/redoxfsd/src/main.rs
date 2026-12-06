@@ -33,6 +33,11 @@ fn log_info(message: &[u8]) {
     let _ = kumo_rt::log_write(kumo_abi::sys::log_level::INFO, message);
 }
 
+/// Per-operation records (a session opened or closed): DEBUG (PLAN/032 §3.1). — TEAL (J985_r52_001)
+fn log_debug(message: &[u8]) {
+    let _ = kumo_rt::log_write(kumo_abi::sys::log_level::DEBUG, message);
+}
+
 /// What an operator must see at the default console level.
 fn log_notice(message: &[u8]) {
     let _ = kumo_rt::log_write(kumo_abi::sys::log_level::NOTICE, message);
@@ -307,7 +312,7 @@ fn serve(control: Handle, fs: FileSystem<Disk>) -> ! {
                     SESSION_READ_ONLY
                 },
             );
-            log_info(b"redoxfsd: session granted\n");
+            log_debug(b"redoxfsd: session granted\n");
         } else if let Some(index) = sessions
             .iter()
             .position(|entry| entry.is_some_and(|(_, koid)| koid == source))
@@ -326,7 +331,7 @@ fn serve(control: Handle, fs: FileSystem<Disk>) -> ! {
                 let _ = handle_close(channel);
                 sessions[index] = None;
                 server.close_session(index);
-                log_info(b"redoxfsd: session closed\n");
+                log_debug(b"redoxfsd: session closed\n");
                 continue;
             }
             let reply_len = server.dispatch(
