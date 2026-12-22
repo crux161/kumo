@@ -6,6 +6,7 @@
 //J978_r44_001
 //J984_r51_001
 //J987_r54_001
+//J988_r56_001
 
 extern crate alloc;
 
@@ -1849,6 +1850,25 @@ fn x86_cmdline_has_word(boot: &BootInfo, wanted: &[u8]) -> bool {
         .any(|word| word == wanted)
 }
 
+/// Copy the loader's command line into the kernel's own memory and return where it is. Sora's
+/// snapshot is made after the CR3 switch, when the loader's pool need not be mapped.
+#[cfg(all(target_os = "none", target_arch = "x86_64"))]
+fn x86_keep_cmdline(boot: &BootInfo) -> RawSlice<u8> {
+    use core::sync::atomic::{AtomicU8, Ordering};
+    static LINE: [AtomicU8; kumo_abi::boot::CMDLINE_MAX] =
+        [const { AtomicU8::new(0) }; kumo_abi::boot::CMDLINE_MAX];
+    let len = boot.cmdline.len;
+    if boot.cmdline.ptr == 0 || !(1..=LINE.len() as u64).contains(&len) {
+        return RawSlice::empty();
+    }
+    for (i, slot) in LINE.iter().take(len as usize).enumerate() {
+        // SAFETY: the loader wrote `len` bytes there, bounded above.
+        let byte = unsafe { core::ptr::read_volatile((boot.cmdline.ptr as *const u8).add(i)) };
+        slot.store(byte, Ordering::Relaxed);
+    }
+    RawSlice::from_raw_parts(LINE.as_ptr() as u64, len)
+}
+
 /// Whether the boot command line asked the x86 userland to stay up (`kumo.serve`). Read early,
 /// while the loader's copy of the line is certainly intact, and consulted after the POST.
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
@@ -2179,16 +2199,12 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
             kumo_hal::active::halt();
         }
     };
-    // The loader's framebuffer and platform facts ride into the kernel-local BootInfo, so the
-    // physmap keeps the GOP aperture uncached and out of RAM exactly as on arm64.
+    // The loader's facts ride into the kernel-local BootInfo as on arm64: the framebuffer (so the
+    // physmap keeps the GOP aperture uncached and out of RAM), the platform tables, the clock,
+    // the entropy that seeds the CSPRNG, and the command line.
     if let Some(loader) = loader {
-        boot.framebuffer = loader.framebuffer;
-        boot.flags |= loader.flags
-            & (BootInfo::FLAG_FRAMEBUFFER_PRESENT | BootInfo::FLAG_FRAMEBUFFER_RESERVED_RAM);
-        boot.platform = loader.platform;
-        boot.realtime_nanos = loader.realtime_nanos;
-        boot.flags |=
-            loader.flags & (BootInfo::FLAG_REALTIME_PRESENT | BootInfo::FLAG_RTC_UTC_ASSUMED);
+        boot.cmdline = x86_keep_cmdline(loader);
+        boot = loader.with_layout_of(&boot);
     }
     let bootstrap_boot = match unsafe { x86_boot_info(&bootstrap_regions, initrd) } {
         Ok(boot) => boot,

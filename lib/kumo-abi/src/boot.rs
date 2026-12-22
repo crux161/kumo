@@ -5,6 +5,7 @@ use core::marker::PhantomData;
 //J947_r13_001
 //J971_r37_010
 //J984_r51_001
+//J988_r56_001
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -249,6 +250,21 @@ impl BootInfo {
         }
     }
 
+    /// Everything this (the loader's) BootInfo says, with the memory layout and command line of
+    /// `kernel`, a BootInfo the kernel made for its own map. What is not layout comes along
+    /// whole, so a field added later cannot be left behind.
+    pub const fn with_layout_of(self, kernel: &Self) -> Self {
+        Self {
+            version: kernel.version,
+            mem_regions: kernel.mem_regions,
+            kernel_phys: kernel.kernel_phys,
+            kernel_virt: kernel.kernel_virt,
+            initrd: kernel.initrd,
+            cmdline: kernel.cmdline,
+            ..self
+        }
+    }
+
     /// Whether the loader passed firmware entropy in [`BootInfo::rng_seed`].
     pub const fn has_rng_seed(self) -> bool {
         self.flags & Self::FLAG_RNG_SEED_PRESENT != 0
@@ -413,6 +429,30 @@ pub fn parse_uuid(text: &[u8]) -> Option<[u8; 16]> {
 mod tests {
     use super::*;
     use crate::ABI_VERSION;
+
+    #[test]
+    fn the_loaders_facts_survive_a_new_layout() {
+        let mut loader = BootInfo::empty(ABI_VERSION);
+        loader.flags = BootInfo::FLAG_RNG_SEED_PRESENT | BootInfo::FLAG_REALTIME_PRESENT;
+        loader.rng_seed = [7; BootInfo::RNG_SEED_LEN];
+        loader.realtime_nanos = 9;
+        loader.platform.acpi_rsdp = 0x1000;
+        loader.initrd = Range::new(0x2000, 1);
+        loader.cmdline = RawSlice::from_raw_parts(0x3000, 5);
+        let mut kernel = BootInfo::empty(ABI_VERSION);
+        kernel.kernel_phys = Range::new(0x10_0000, 0x1000);
+        kernel.initrd = Range::new(0x4000, 2);
+        kernel.cmdline = RawSlice::from_raw_parts(0x5000, 5);
+
+        let boot = loader.with_layout_of(&kernel);
+        assert!(boot.has_rng_seed() && boot.has_realtime());
+        assert_eq!(boot.rng_seed, loader.rng_seed);
+        assert_eq!((boot.realtime_nanos, boot.platform), (9, loader.platform));
+        assert_eq!(
+            (boot.kernel_phys, boot.initrd, boot.cmdline),
+            (kernel.kernel_phys, kernel.initrd, kernel.cmdline)
+        );
+    }
 
     #[test]
     fn root_uuid_reads_one_root_word() {

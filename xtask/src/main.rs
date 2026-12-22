@@ -3,6 +3,7 @@
 //J972_r38_001
 //J973_r39_001
 //J987_r54_001
+//J988_r56_001
 
 use std::env;
 use std::fmt;
@@ -4079,6 +4080,7 @@ fn validate_x86_niji_smoke_transcript(transcript: &[u8]) -> Result<(), String> {
         "write-combining",
         "SERIAL MIRROR      Check     PCI 00:",
         "drv-fb: snapshot fb geometry ",
+        "RNG SEED           Check     seeded from firmware",
     ] {
         if !text.contains(marker) {
             return Err(format!(
@@ -5090,7 +5092,8 @@ x86_64 MUREX userland online: Sora serving; HALTING.\n";
 NIJIGUMO PAGE TABLES Check     firmware CR3 0x43c01000  6 frames in 2 runs reserved   OK\n\
 FRAMEBUFFER CONSOLE Check     1280x800 stride 1280 Bgr @0x80000000  4000 KiB write-combining  PAT 0x7040600070406 -> 0x7040100070406  1 split tables   OK\n\
 SERIAL MIRROR      Check     PCI 00:03.0 1b36:0002 PCI 16550  io 0xc000  cmd 0x0007 -> 0x0007   OK\n\
-drv-fb: snapshot fb geometry 1280x800\n{}",
+drv-fb: snapshot fb geometry 1280x800\n\
+RNG SEED           Check     seeded from firmware (EFI_RNG_PROTOCOL)\n{}",
             GREEN
                 .replace("first light (Multiboot/GRUB)", "first light (Nijigumo/UEFI)")
                 .replace("MULTIBOOT INITRD", "NIJIGUMO INITRD")
@@ -5115,6 +5118,12 @@ drv-fb: snapshot fb geometry 1280x800\n{}",
         assert!(validate_x86_niji_smoke_transcript(
             transcript
                 .replace("drv-fb: snapshot fb geometry ", "missing snapshot ")
+                .as_bytes()
+        )
+        .is_err());
+        assert!(validate_x86_niji_smoke_transcript(
+            transcript
+                .replace("seeded from firmware", "UNSEEDED: no firmware entropy")
                 .as_bytes()
         )
         .is_err());
