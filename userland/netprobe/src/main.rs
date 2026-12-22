@@ -1,10 +1,10 @@
 #![no_std]
 #![no_main]
-//j845
 //j846
 //j843
 //j844
 //j879
+//J987_r54_001
 
 //! `netprobe` — drive netstack's socket contract over a real granted channel (PLAN/020 NET2b).
 //!

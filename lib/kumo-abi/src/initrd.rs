@@ -1,8 +1,8 @@
-//j890
 //j893
 //j928
 //j930
 //J971_r37_018
+//J987_r54_001
 
 pub const INITRD_MAGIC: [u8; 8] = *b"KUMORD01";
 pub const INITRD_HEADER_LEN: usize = 16;

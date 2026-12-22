@@ -1,6 +1,7 @@
 #j444
 #j445
 #j905
+#J987_r54_001
 [package]
 name = "kumo-hal-x86_64"
 authors.workspace = true

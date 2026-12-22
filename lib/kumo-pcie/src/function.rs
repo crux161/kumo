@@ -1,3 +1,4 @@
+//J987_r54_001
 //! Any PCI function through its ECAM configuration page: identity, BARs, the capability list and
 //! MSI-X. [`crate::endpoint`] is the strict NVMe-only probe; this is what a bus scan uses.
 

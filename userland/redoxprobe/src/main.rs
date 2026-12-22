@@ -2,6 +2,7 @@
 #![no_main]
 //j928
 //j929
+//J987_r54_001
 //! `media redoxprobe write|verify|crash|verify-crash|fill <seed>|sum`: the SH8-b and SH8-c gates
 //! and the 64 MiB pattern ([`redoxprobe::pattern`]) over the volume session Sora grants. Prints one `REDOXPROBE <PHASE> PASS` or `REDOXPROBE <PHASE> FAIL at
 //! <step>` line. `crash` runs through a reconnecting session over the mount's control endpoint

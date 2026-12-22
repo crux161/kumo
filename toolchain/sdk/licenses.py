@@ -2,6 +2,7 @@
 #J968_r34_007
 #J970_r36_001
 #J971_r37_009
+#J987_r54_001
 """Collect upstream notices plus a deterministic component/license inventory."""
 import hashlib
 import json

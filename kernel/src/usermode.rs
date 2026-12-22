@@ -25,6 +25,7 @@ static SWEEP_MAX_LATE_NS: AtomicU64 = AtomicU64::new(0);
 //j924
 //j822
 //J984_r51_001
+//J987_r54_001
 // Engine census is opt-in through `dmesg -n debug`; lower the level to stop it. Once enabled,
 // print list lengths and dispatch window maxima at most every 10 s as Sora enters `PortWait`.
 // Ordinary login and shell input must not start periodic diagnostics. — TIMBERDOODLE

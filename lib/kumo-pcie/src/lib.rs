@@ -4,6 +4,7 @@
 //j793
 //j794
 //j798
+//J987_r54_001
 
 //! RK3588 DesignWare PCIe: board discovery and the read-only firmware-state probe (PLAN/019 NV0).
 //!

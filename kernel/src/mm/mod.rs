@@ -3,11 +3,11 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use kumo_abi::{BootInfo, MemRegion, MemRegionKind, Range};
 use kumo_hal::PageFlags;
 
-//j620
 //j743
 //j822
 //j825
 //j923
+//J987_r54_001
 
 pub mod heap;
 

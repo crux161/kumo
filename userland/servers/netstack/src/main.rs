@@ -1,10 +1,10 @@
 #![no_std]
 #![no_main]
-//j815
 //j820
 //j843
 //j844
 //j893
+//J987_r54_001
 
 //! The resident netstack: one Port, one loopback interface, sessions over granted channels
 //! (DESIGN/026). Sora transfers a control channel in `x1`; each control message is the tag `S`

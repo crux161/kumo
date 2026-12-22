@@ -1,9 +1,8 @@
-//j933
-//j934
 //J968_r34_002
 //J971_r37_018
 //J972_r38_001
 //J973_r39_001
+//J987_r54_001
 
 use std::env;
 use std::fmt;
@@ -3732,8 +3731,12 @@ fn run_qemu_serial_smoke(files: &Arm64QemuBootFiles) -> Result<(), String> {
 /// default console level is WARNING (INFO goes to dmesg only), which left every x86 smoke
 /// blind, so they build a verbose kernel unless the caller already chose a level.
 fn x86_smoke_console_level() {
-    if env::var_os("KUMO_CONSOLE_LOGLEVEL").is_none() {
-        env::set_var("KUMO_CONSOLE_LOGLEVEL", "7");
+    // The glass has its own level since J984_r51_001 (quiet by default), and the Nijigumo smoke
+    // reads first light there as well. — TEAL (J987_r54_002)
+    for level in ["KUMO_CONSOLE_LOGLEVEL", "KUMO_GLASS_LOGLEVEL"] {
+        if env::var_os(level).is_none() {
+            env::set_var(level, "7");
+        }
     }
 }
 
@@ -3807,6 +3810,7 @@ fn run_x86_qemu_smoke(root: &Path) -> Result<(), String> {
         }
     });
 
+    let bootinfo = x86_bootinfo_marker("MULTIBOOT");
     let mut transcript = Vec::new();
     let smoke_result = read_serial_until(
         &rx,
@@ -3816,7 +3820,7 @@ fn run_x86_qemu_smoke(root: &Path) -> Result<(), String> {
             b"[MUREX] KUMO x86_64 first light (Multiboot/GRUB)",
             b"MULTIBOOT INITRD   Check     1 module  KUMORD01",
             b"bin/hello",
-            b"MULTIBOOT BOOTINFO Check     ABIv3",
+            bootinfo.as_bytes(),
             b"phys<512G   OK",
             b"M1 MEMORY PLAN     Check",
             b"kernel+initrd excluded",
@@ -3851,7 +3855,7 @@ fn run_x86_qemu_smoke(root: &Path) -> Result<(), String> {
             b"timer-preempted both bodies   OK",
             b"hello from a native KUMO program!",
             b"USER ELF / FRAMES  Check",
-            b"USER ELF / ENGINE  Check     2 PT_LOAD  entry 0x8000000000  boot h1  4 int80",
+            b"USER ELF / ENGINE  Check     3 PT_LOAD  entry 0x8000000000  boot h1  5 int80",
             b"wrote 34b  2 switches  exit 0   OK",
             b"x86_64 MUREX core online, first light reached; starting Sora.",
             b"hello from Sora via SVC",
@@ -4339,6 +4343,11 @@ fn find_ovmf_firmware() -> Result<(PathBuf, PathBuf), String> {
     )
 }
 
+/// The kernel's BootInfo line, with the ABI version this tree builds.
+fn x86_bootinfo_marker(source: &str) -> String {
+    format!("{source} BOOTINFO Check     ABIv{} ", kumo_abi::ABI_VERSION)
+}
+
 // U3b: these are emitted by the same POST function on both architectures. — MILVUS
 const X86_USERLAND_POST_MARKERS: &[&str] = &[
     "CONSOLE ROUTE      Check     probe ",
@@ -4364,7 +4373,7 @@ fn validate_x86_first_light_transcript(
     let text = String::from_utf8_lossy(transcript);
     let banner = format!("[MUREX] KUMO x86_64 first light ({entry})");
     let initrd = format!("{source} INITRD   Check     1 module  KUMORD01");
-    let bootinfo = format!("{source} BOOTINFO Check     ABIv3");
+    let bootinfo = x86_bootinfo_marker(source);
     for marker in [
         banner.as_str(),
         initrd.as_str(),
@@ -4402,7 +4411,7 @@ fn validate_x86_first_light_transcript(
         "timer-preempted both bodies   OK",
         "hello from a native KUMO program!",
         "USER ELF / FRAMES  Check",
-        "USER ELF / ENGINE  Check     2 PT_LOAD  entry 0x8000000000  boot h1  4 int80",
+        "USER ELF / ENGINE  Check     3 PT_LOAD  entry 0x8000000000  boot h1  5 int80",
         "wrote 34b  2 switches  exit 0   OK",
         // j912 (PLAN/026 U2): first light hands over to Sora instead of halting.
         "x86_64 MUREX core online, first light reached; starting Sora.",
@@ -4952,7 +4961,7 @@ mod x86_smoke_tests {
 
     const GREEN: &str = "[MUREX] KUMO x86_64 first light (Multiboot/GRUB)\n\
 MULTIBOOT INITRD   Check     1 module  KUMORD01 9000b  bin/hello 8904b  phys 0x938000   OK\n\
-MULTIBOOT BOOTINFO Check     ABIv3  4 regions  1086 MiB usable / 1087 MiB mapped  kernel 0x100000+8411 KiB  initrd 0x938000+9000b  phys<512G   OK\n\
+MULTIBOOT BOOTINFO Check     ABIv5  4 regions  1086 MiB usable / 1087 MiB mapped  kernel 0x100000+8411 KiB  initrd 0x938000+9000b  phys<512G   OK\n\
 M1 MEMORY PLAN     Check     276134 frames / 1078 MiB  kernel+initrd excluded  samples 0x937000 0x93b000 0x93c000   OK\n\
 KERNEL CR3 / PHYSMAP Check     old 0x930000 new 0x937000  6 tables  4 GiB  6 low BootInfo frames  RAM WB  holes UC/NX  high RAM yes 0x40000000   OK\n\
 GDT / TSS          Check     kernel 0x08/0x10  user 0x23/0x1b  TR 0x28  rsp0 0x132000   OK\n\
@@ -4979,7 +4988,7 @@ CONTEXT SWITCH     Check     2 kthreads  16 switches  work 6  callee-saved + sta
 PREEMPT SCHED      Check     2 kthreads  4 body switches  5 ticks  timer-preempted both bodies   OK\n\
 hello from a native KUMO program!\n\
 USER ELF / FRAMES  Check     24 BootInfo frames  first 0x942000  last 0x959000  CR3 0x942000  monotonic  kernel+initrd excluded   OK\n\
-USER ELF / ENGINE  Check     2 PT_LOAD  entry 0x8000000000  boot h1  4 int80  wrote 34b  2 switches  exit 0   OK\n\
+USER ELF / ENGINE  Check     3 PT_LOAD  entry 0x8000000000  boot h1  5 int80  wrote 34b  2 switches  exit 0   OK\n\
 x86_64 MUREX core online, first light reached; starting Sora.\n\
 SORA INITRD        Check     bin/sora 1209504b in a 1218640b KUMORD01 initrd   OK\n\
 hello from Sora via SVC\n\

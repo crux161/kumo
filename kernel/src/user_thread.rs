@@ -8,12 +8,11 @@
 //!
 //! ChannelRead blocking (empty inbox → park → wake on write) arrives in P5-sora.
 
-//j881
-//j882
 //j883
 //j916
 //j919
 //J957_r23_001
+//J987_r54_001
 
 use core::cell::UnsafeCell;
 

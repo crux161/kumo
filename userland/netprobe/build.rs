@@ -1,3 +1,4 @@
+//J987_r54_001
 //! AMD64 builds link this program as a fixed-address native KUMO image (PLAN/026 U3a): the x86
 //! user linker script and no PIE, as `hello` and Sora do. arm64 builds are untouched.
 use std::{env, path::PathBuf};

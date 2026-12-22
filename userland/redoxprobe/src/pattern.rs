@@ -1,3 +1,4 @@
+//J987_r54_001
 //! `fill <seed>` and `sum`: a 64 MiB pattern file written in bulk, and its SHA-256 read back.
 //!
 //! The pattern is a pure function of the seed, so whoever chose the seed (the host) knows the

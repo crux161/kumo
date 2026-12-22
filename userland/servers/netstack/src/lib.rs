@@ -1,9 +1,9 @@
 #![no_std]
-//j815
 //j817
 //j820
 //j843
 //j844
+//J987_r54_001
 
 //! netstack's server core (PLAN/020 NET2b/NET2c, DESIGN/026): sessions over the KNS1/KNR1
 //! socket contract, UDP and TCP sockets on smoltcp, one loopback interface. No syscalls live

@@ -1,6 +1,7 @@
 //j436
 //j452
 //j912
+//J987_r54_001
 
 #![cfg_attr(not(any(target_os = "none", test)), allow(dead_code))]
 
@@ -50,7 +51,9 @@ fn elapsed_clocks(first: u16, last: u16, ticks: u64, divisor: u16) -> Option<u64
     let phase = i64::from(first) - i64::from(last);
     let estimate = i64::try_from(ticks).ok()?.checked_mul(period)?;
     let reloads = (estimate - phase + period / 2).div_euclid(period);
-    u64::try_from(reloads * period + phase).ok().filter(|&clocks| clocks != 0)
+    u64::try_from(reloads * period + phase)
+        .ok()
+        .filter(|&clocks| clocks != 0)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

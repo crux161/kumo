@@ -1,3 +1,4 @@
+//J987_r54_001
 #![no_std]
 #![no_main]
 //! `baton caps|net|check`: ask the host under KUMO about itself and about this guest's network.
