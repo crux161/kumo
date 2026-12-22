@@ -47,6 +47,8 @@ pub const REDOXPROBE_PATH: &str = "bin/redoxprobe";
 pub const DRV_VIRTIO_BLK_PATH: &str = "bin/drv-virtio-blk";
 /// The virtio PCI console driver Sora starts on amd64.
 pub const DRV_VIRTIO_CONSOLE_PATH: &str = "bin/drv-virtio-console";
+/// The virtio network driver, a frame provider for netstack.
+pub const DRV_VIRTIO_NET_PATH: &str = "bin/drv-virtio-net";
 pub const FAT32_IMG_PATH: &str = "bin/fat32.img";
 /// The identity service (PLAN/012): handed `/etc/passwd`, `/etc/group` and `/etc/shadow` as one
 /// read-only bundle, it answers `verify` and `lookup` and is the only process that checks a

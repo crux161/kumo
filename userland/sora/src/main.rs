@@ -2678,7 +2678,8 @@ const CONTROL_DHCP_TAG: u8 = b'D';
 /// flags u8 (bit 0 = TCP fallback allowed).
 const CONTROL_RESOLVER_TAG: u8 = b'R';
 /// The NET11 policy: 0 keeps the static address; nonzero selects DHCP at the next grant.
-/// Set by the `netpolicy` shell word only — network configuration is a launcher decision.
+/// Set by the `netpolicy` shell word, and on amd64 by finding a virtio network device — network
+/// configuration is a launcher decision.
 static NET_POLICY_DHCP: AtomicU32 = AtomicU32::new(0);
 static NET_POLICY_PORTS: AtomicU32 = AtomicU32::new((67 << 16) | 68);
 /// NET12 resolver policy: server address, then (udp_port << 16) | tcp_port, then flags
@@ -2690,7 +2691,8 @@ static NET_DNS_FLAGS: AtomicU32 = AtomicU32::new(0);
 const WIRE_ADDR: [u8; 4] = [192, 168, 0, 50];
 const WIRE_PREFIX: u8 = 24;
 
-/// Sora's end of the frame-provider admin channel (usb0's driver); 0 when absent.
+/// Sora's end of the frame-provider admin channel (usb0's driver, or on amd64 the virtio network
+/// driver); 0 when absent.
 static FRAME_ADMIN: AtomicU32 = AtomicU32::new(0);
 /// Sora's ends of the drivers' storage control channels, one per storage slot
 /// (`sora::StorageTransport`: usb0, usb1, host2, then NVMe since J803); 0 = none.
@@ -13439,6 +13441,20 @@ fn spawn_virtio_disk(initrd: Handle) {
                 ) {
                     VIRTIO_CONSOLE.store(channel.0, Ordering::Relaxed);
                     log(b"virtio: PCI console; drv-virtio-console carries the terminal\n");
+                }
+            }
+            if let Some((resource, bootstrap)) = bus.find(&virtio_pci::NETWORK) {
+                if let Some(admin) = start_virtio_driver(
+                    initrd,
+                    kumo_abi::DRV_VIRTIO_NET_PATH,
+                    b"drv-virtio-net",
+                    resource,
+                    &bootstrap.encode(),
+                ) {
+                    FRAME_ADMIN.store(admin.0, Ordering::Relaxed);
+                    // The network is the host's, and so are its addresses.
+                    NET_POLICY_DHCP.store(1, Ordering::Relaxed);
+                    log(b"virtio: PCI network device; drv-virtio-net serves frames\n");
                 }
             }
         }

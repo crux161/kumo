@@ -747,11 +747,13 @@ impl Server {
                 slot.wire_icmp = Some(sockets.add(wire_icmp_socket(slot.port)));
             }
         }
+        // Room for a whole RX credit window, as the wire UDP sockets have: forged replies in the
+        // same turn must not push out the valid one.
         let dns_udp = {
             let socket = udp::Socket::new(
                 udp::PacketBuffer::new(
-                    leak(udp::PacketMetadata::EMPTY, UDP_METADATA),
-                    leak(0u8, DNS_UDP_BUFFER),
+                    leak(udp::PacketMetadata::EMPTY, WIRE_UDP_RX_METADATA),
+                    leak(0u8, WIRE_UDP_RX_BUFFER),
                 ),
                 udp::PacketBuffer::new(
                     leak(udp::PacketMetadata::EMPTY, UDP_METADATA),

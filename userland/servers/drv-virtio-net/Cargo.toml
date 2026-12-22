@@ -1,0 +1,23 @@
+[package]
+name = "drv-virtio-net"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+# The virtio network device. The queue logic lives (and is host-tested) in kumo-virtio::net and
+# the frame protocol in kumo-netstack; this binary is the syscall boundary.
+[[bin]]
+name = "drv-virtio-net"
+path = "src/main.rs"
+test = false
+bench = false
+doctest = false
+
+[dependencies]
+kumo-netstack = { path = "../../../lib/kumo-netstack" }
+kumo-virtio = { path = "../../../lib/kumo-virtio" }
+
+[target.'cfg(any(target_arch = "aarch64", target_os = "none"))'.dependencies]
+kumo-rt = { path = "../../kumo-rt" }
+kumo-abi = { path = "../../../lib/kumo-abi" }

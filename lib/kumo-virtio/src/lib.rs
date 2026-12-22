@@ -8,8 +8,10 @@
 //! SH8-d (j930): [`blk`] adds the request engine `drv-virtio-blk` drives.
 
 pub mod blk;
+mod buffers;
 pub mod console;
 pub mod mapped;
+pub mod net;
 pub mod pci;
 
 pub mod mmio {
@@ -48,8 +50,10 @@ pub mod mmio {
 
 pub mod ids {
     pub const NONE: u32 = 0;
+    pub const NETWORK: u32 = 1;
     pub const BLOCK: u32 = 2;
     pub const CONSOLE: u32 = 3;
+    pub const TRANSITIONAL_NETWORK: u32 = 0x1000;
     pub const TRANSITIONAL_BLOCK: u32 = 0x1001;
     pub const TRANSITIONAL_CONSOLE: u32 = 0x1003;
 }
@@ -136,6 +140,8 @@ pub enum Error {
     QueueRejected,
     DriverStatusInvalid,
     DriverRejected,
+    /// A network device without a usable address of its own.
+    MissingMac,
     /// The device used a buffer it was not given.
     UsedRingInvalid,
 }

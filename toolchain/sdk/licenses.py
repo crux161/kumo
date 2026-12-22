@@ -159,7 +159,7 @@ FIRST_PARTY = ["kumo", "relibc", "rust-std-deps", "boot-deps"]
 INITRD = {name: FIRST_PARTY for name in (
     "bin/sora", "bin/svc-health", "bin/ttyd", "bin/drv-serial", "bin/drv-gpu", "bin/drv-i2c-hid",
     "bin/drv-xhci", "bin/drv-nvme", "bin/drv-blk", "bin/drv-thermal", "bin/fatfs", "bin/redoxfsd",
-    "bin/drv-virtio-blk", "bin/drv-virtio-console", "bin/identityd", "bin/netstack", "bin/netprobe", "bin/actorprobe",
+    "bin/drv-virtio-blk", "bin/drv-virtio-console", "bin/drv-virtio-net", "bin/identityd", "bin/netstack", "bin/netprobe", "bin/actorprobe",
     "bin/asidpair", "bin/actorcall", "bin/ax4idle", "bin/persona-linux-shim", "bin/hello",
     "bin/gfx-client", "bin/gfx-keys", "bin/gfx-hold", "bin/gpu-client", "bin/gpu-contain-server",
     "bin/gpu-contain-client", "bin/ls", "bin/args", "bin/cat", "bin/wc", "bin/lua-repl", "bin/threads",

@@ -10,7 +10,7 @@ version.workspace = true
 # The socket-contract probe for PLAN/020 NET2b. The protocol logic it drives is the host-tested
 # kumo-netstack codec and netstack server core; this bin is only the client side over a real
 # granted channel, built for aarch64-unknown-none by `cargo xtask image`.
-[target.'cfg(target_arch = "aarch64")'.dependencies]
+[target.'cfg(any(target_arch = "aarch64", target_os = "none"))'.dependencies]
 kumo-abi.workspace = true
 kumo-netstack = { path = "../../lib/kumo-netstack" }
 kumo-rt = { path = "../kumo-rt" }

@@ -41,6 +41,11 @@ pub fn is_console(function: &Function) -> bool {
     is_device(function, ids::CONSOLE, ids::TRANSITIONAL_CONSOLE)
 }
 
+/// Whether a function is a virtio network device, by either ID it can carry.
+pub fn is_net(function: &Function) -> bool {
+    is_device(function, ids::NETWORK, ids::TRANSITIONAL_NETWORK)
+}
+
 fn is_device(function: &Function, modern: u32, transitional: u32) -> bool {
     function.endpoint
         && function.vendor == VENDOR

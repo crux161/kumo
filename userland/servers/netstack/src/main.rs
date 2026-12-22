@@ -287,11 +287,11 @@ fn close_frame(frame: &mut Option<Frame>, server: &mut Server, port: Handle) {
 /// the channel already drained returns instead of parking netstack on an empty channel.
 fn serve_frame(frame: &mut Option<Frame>, server: &mut Server, port: Handle, now: u64) {
     let mut bytes = [0u8; FRAME_MAX + HEADER_LEN];
-    for turn in 0..RX_CREDIT {
+    for _ in 0..RX_CREDIT {
         let Some(f) = frame.as_ref() else {
             return;
         };
-        let Some((n, raw)) = read_frame_message(f.channel, &mut bytes, turn == 0) else {
+        let Some((n, raw)) = read_frame_message(f.channel, &mut bytes) else {
             return;
         };
         if n > bytes.len() {
@@ -303,18 +303,8 @@ fn serve_frame(frame: &mut Option<Frame>, server: &mut Server, port: Handle, now
 }
 
 /// One frame-channel message: `Some((len, handle))`, or `None` when nothing is pending.
-/// aarch64 reads with `CHANNEL_READ_NONBLOCK`; elsewhere the first read of a wake blocks as
-/// before and the drain stops there.
-fn read_frame_message(channel: Handle, bytes: &mut [u8], first: bool) -> Option<(usize, u64)> {
-    #[cfg(target_arch = "aarch64")]
-    {
-        let _ = first;
-        kumo_rt::channel_try_read_with_handle(channel, bytes.as_mut_ptr(), bytes.len())
-    }
-    #[cfg(not(target_arch = "aarch64"))]
-    {
-        first.then(|| channel_read_with_handle(channel, bytes.as_mut_ptr(), bytes.len()))
-    }
+fn read_frame_message(channel: Handle, bytes: &mut [u8]) -> Option<(usize, u64)> {
+    kumo_rt::channel_try_read_with_handle(channel, bytes.as_mut_ptr(), bytes.len())
 }
 
 fn serve_frame_message(

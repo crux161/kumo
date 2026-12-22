@@ -17,6 +17,7 @@
 //! `bg net netprobe tcpserve <port>` + `net netprobe tcpclient <port>`: a 12000-byte stream,
 //! echoed back exact across partial writes, then half-close and EOF (NET2c).
 //! `net netprobe restartwait` / `restartfresh <epoch>`: old TCP session death and fresh state.
+//! `net netprobe reach <name> <port> [KiB]`: resolve, connect and echo over the wire, timed.
 //! `net netprobe tcperrors`: refusal, would-block, deadline, a full send buffer and EOF. Run without `net`, it reports that it holds no network grant —
 //! the grant is a launcher decision, not something a program can ask for.
 
@@ -32,6 +33,8 @@ use kumo_rt::{channel_read, channel_write, debug_write, process_exit, startup, v
 
 kumo_rt::entry!(main);
 
+/// How long `reach` has for everything.
+const REACH_BUDGET_MS: u64 = 15_000;
 const LOOPBACK: [u8; 4] = [127, 0, 0, 1];
 /// The largest legal request or reply (DESIGN/026: header + address + 2048 B stream payload,
 /// rounded up). Buffers stay this size because a native child's stack is 16 KiB.
@@ -1251,17 +1254,17 @@ fn wire_connect_settled(client: &mut Client, ip: [u8; 4], port: u16, retries: u3
     }
 }
 
-/// Both directions carry STREAM_TOTAL bytes of the shared generator at once; each is
+/// Both directions carry `total` bytes of the shared generator at once; each is
 /// verified byte-exact and hashed. Returns whether everything held.
-fn stream_both_ways(client: &mut Client, stream: u32) -> (bool, usize, u32) {
+fn stream_both_ways(client: &mut Client, stream: u32, total: usize) -> (bool, usize, u32) {
     let (mut sent, mut got, mut partial) = (0usize, 0usize, 0u64);
     let (mut hash, mut exact, mut shut, mut eof) = (FNV_START, true, false, false);
     let mut stalls = 0u32;
     let mut chunk = [0u8; STREAM_CHUNK];
     for _ in 0..200_000 {
         let mut progress = false;
-        if sent < STREAM_TOTAL {
-            let n = (STREAM_TOTAL - sent).min(STREAM_CHUNK);
+        if sent < total {
+            let n = (total - sent).min(STREAM_CHUNK);
             for (i, byte) in chunk[..n].iter_mut().enumerate() {
                 *byte = stream_byte(sent + i);
             }
@@ -1314,7 +1317,7 @@ fn stream_both_ways(client: &mut Client, stream: u32) -> (bool, usize, u32) {
             break;
         }
         if !progress {
-            let interest = if sent < STREAM_TOTAL {
+            let interest = if sent < total {
                 WAIT_READABLE | WAIT_WRITABLE
             } else {
                 WAIT_READABLE
@@ -1334,7 +1337,7 @@ fn stream_both_ways(client: &mut Client, stream: u32) -> (bool, usize, u32) {
             }
         }
     }
-    let ok = exact && eof && shut && sent == STREAM_TOTAL && got == STREAM_TOTAL;
+    let ok = exact && eof && shut && sent == total && got == total;
     let hash_x = hex32(hash);
     client.out.line(&[
         b"netprobe: tcpwire sent ",
@@ -1359,7 +1362,7 @@ fn tcpwire_client_exchange(client: &mut Client, ip: [u8; 4], port: u16, retries:
     if stream == 0 {
         return false;
     }
-    let (ok, got, hash) = stream_both_ways(client, stream);
+    let (ok, got, hash) = stream_both_ways(client, stream, STREAM_TOTAL);
     let status = client.call(Op::Close, stream, 0, &[]).status;
     let ok = ok && status == Status::Ok;
     log_tcpwire(b"client", ok, got as u64, hash);
@@ -1884,6 +1887,41 @@ fn dns_probe(client: &mut Client, mode: &[u8]) {
     }
     if failures != 0 {
         client.fail(&[b"dns campaign incomplete"]);
+    }
+}
+
+/// The whole path once, as a program would use it: look `name` up through the granted resolver,
+/// connect to it and have `kib` KiB echoed back exact. On a fresh boot this is also what starts
+/// netstack and its lease, so the time covers those too.
+fn reach(client: &mut Client, name: &[u8], port: u16, kib: usize) {
+    let start = kumo_rt::clock_get();
+    let ms = || dec((kumo_rt::clock_get() - start) / 1_000_000);
+    let pause = client.udp_socket();
+    client.bind_any(pause, 0);
+    let (status, addr) = dns_resolve(client, pause, name, REACH_BUDGET_MS);
+    client.expect(b"reach lookup", status, Status::Ok);
+    if status != Status::Ok {
+        return;
+    }
+    let resolved = ms();
+    let ip = (addr as u32).to_be_bytes();
+    let stream = wire_connect_settled(client, ip, port, 0);
+    if stream == 0 {
+        return;
+    }
+    let (ok, _, _) = stream_both_ways(client, stream, kib * 1024);
+    let status = client.call(Op::Close, stream, 0, &[]).status;
+    client.expect(b"reach close", status, Status::Ok);
+    let total = ms();
+    let [a, b, c, d] = ip.map(|octet| dec(octet.into()));
+    #[rustfmt::skip]
+    client.out.line(&[
+        b"netprobe: reach ", name, b" ", a.bytes(), b".", b.bytes(), b".", c.bytes(), b".",
+        d.bytes(), b" looked up in ", resolved.bytes(), b" ms, ", dec(kib as u64).bytes(),
+        b" KiB echoed by ", total.bytes(), b" ms",
+    ]);
+    if !ok || kumo_rt::clock_get() - start > REACH_BUDGET_MS * 1_000_000 {
+        client.fail(&[b"reach not exact or not in time"]);
     }
 }
 
@@ -2613,6 +2651,7 @@ extern "C" fn main(
     // `dns tcp|notcp`: the campaign's truncation expectation follows the boot's resolver
     // policy, which only the launcher knows.
     let dns_mode = if mode == b"dns" { args.next() } else { None };
+    let reach_name = if mode == b"reach" { args.next() } else { None };
     // `wire <ip> <port> [count]` and `ping <ip> [count]` take an address where the other
     // modes take a port; ping has no port, so its first number is the count.
     let wire_ip = if mode == b"wire"
@@ -2657,6 +2696,12 @@ extern "C" fn main(
     ]);
     match mode {
         b"dns" => dns_probe(&mut client, dns_mode.unwrap_or(b"")),
+        b"reach" if reach_name.is_some() && port.is_some_and(|p| p != 0) => reach(
+            &mut client,
+            reach_name.unwrap_or(b""),
+            port.unwrap_or(0),
+            count.map_or(1024, usize::from).clamp(1, 16 * 1024),
+        ),
         b"udp" => udp(&mut client),
         b"hold" => {
             let s = client.udp_socket();
@@ -2729,7 +2774,7 @@ extern "C" fn main(
         b"restartfresh" if port.is_some() => restart_fresh(&mut client, port.unwrap_or(0)),
         _ => {
             client.out.line(&[
-                b"usage: net netprobe udp|errors|tcperrors | recv|send <port> <1-4> | tcpserve|tcpclient <port> | restartwait | restartfresh <epoch> | wire <ip> <port> [count] | ping <ip> [count] [retries] | peer <ip> <port> [count] [retries] | tcpwire <ip> <port> [retries] | dhcp <ip> <echo-port> [seconds] | dns tcp|notcp | speed <ip> <port> [seconds] [retries]",
+                b"usage: net netprobe udp|errors|tcperrors | recv|send <port> <1-4> | tcpserve|tcpclient <port> | restartwait | restartfresh <epoch> | wire <ip> <port> [count] | ping <ip> [count] [retries] | peer <ip> <port> [count] [retries] | tcpwire <ip> <port> [retries] | dhcp <ip> <echo-port> [seconds] | dns tcp|notcp | reach <name> <port> [KiB] | speed <ip> <port> [seconds] [retries]",
             ]);
             process_exit(2);
         }

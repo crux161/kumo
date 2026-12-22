@@ -3161,3 +3161,26 @@ fn a_dns_lookup_without_a_grant_is_named() {
         Status::InvalidArgument
     );
 }
+
+/// One turn can hand the stack a whole RX credit window, so the valid reply must survive at the
+/// end of one, however many forged ones came first.
+#[test]
+fn a_dns_reply_survives_a_window_of_forged_ones() {
+    let mut server = Server::new(clock::now());
+    server.attach_wire(clock::now(), WIRE_MAC, WIRE_IP, 24);
+    dns_grant(&mut server, false);
+    let mut c = Client::open(&mut server);
+    let (txid, question) = dns_start(&mut server, &mut c, b"reject.test");
+    let answers = dns_a_answer(30, DNS_A_ADDR);
+    let good = dns_reply_wire(txid, &question, DNS_FLAGS_OK, 1, &answers);
+    let forged = dns_reply_wire(txid ^ 1, &question, DNS_FLAGS_OK, 1, &answers);
+    for _ in 1..kumo_netstack::budget::RX_CREDIT {
+        dns_push(&mut server, &forged);
+    }
+    dns_push(&mut server, &good);
+    dns_run(&mut server, 5);
+    assert_eq!(
+        resolve(&mut c, &mut server, b"reject.test").status,
+        Status::Ok
+    );
+}

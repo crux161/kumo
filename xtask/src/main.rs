@@ -2044,9 +2044,10 @@ fn build_x86_user_bin(root: &Path, package: &str) -> Result<Vec<u8>, String> {
 
 /// The AMD64 boot initrd: the first-light program, the supervisor and (j913, U3a) the
 /// architecture-neutral services Sora starts — svc-health, ttyd, drv-blk + fatfs over a FAT32
-/// image, identityd and its files, the Lua REPL and the small tools. Board drivers (Mali, xHCI,
-/// NVMe, I2C-HID, thermal, PL011, AX88 netstack), the graphics clients, relibc/std programs and
-/// the Linux persona stay arm64-only for now.
+/// image, identityd and its files, the Lua REPL and the small tools; and the VirtIO drivers with
+/// what they serve (redoxfsd, netstack, netprobe). Board drivers (Mali, xHCI, NVMe, I2C-HID,
+/// thermal, PL011, AX88), the graphics clients, relibc/std programs and the Linux persona stay
+/// arm64-only for now.
 fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
     let hello = build_x86_hello_image(root)?;
     let sora = build_x86_sora_image(root)?;
@@ -2055,6 +2056,9 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
     let drv_blk = build_x86_user_bin(root, "drv-blk")?;
     let drv_virtio_blk = build_x86_user_bin(root, "drv-virtio-blk")?;
     let drv_virtio_console = build_x86_user_bin(root, "drv-virtio-console")?;
+    let drv_virtio_net = build_x86_user_bin(root, "drv-virtio-net")?;
+    let netstack = build_x86_user_bin(root, "netstack")?;
+    let netprobe = build_x86_user_bin(root, "netprobe")?;
     let fatfs = build_x86_user_bin(root, "fatfs")?;
     let redoxfsd = build_x86_user_bin(root, "redoxfsd")?;
     let redoxprobe = if redoxprobe_wanted()? {
@@ -2083,6 +2087,9 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
             kumo_abi::DRV_VIRTIO_CONSOLE_PATH,
             drv_virtio_console.as_slice(),
         ),
+        (kumo_abi::DRV_VIRTIO_NET_PATH, drv_virtio_net.as_slice()),
+        (kumo_abi::initrd::NETSTACK_PATH, netstack.as_slice()),
+        (kumo_abi::initrd::NETPROBE_PATH, netprobe.as_slice()),
         (FATFS_PATH, fatfs.as_slice()),
         (kumo_abi::REDOXFSD_PATH, redoxfsd.as_slice()),
         (FAT32_IMG_PATH, fat32_img.as_slice()),
