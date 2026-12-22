@@ -6,9 +6,11 @@
 //J981_r48_001
 //J984_r51_001
 //J987_r54_001
+//J990_r58_001
 
 extern crate alloc;
 
+mod virtio_driver;
 #[cfg(target_arch = "x86_64")]
 mod virtio_pci;
 
@@ -2132,6 +2134,8 @@ fn term(msg: &[u8]) {
 /// Sora's end of `drv-virtio-console`'s channel, or 0 without one: the host's typing comes in
 /// and terminal output goes out.
 static VIRTIO_CONSOLE: AtomicU32 = AtomicU32::new(0);
+/// Its koid while the serve loop watches it, else 0. It changes when the driver is replaced.
+static VIRTIO_CONSOLE_KOID: AtomicU64 = AtomicU64::new(0);
 /// The host stopped reading the virtio console, so output for it is dropped until it has room.
 static VIRTIO_CONSOLE_STALLED: AtomicBool = AtomicBool::new(false);
 /// How long one write waits for the host before output is dropped instead.
@@ -2161,8 +2165,8 @@ fn virtio_console_write(bytes: &[u8]) {
             return;
         }
         if status != Errno::ShouldWait.status() {
-            // The driver is gone; the kernel's console still works. The serve port may still
-            // watch this end, so it stays open.
+            // The driver is gone; the kernel's console still works. `virtio_driver` hears of the
+            // death by itself, closes this end and starts another.
             VIRTIO_CONSOLE.store(0, Ordering::Relaxed);
             warn(b"virtio: console driver ended\n");
             return;
@@ -6708,11 +6712,7 @@ extern "C" fn sora_main(
             }
         }
         // The host's typing on a virtio console is a keyboard too.
-        let virtio_console = Handle(VIRTIO_CONSOLE.load(Ordering::Relaxed));
-        let virtio_console_koid = (virtio_console.0 != 0)
-            .then(|| handle_koid(virtio_console))
-            .filter(|&koid| koid != u64::MAX && port_bind(port, virtio_console) == 0)
-            .map(|koid| Handle(koid as u32));
+        watch_virtio_console(port);
         if let Some(mouse) = mouse_input {
             if mouse_koid != u64::MAX {
                 port_bind(port, mouse);
@@ -6724,6 +6724,7 @@ extern "C" fn sora_main(
         });
         SERVE_PORT.store(u64::from(port.0), Ordering::Relaxed);
         netstack_attach_serve(port);
+        virtio_driver::attach_serve(port);
         log(b"sora: ports bound\n");
         // J545: each controller's storage control channel. `PortBind` replays a pending offer,
         // so a stick probed before this point still wakes the loop below.
@@ -6878,6 +6879,7 @@ extern "C" fn sora_main(
                     || ax4_gate_event(raw_source, gpu_busy)
             }) || netstack_event(raw_source)
                 || media_event(raw_source)
+                || virtio_driver::event(raw_source)
             {
                 continue;
             }
@@ -7301,14 +7303,14 @@ extern "C" fn sora_main(
             // keyboard handler — input only (keystrokes → ttyd → parsed command line)
             if source == kbd_k
                 || (hid_kbd_koid != u64::MAX && source == hid_kbd_k)
-                || virtio_console_koid == Some(source)
+                || VIRTIO_CONSOLE_KOID.load(Ordering::Relaxed) == raw_source
             {
                 // Typing: echo, login, and every command line's replies.
                 BACKGROUND.store(0, Ordering::Relaxed);
                 let input = if source == kbd_k {
                     kbd
-                } else if virtio_console_koid == Some(source) {
-                    virtio_console
+                } else if VIRTIO_CONSOLE_KOID.load(Ordering::Relaxed) == raw_source {
+                    Handle(VIRTIO_CONSOLE.load(Ordering::Relaxed))
                 } else {
                     match hid_keyboard_input {
                         Some(handle) => handle,
@@ -7604,6 +7606,13 @@ fn eval_command(
         })();
         if result.is_none() {
             log_line(&[b"fsd-header-proof: FAIL receipt unavailable\n"], 1);
+        }
+        return true;
+    }
+    #[cfg(feature = "fsd-crash-proof")]
+    if cmd.name == "virtio-kill" {
+        if !virtio_driver::proof::kill(&cmd.args) {
+            log_line(&[b"virtio-kill: FAIL\n"], 1);
         }
         return true;
     }
@@ -8427,6 +8436,27 @@ fn nvme_unavailable() {
     }
 }
 
+/// The driver of the volume in `slot` is gone, and the volume with it.
+fn volume_gone(slot: Slot) {
+    let Some(gone) = mounted(slot) else {
+        return;
+    };
+    set_mounted(slot, None);
+    if gone.server_end.0 != 0 {
+        let _ = handle_close(gone.server_end);
+    }
+    if gone.process.0 != 0 {
+        let _ = process_kill(gone.process);
+        let _ = handle_close(gone.process);
+    }
+    if slot == Slot::Root {
+        ROOT_LOST.store(true, Ordering::Relaxed);
+        notice(&[b"root: driver gone; / is the initrd until reboot\n"]);
+    } else {
+        log(b"media: driver gone; volume removed\n");
+    }
+}
+
 /// J545: a storage control channel woke the serve loop: its driver offered a volume, or the
 /// driver is gone and its volume with it.
 /// Returns whether a volume was mounted: a closed or empty control channel is a driver leaving.
@@ -8437,8 +8467,19 @@ fn media_offered(
     koids: &mut [Option<Handle>; sora::STORAGE_DEVICES],
 ) -> bool {
     let control = Handle(STORAGE_CONTROLS[index].load(Ordering::Relaxed));
+    if index == sora::VIRTIO_STORAGE && koids[index] != Some(Handle(handle_koid(control) as u32)) {
+        // A wake for a channel that ended with its driver. The new one has nothing to read.
+        koids[index] = None;
+        return false;
+    }
     let mut frame = [0u8; kumo_xhci::DMA_CUSTODY_LEN];
     let (n, raw) = channel_read_with_handle(control, frame.as_mut_ptr(), frame.len());
+    if n == 0 && index == sora::VIRTIO_STORAGE {
+        let _ = port_unbind(port, control);
+        koids[index] = None;
+        virtio_driver::closed(virtio_driver::Device::Disk);
+        return false;
+    }
     if n == 0 || n > frame.len() {
         close_unheld_usb_handle(raw);
         if index < sora::NVME_STORAGE {
@@ -8452,22 +8493,8 @@ fn media_offered(
             nvme_unavailable();
         }
         for slot in SLOTS {
-            let Some(gone) = mounted(slot).filter(|media| media.control == control) else {
-                continue;
-            };
-            set_mounted(slot, None);
-            if gone.server_end.0 != 0 {
-                let _ = handle_close(gone.server_end);
-            }
-            if gone.process.0 != 0 {
-                let _ = process_kill(gone.process);
-                let _ = handle_close(gone.process);
-            }
-            if slot == Slot::Root {
-                ROOT_LOST.store(true, Ordering::Relaxed);
-                notice(&[b"root: driver gone; / is the initrd until reboot\n"]);
-            } else {
-                log(b"media: driver gone; volume removed\n");
+            if mounted(slot).is_some_and(|media| media.control == control) {
+                volume_gone(slot);
             }
         }
         return false;
@@ -9788,7 +9815,7 @@ fn netstack_schedule_restart() {
 /// Per-wake one message; no draining ChannelRead on an empty peer. — TIMBERDOODLE
 fn dispatch_service_event(source: u64) -> bool {
     // j930: the supervised mount server died while Sora waits elsewhere.
-    if source != 0 && media_event(source) {
+    if source != 0 && (media_event(source) || virtio_driver::event(source)) {
         return true;
     }
     if source != 0 {
@@ -13467,60 +13494,82 @@ fn with_boot_info<R>(read: impl FnOnce(&BootInfo) -> R) -> Option<R> {
     Some(result)
 }
 
-/// j930 (SH8-d, D2): probe the board's virtio-mmio window (read-only) and start
-/// `drv-virtio-blk` on the first modern block transport, as storage slot 5. The driver gets a
-/// child Resource bounded to the transport's MMIO page and its one interrupt line, and nothing
-/// else. — TEAL
+/// Sora's root Resource, as a handle.
+fn root_resource() -> Handle {
+    Handle(ROOT_RESOURCE.load(Ordering::Relaxed) as u32)
+}
+
+/// The serve loop's port, once there is one.
+fn serve_port() -> Option<Handle> {
+    let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
+    (port.0 != 0).then_some(port)
+}
+
+/// Run `use_registers` with the page of the virtio-mmio transport at `address` mapped, on the
+/// address its registers then have. `None` without a mapping.
+fn with_transport_page<R>(
+    root: Handle,
+    address: u64,
+    use_registers: impl FnOnce(u64) -> R,
+) -> Option<R> {
+    const TRANSPORT_VA: u64 = kumo_rt::USER_WINDOW_BASE + 0x3f00_0000;
+    let page = address & !0xFFF;
+    let view = syscall_handle(resource_mint_mmio(root, page, 0x1000))?;
+    let flags = VmarFlags::READ | VmarFlags::WRITE | VmarFlags::DEVICE;
+    let mapped = vmar_map(Handle(0), view, 0, TRANSPORT_VA, 0x1000, flags.0) == 0;
+    let _ = handle_close(view);
+    let result = mapped.then(|| use_registers(TRANSPORT_VA + (address - page)));
+    if mapped {
+        let _ = kumo_rt::vmar_unmap(TRANSPORT_VA, 0x1000);
+    }
+    result
+}
+
+/// Start the drivers of the virtio devices this machine has: on amd64 those on PCI, and on a
+/// board with a virtio-mmio window (j930, SH8-d, D2) a disk there. The disk is storage slot 5.
+/// Each driver gets a Resource bounded to its device's registers and one interrupt line, and
+/// nothing else. — TEAL
 fn spawn_virtio_disk(initrd: Handle) {
     use kumo_virtio::{ids, mmio};
     const PROBE_VA: u64 = kumo_rt::USER_WINDOW_BASE + 0x3f00_0000;
-    let root = Handle(ROOT_RESOURCE.load(Ordering::Relaxed) as u32);
+    let root = root_resource();
     #[cfg(target_arch = "x86_64")]
     {
+        use virtio_driver::Device;
+        let kinds: [(Device, &virtio_pci::Kind, &[u8]); 4] = [
+            (
+                Device::Disk,
+                &virtio_pci::DISK,
+                b"virtio: PCI block device; drv-virtio-blk serves /dev/disk5s1\n",
+            ),
+            (
+                Device::Console,
+                &virtio_pci::CONSOLE,
+                b"virtio: PCI console; drv-virtio-console carries the terminal\n",
+            ),
+            (
+                Device::Network,
+                &virtio_pci::NETWORK,
+                b"virtio: PCI network device; drv-virtio-net serves frames\n",
+            ),
+            (
+                Device::Socket,
+                &virtio_pci::SOCKET,
+                b"virtio: PCI socket device; drv-virtio-vsock reaches the host\n",
+            ),
+        ];
         let rsdp = with_boot_info(|boot| boot.platform.acpi_rsdp).unwrap_or(0);
-        if let Some(bus) = virtio_pci::Bus::open(root, rsdp) {
-            if let Some((resource, bootstrap)) = bus.find(&virtio_pci::DISK) {
-                if start_virtio_disk(initrd, resource, &bootstrap.encode()) {
-                    log(b"virtio: PCI block device; drv-virtio-blk serves /dev/disk5s1\n");
-                }
-            }
-            if let Some((resource, bootstrap)) = bus.find(&virtio_pci::CONSOLE) {
-                if let Some(channel) = start_virtio_driver(
-                    initrd,
-                    kumo_abi::DRV_VIRTIO_CONSOLE_PATH,
-                    b"drv-virtio-console",
-                    resource,
-                    &bootstrap.encode(),
-                ) {
-                    VIRTIO_CONSOLE.store(channel.0, Ordering::Relaxed);
-                    log(b"virtio: PCI console; drv-virtio-console carries the terminal\n");
-                }
-            }
-            if let Some((resource, bootstrap)) = bus.find(&virtio_pci::NETWORK) {
-                if let Some(admin) = start_virtio_driver(
-                    initrd,
-                    kumo_abi::DRV_VIRTIO_NET_PATH,
-                    b"drv-virtio-net",
-                    resource,
-                    &bootstrap.encode(),
-                ) {
-                    FRAME_ADMIN.store(admin.0, Ordering::Relaxed);
-                    // The network is the host's, and so are its addresses.
-                    NET_POLICY_DHCP.store(1, Ordering::Relaxed);
-                    log(b"virtio: PCI network device; drv-virtio-net serves frames\n");
-                }
-            }
-            if let Some((resource, bootstrap)) = bus.find(&virtio_pci::SOCKET) {
-                if let Some(admin) = start_virtio_driver(
-                    initrd,
-                    kumo_abi::DRV_VIRTIO_VSOCK_PATH,
-                    b"drv-virtio-vsock",
-                    resource,
-                    &bootstrap.encode(),
-                ) {
-                    STREAM_ADMIN.store(admin.0, Ordering::Relaxed);
-                    log(b"virtio: PCI socket device; drv-virtio-vsock reaches the host\n");
-                }
+        // The bus is unmapped again before any driver runs: replacing one maps its own page there.
+        let found = virtio_pci::Bus::open(root, rsdp)
+            .map(|bus| kinds.each_ref().map(|(_, kind, _)| bus.find(kind)));
+        for ((device, _, started), found) in kinds.iter().zip(found.into_iter().flatten()) {
+            let Some((place, resource, bootstrap)) = found else {
+                continue;
+            };
+            let place = virtio_driver::Place::Pci(place);
+            let grant = (resource, bootstrap.encode().to_vec());
+            if virtio_driver::start(initrd, *device, place, grant) {
+                log(started);
             }
         }
     }
@@ -13560,40 +13609,143 @@ fn spawn_virtio_disk(initrd: Handle) {
         diag(b"virtio: no modern block transport\n");
         return;
     };
-    let address = window.base + u64::from(slot) * window.stride;
-    let page = address & !0xFFF;
-    let irq = window.first_intid + slot;
-    // The driver's whole authority: this transport's MMIO page and its one interrupt line.
-    let Some(resource) = syscall_handle(kumo_rt::resource_create_child(root, page, 0x1000, irq, 1))
-    else {
+    let place = virtio_driver::Place::Mmio {
+        address: window.base + u64::from(slot) * window.stride,
+        irq: window.first_intid + slot,
+    };
+    let Some(grant) = place.grant() else {
         log(b"virtio: transport resource failed\n");
         return;
     };
-    let mut bootstrap = [0u8; 17];
-    bootstrap[0] = b'R';
-    bootstrap[1..9].copy_from_slice(&page.to_le_bytes());
-    bootstrap[9..13].copy_from_slice(&((address - page) as u32).to_le_bytes());
-    bootstrap[13..17].copy_from_slice(&irq.to_le_bytes());
-    if start_virtio_disk(initrd, resource, &bootstrap) {
+    if virtio_driver::start(initrd, virtio_driver::Device::Disk, place, grant) {
         log(b"virtio: block transport in slot ");
         log_dec(u64::from(slot));
         log(b"; drv-virtio-blk serves /dev/disk5s1\n");
     }
 }
 
-/// Start `drv-virtio-blk` with `resource` and its `bootstrap` frame, as storage slot 5.
-fn start_virtio_disk(initrd: Handle, resource: Handle, bootstrap: &[u8]) -> bool {
-    let Some(control) = start_virtio_driver(
-        initrd,
-        kumo_abi::DRV_VIRTIO_BLK_PATH,
-        b"drv-virtio-blk",
-        resource,
-        bootstrap,
-    ) else {
-        return false;
+/// `device`'s driver runs and `channel` is Sora's end of its channel: use it from now on.
+fn virtio_connected(device: virtio_driver::Device, channel: Handle) {
+    use virtio_driver::Device;
+    match device {
+        // Its first offer comes over this channel.
+        Device::Disk => STORAGE_CONTROLS[sora::VIRTIO_STORAGE].store(channel.0, Ordering::Relaxed),
+        Device::Console => {
+            VIRTIO_CONSOLE_STALLED.store(false, Ordering::Relaxed);
+            VIRTIO_CONSOLE.store(channel.0, Ordering::Relaxed);
+            if let Some(port) = serve_port() {
+                watch_virtio_console(port);
+            }
+        }
+        Device::Network => {
+            FRAME_ADMIN.store(channel.0, Ordering::Relaxed);
+            // The network is the host's, and so are its addresses.
+            NET_POLICY_DHCP.store(1, Ordering::Relaxed);
+            // A running netstack takes a new frame channel in place of the one that died.
+            if let Some(instance) = NET_SUPERVISOR.get().instance {
+                grant_frame_channel(instance.control);
+            }
+        }
+        Device::Socket => STREAM_ADMIN.store(channel.0, Ordering::Relaxed),
+    }
+}
+
+/// `device` has no driver any more and gets no other.
+fn virtio_lost(device: virtio_driver::Device) {
+    use virtio_driver::Device;
+    match device {
+        Device::Disk => {
+            STORAGE_CONTROLS[sora::VIRTIO_STORAGE].store(0, Ordering::Relaxed);
+            set_device(sora::VIRTIO_STORAGE, None);
+            for slot in SLOTS {
+                if let Some(media) = mounted(slot).filter(|m| m.device == sora::VIRTIO_STORAGE) {
+                    volume_gone(slot);
+                    let _ = handle_close(media.control);
+                }
+            }
+        }
+        Device::Console => {
+            VIRTIO_CONSOLE_KOID.store(0, Ordering::Relaxed);
+            VIRTIO_CONSOLE.store(0, Ordering::Relaxed);
+        }
+        Device::Network => FRAME_ADMIN.store(0, Ordering::Relaxed),
+        Device::Socket => STREAM_ADMIN.store(0, Ordering::Relaxed),
+    }
+}
+
+/// Watch the current virtio console for the host's typing.
+fn watch_virtio_console(port: Handle) {
+    let console = Handle(VIRTIO_CONSOLE.load(Ordering::Relaxed));
+    let koid = if console.0 == 0 {
+        u64::MAX
+    } else {
+        handle_koid(console)
     };
-    STORAGE_CONTROLS[sora::VIRTIO_STORAGE].store(control.0, Ordering::Relaxed);
-    true
+    let watched = koid != u64::MAX && port_bind(port, console) == 0;
+    VIRTIO_CONSOLE_KOID.store(if watched { koid } else { 0 }, Ordering::Relaxed);
+}
+
+/// A new driver offers the disk whose last driver died. What was mounted from it is mounted
+/// again: a RedoxFS volume keeps its mount and its clients' way back to it, and gets a new
+/// server; a FAT volume is mounted afresh.
+fn virtio_disk_replaced(initrd: Handle, control: Handle, ready: drv_blk::MediaReady) {
+    let index = sora::VIRTIO_STORAGE;
+    if DEVICES.get()[index].is_none() {
+        // The first driver never offered it.
+        let _ = media_ready(initrd, index, control, ready);
+        return;
+    }
+    let device = Device {
+        ready,
+        control,
+        volume: 1,
+    };
+    set_device(index, Some(device));
+    for slot in SLOTS {
+        let Some(mut media) = mounted(slot).filter(|media| media.device == index) else {
+            continue;
+        };
+        if media.server_end.0 == 0 {
+            volume_gone(slot);
+            let _ = handle_close(media.control);
+            mount_device(initrd, slot, index, device, media.name);
+            continue;
+        }
+        for port in [reply_port(), serve_port()].into_iter().flatten() {
+            let _ = port_unbind(port, media.process);
+        }
+        // Its block channel died with the old driver, so it may already have ended by itself.
+        if process_kill(media.process) == 0 {
+            let _ = media_process_exited(media.process, 1_000_000_000);
+        }
+        media.ready = ready;
+        set_mounted(slot, Some(media));
+        media_respawn_after_exit(slot);
+    }
+}
+
+/// Queue a few reads of the virtio disk that nobody will collect. The host's throttle decides how
+/// long they stay in flight.
+#[cfg(feature = "fsd-crash-proof")]
+fn leave_reads_queued() {
+    let control = Handle(STORAGE_CONTROLS[sora::VIRTIO_STORAGE].load(Ordering::Relaxed));
+    let device = Device {
+        ready: drv_blk::MediaReady {
+            block_count: 0,
+            serial: 0,
+            label: None,
+            read_only: true,
+        },
+        control,
+        volume: 1,
+    };
+    if let Some(client) = connect_block_client_with(device, BlockAccess::ReadOnly) {
+        for lba in 0..4 {
+            let request = drv_blk::Request::read(lba, 1).encode();
+            let _ = channel_write(client, request.as_ptr(), request.len());
+        }
+    }
+    let _ = kumo_rt::sleep_ns(500_000_000);
 }
 
 /// `baton [args...]`
@@ -13662,47 +13814,6 @@ fn run_baton(initrd: Handle, argv: &[&[u8]]) -> bool {
         let _ = handle_close(process);
     }
     succeeded
-}
-
-/// Start the driver at `path` and send it `resource` with its `bootstrap` frame. Returns Sora's
-/// end of the driver's channel.
-fn start_virtio_driver(
-    initrd: Handle,
-    path: &str,
-    name: &[u8],
-    resource: Handle,
-    bootstrap: &[u8],
-) -> Option<Handle> {
-    let (control_raw, driver_raw) = channel_create_pair();
-    if control_raw == u64::MAX || driver_raw == u64::MAX {
-        let _ = handle_close(resource);
-        log(b"virtio: control channel unavailable\n");
-        return None;
-    }
-    let control = Handle(control_raw as u32);
-    if channel_write_with_handle(control, bootstrap.as_ptr(), bootstrap.len(), resource)
-        != Errno::Ok.status()
-    {
-        let _ = handle_close(resource);
-        log(b"virtio: driver bootstrap failed\n");
-        return None;
-    }
-    let flags = (ProcessRunFlags::ASYNC | ProcessRunFlags::TRANSFER_ARG2).bits();
-    let mut kept = None;
-    if !run_elf_threads(
-        initrd,
-        path.as_bytes(),
-        0,
-        driver_raw,
-        flags,
-        name,
-        0,
-        Some(&mut kept),
-    ) {
-        let _ = handle_close(control);
-        return None;
-    }
-    Some(control)
 }
 
 /// The work volume's VMO (SH8-b). Sora keeps its own handle, so the volume's bytes outlive the
@@ -14298,12 +14409,12 @@ fn start_redoxfsd(
 /// has created `/sh8c/armed`, kill the mount's redoxfsd while the probe holds open handles, and
 /// let the supervisor bring a replacement up on the same control endpoint. — TEAL
 #[cfg(feature = "fsd-crash-proof")]
-fn fsd_crash_proof(
+fn fsd_probe_armed(
     slot: Slot,
     armed_path: &[u8],
     minimum_size: u64,
     must_be_absent: Option<&[u8]>,
-) {
+) -> bool {
     let attempts = if minimum_size == 0 && must_be_absent.is_none() {
         400
     } else {
@@ -14359,11 +14470,25 @@ fn fsd_crash_proof(
     })();
     if armed != Some(true) {
         log_line(&[b"fsd-crash-proof: FAIL the probe never armed\n"], 1);
-        return;
+        return false;
     }
     log(b"fsd-crash-proof: observed ");
     log(armed_path);
     log(b"\n");
+    true
+}
+
+/// Kill the mount's redoxfsd once [`fsd_probe_armed`], and see a replacement serve.
+#[cfg(feature = "fsd-crash-proof")]
+fn fsd_crash_proof(
+    slot: Slot,
+    armed_path: &[u8],
+    minimum_size: u64,
+    must_be_absent: Option<&[u8]>,
+) {
+    if !fsd_probe_armed(slot, armed_path, minimum_size, must_be_absent) {
+        return;
+    }
     let Some(media) = mounted(slot) else {
         log_line(&[b"fsd-crash-proof: FAIL nothing mounted\n"], 1);
         return;
@@ -14441,9 +14566,11 @@ static MEDIA_GIVEN_UP: [AtomicBool; sora::STORAGE_DEVICES] =
 /// Wait up to `ns` for `process` (watched since it started) to terminate. A deadline of a
 /// microsecond is a non-blocking check: a termination already queued wakes the port first.
 fn media_process_exited(process: Handle, ns: u64) -> bool {
-    let Some(port) = media_port() else {
-        return false;
-    };
+    media_port().is_some_and(|port| process_exited_on(port, process, ns))
+}
+
+/// [`media_process_exited`] for a process bound to `port` since it started.
+fn process_exited_on(port: Handle, process: Handle, ns: u64) -> bool {
     let koid = handle_koid(process);
     let Some(timer) = syscall_handle(timer_create(ns)) else {
         return false;
@@ -14501,6 +14628,9 @@ fn media_supervise(slot: Slot) -> bool {
     let Some(media) = mounted(slot) else {
         return false;
     };
+    if disk_driver_replaced(media) {
+        return mounted(slot).is_some();
+    }
     if media.server_end.0 == 0 || !media_process_exited(media.process, 1_000) {
         return true;
     }
@@ -14510,11 +14640,21 @@ fn media_supervise(slot: Slot) -> bool {
 /// How long a replacement redoxfsd is watched for an exit while it mounts.
 const STARTUP_WINDOW_NS: u64 = 500_000_000;
 
+/// Whether the virtio disk under `media` had lost its driver. Then the disk has been dealt with,
+/// and every volume on it.
+fn disk_driver_replaced(media: Media) -> bool {
+    media.device == sora::VIRTIO_STORAGE && virtio_driver::check(virtio_driver::Device::Disk)
+}
+
 /// The mount's server is known dead: restart it within the budget, or give the mount up.
 fn media_respawn_after_exit(slot: Slot) -> bool {
     let Some(mut media) = mounted(slot) else {
         return false;
     };
+    // The server ends when its disk's driver does, and its own death may be heard of first.
+    if disk_driver_replaced(media) {
+        return mounted(slot).is_some();
+    }
     let _ = handle_close(media.process);
     log(b"redoxfsd: terminated; sessions invalidated, the control endpoint kept\n");
     let mut supervisors = MEDIA_SUPERVISOR.get();

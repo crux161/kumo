@@ -1,4 +1,5 @@
 //J987_r54_001
+//J990_r58_001
 //! amd64: find virtio devices on PCI and hand each to its driver.
 //!
 //! Configuration space is memory-mapped where ACPI's MCFG table says. Sora holds the root
@@ -18,7 +19,7 @@ use kumo_pcie::function::{
 };
 use kumo_rt::{handle_close, resource_create_child, resource_mint_mmio, vmar_map, vmar_unmap};
 use kumo_virtio::pci::{
-    is_block, is_console, is_net, is_vsock, locate, Bootstrap, PciTransport, Window,
+    is_block, is_console, is_net, is_vsock, locate, Bootstrap, Layout, PciTransport, Window,
 };
 use kumo_virtio::{block, device_features, ids, net};
 use niji_loader::acpi::mcfg::{find_segment, EcamWindow};
@@ -159,7 +160,7 @@ pub struct Kind {
 
 /// A writable disk. The boot disk is a read-only virtio device too; it is reset and otherwise
 /// left alone.
-pub const DISK: Kind = Kind {
+pub static DISK: Kind = Kind {
     matches: is_block,
     id: ids::BLOCK,
     irq: x86_msi::FIRST_VECTOR,
@@ -167,7 +168,7 @@ pub const DISK: Kind = Kind {
     missing: b"virtio: no writable block device on PCI bus 0\n",
 };
 
-pub const CONSOLE: Kind = Kind {
+pub static CONSOLE: Kind = Kind {
     matches: is_console,
     id: ids::CONSOLE,
     irq: x86_msi::FIRST_VECTOR + 1,
@@ -175,7 +176,7 @@ pub const CONSOLE: Kind = Kind {
     missing: b"virtio: no console on PCI bus 0\n",
 };
 
-pub const NETWORK: Kind = Kind {
+pub static NETWORK: Kind = Kind {
     matches: is_net,
     id: ids::NETWORK,
     irq: x86_msi::FIRST_VECTOR + 2,
@@ -183,7 +184,7 @@ pub const NETWORK: Kind = Kind {
     missing: b"virtio: no network device on PCI bus 0\n",
 };
 
-pub const SOCKET: Kind = Kind {
+pub static SOCKET: Kind = Kind {
     matches: is_vsock,
     id: ids::SOCKET,
     irq: x86_msi::FIRST_VECTOR + 3,
@@ -191,9 +192,52 @@ pub const SOCKET: Kind = Kind {
     missing: b"virtio: no socket device on PCI bus 0\n",
 };
 
+/// Where a device lives: enough to stop it, and to prepare it again for another driver.
+#[derive(Clone, Copy)]
+pub struct Place {
+    /// The physical address of its configuration page.
+    config: u64,
+    layout: Layout,
+    kind: &'static Kind,
+}
+
+impl Place {
+    /// Reset the device and take bus mastering away. True once the device confirms the reset: it
+    /// then no longer uses the memory its last driver gave it. No driver may be running.
+    pub fn stop(&self, root: Handle) -> bool {
+        let Some(config) = Mapped::new(root, self.config, CONFIG_LEN, CONFIG_VA, true) else {
+            return false;
+        };
+        let len = self.layout.len.into();
+        let stopped =
+            Mapped::new(root, self.layout.base, len, REGISTERS_VA, true).is_some_and(|mapped| {
+                let registers = Registers(mapped);
+                kumo_virtio::reset(&mut PciTransport::new(registers, self.layout, self.kind.id))
+            });
+        let mut io = Config {
+            bus: &config,
+            page: 0,
+        };
+        update_command(&mut io, 0, COMMAND_BUS_MASTER);
+        stopped
+    }
+
+    /// What a new driver of this device is started with, as [`Bus::find`] gave the first.
+    pub fn prepare(&self, root: Handle) -> Option<(Handle, Bootstrap)> {
+        let config = Mapped::new(root, self.config, CONFIG_LEN, CONFIG_VA, true)?;
+        let mut io = Config {
+            bus: &config,
+            page: 0,
+        };
+        let function = Function::read(&mut io).filter(|found| (self.kind.matches)(found))?;
+        prepare(root, &mut io, &function, self.kind).ok()
+    }
+}
+
 /// Bus 0's configuration space, mapped for as long as this lives.
 pub struct Bus {
     root: Handle,
+    base: u64,
     config: Mapped,
 }
 
@@ -207,12 +251,16 @@ impl Bus {
             crate::log(b"virtio: PCI configuration map failed\n");
             return None;
         };
-        Some(Self { root, config })
+        Some(Self {
+            root,
+            base: ecam.base,
+            config,
+        })
     }
 
     /// The first usable modern device of `kind`, routed to its MSI-X vector and ready for its
     /// driver.
-    pub fn find(&self, kind: &Kind) -> Option<(Handle, Bootstrap)> {
+    pub fn find(&self, kind: &'static Kind) -> Option<(Place, Handle, Bootstrap)> {
         for device in 0..DEVICES {
             for function in 0..FUNCTIONS {
                 let mut io = Config {
@@ -228,7 +276,14 @@ impl Bus {
                 };
                 if (kind.matches)(&found) {
                     match prepare(self.root, &mut io, &found, kind) {
-                        Ok(ready) => return Some(ready),
+                        Ok((resource, bootstrap)) => {
+                            let place = Place {
+                                config: self.base + io.page,
+                                layout: bootstrap.layout,
+                                kind,
+                            };
+                            return Some((place, resource, bootstrap));
+                        }
                         Err(reason) => {
                             crate::diag(b"virtio: PCI 00:");
                             crate::diag_hex(u64::from(device));

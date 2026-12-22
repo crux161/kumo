@@ -4,6 +4,7 @@
 //j516
 //j930
 //J987_r54_001
+//J990_r58_001
 //! Pure virtio constants and helpers shared by future transport drivers.
 //! SH8-d (j930): [`blk`] adds the request engine `drv-virtio-blk` drives.
 
@@ -200,6 +201,13 @@ pub const SPLIT_QUEUE_ALIGN: u64 = 4096;
 /// hold its server forever.
 pub const RESET_POLL_LIMIT: usize = 1024;
 
+/// Reset a device. True once it says the reset is complete: from then on it neither reads nor
+/// writes the memory its queues were in, so that memory may be used for something else.
+pub fn reset(io: &mut impl RegisterIo) -> bool {
+    io.write32(mmio::STATUS, 0);
+    (0..RESET_POLL_LIMIT).any(|_| io.read32(mmio::STATUS) == 0)
+}
+
 /// Reset and negotiate the minimal feature set for KUMO's first writable
 /// virtio-MMIO block backend.
 ///
@@ -230,15 +238,7 @@ fn negotiate<IO: RegisterIo>(
     identity: MmioIdentity,
     choose: impl FnOnce(u64) -> Result<u64, Error>,
 ) -> Result<NegotiatedFeatures, Error> {
-    io.write32(mmio::STATUS, 0);
-    let mut reset = false;
-    for _ in 0..RESET_POLL_LIMIT {
-        if io.read32(mmio::STATUS) == 0 {
-            reset = true;
-            break;
-        }
-    }
-    if !reset {
+    if !reset(io) {
         return Err(Error::ResetTimedOut);
     }
 

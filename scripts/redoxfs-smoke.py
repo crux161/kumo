@@ -4,6 +4,7 @@
 #j931
 #j932
 #J966_r33_001
+#J990_r58_001
 """SH8-b: one QEMU boot proving RedoxFS through the VFS (PLAN/008 S5, PLAN/022 SH8).
 
 The autoexec makes the RAM work volume (`workvol`), which Sora mounts at /media/WORK with
@@ -129,6 +130,21 @@ PERSIST = (
         ("redoxfsd: giving up (restart intensity or resources exhausted); /media/DISK unmounted",),
     ),
     persist_case("redoxfs-persist-5", b"media redoxprobe verify\n", ()),
+    # r58 (DESIGN/027 D4): the disk's driver dies, not its filesystem server.
+    persist_case(
+        "redoxfs-persist-6",
+        b"bg media redoxprobe crash\nvirtio-kill disk armed\nwait\n"
+        b"media redoxprobe verify\nmedia redoxprobe verify-crash\nmount\n",
+        (
+            "virtio: drv-virtio-blk died; its device is reset",
+            "virtio: drv-virtio-blk replaced",
+            "virtio-kill: drv-virtio-blk runs again",
+            "REDOXPROBE CRASH PASS",
+            "REDOXPROBE VERIFY PASS",
+            "REDOXPROBE VERIFY-CRASH PASS",
+            "/dev/disk5s1 on /media/DISK type redoxfs (rw)",
+        ),
+    ),
 )
 
 
@@ -304,7 +320,7 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "build/verification/sh8/sh8b")
     parser.add_argument("--timeout", type=float, default=180, help="seconds for the boot")
     parser.add_argument("--crash", action="store_true", help="SH8-c: kill redoxfsd under a live client")
-    parser.add_argument("--persist", action="store_true", help="SH8-d: four boots on one virtio disk")
+    parser.add_argument("--persist", action="store_true", help="SH8-d: six boots on one virtio disk")
     args = parser.parse_args()
 
     # J966_r33_001: no POST allowance any more; the kernel holds POST until Sora serves.

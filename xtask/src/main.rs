@@ -4,6 +4,7 @@
 //J973_r39_001
 //J987_r54_001
 //J988_r56_001
+//J990_r58_001
 
 use std::env;
 use std::fmt;
@@ -1991,19 +1992,21 @@ fn build_x86_hello_image(root: &Path) -> Result<Vec<u8>, String> {
 /// build.rs. The x86 initrds carry it as `bin/sora`; the first-light harness still only runs
 /// `bin/hello` until U2 starts Sora.
 fn build_x86_sora_image(root: &Path) -> Result<Vec<u8>, String> {
-    run_cargo(
-        root,
-        &[
-            "build",
-            "-p",
-            "sora",
-            "--bin",
-            "sora",
-            "--target",
-            "x86_64-unknown-none",
-            "--release",
-        ],
-    )?;
+    let mut args = vec![
+        "build",
+        "-p",
+        "sora",
+        "--bin",
+        "sora",
+        "--target",
+        "x86_64-unknown-none",
+        "--release",
+    ];
+    // As on arm64: the proof image carries the probe and the crash words together.
+    if redoxprobe_wanted()? {
+        args.extend(["--features", "fsd-crash-proof"]);
+    }
+    run_cargo(root, &args)?;
     let source_path = root.join("target/x86_64-unknown-none/release").join("sora");
     let bytes =
         fs::read(&source_path).map_err(|err| format!("read {}: {err}", source_path.display()))?;

@@ -1,10 +1,12 @@
 //J987_r54_001
+//J990_r58_001
 #![no_std]
 #![no_main]
 //! `drv-virtio-net`: a KNF1 frame provider (DESIGN/026 section 3) over a virtio PCI network device.
 //!
 //! The bootstrap channel first delivers one [`kumo_virtio::pci::Bootstrap`] frame with a Resource
-//! bounded to the device's register pages and one interrupt vector. After that it is Sora's admin
+//! bounded to the device's register pages and one interrupt vector, then a [`DmaGrant`] with
+//! the memory it shares with the device. After that it is Sora's admin
 //! channel: each `F` message carries the provider end of a frame channel to one netstack instance,
 //! and replaces the one before it.
 //!
@@ -18,11 +20,11 @@ use kumo_netstack::provider::Provider;
 use kumo_rt::{
     channel_read_with_handle, channel_try_read_with_handle, channel_write, handle_close,
     handle_koid, interrupt_complete, interrupt_create, interrupt_wait, port_bind, port_create,
-    port_unbind, port_wait, resource_mint_mmio, vmar_map, vmo_create_contiguous,
+    port_unbind, port_wait, resource_mint_mmio, vmar_map,
 };
 use kumo_virtio::blk::acknowledge_interrupt;
 use kumo_virtio::ids;
-use kumo_virtio::mapped::{Dma, PciWindow};
+use kumo_virtio::mapped::{Dma, DmaGrant, PciWindow};
 use kumo_virtio::net::{region_len, Net, Received, FRAME_MAX, TRANSMIT_BUFFERS};
 use kumo_virtio::pci::{Bootstrap, PciTransport};
 
@@ -145,10 +147,15 @@ extern "C" fn main(_arg0: u64, bootstrap: u64) -> ! {
     let Ok(len) = region_len() else {
         fail(b"drv-virtio-net: bad region layout\n");
     };
-    let (dma, phys) = vmo_create_contiguous(len as u64);
-    if !valid(dma).is_some_and(|dma| map(dma, DMA_VA, len as u64, VmarFlags(0))) {
+    let mut frame = [0u8; DmaGrant::LEN];
+    let (n, dma) = channel_read_with_handle(admin, frame.as_mut_ptr(), frame.len());
+    let Some(DmaGrant { phys, .. }) = frame
+        .get(..n)
+        .and_then(|frame| DmaGrant::decode(frame, len))
+        .filter(|grant| valid(dma).is_some_and(|dma| map(dma, DMA_VA, grant.len, VmarFlags(0))))
+    else {
         fail(b"drv-virtio-net: no DMA memory\n");
-    }
+    };
     // SAFETY: both ranges were just mapped, for this process's whole life, and are used only
     // through these two values; `decode` checked the layout against the window.
     let (registers, mut mem) =

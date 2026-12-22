@@ -3,6 +3,7 @@
 #j929
 #j930
 #J987_r54_001
+#J990_r58_001
 
 [package]
 name = "sora"
@@ -59,5 +60,6 @@ doctest = false
 [features]
 nvme-write-proof = []
 netstack-restart-proof = []
-# j929 (SH8-c): the `fsd-crash-proof` word, for the redoxfs-smoke --crash image only.
+# j929 (SH8-c): the `fsd-crash-proof` and `virtio-kill` words, for images built with
+# KUMO_REDOXPROBE=1 only.
 fsd-crash-proof = []

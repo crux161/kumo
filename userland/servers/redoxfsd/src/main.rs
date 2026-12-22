@@ -3,6 +3,7 @@
 //j928
 //j929
 //j930
+//J990_r58_001
 //! The resident `redoxfsd`: the tested handler in this crate's library over a `drv-blk`
 //! volume channel, serving `kumo-vfs` sessions exactly as fatfs's mount-scoped server does
 //! (SH8-b).
@@ -121,12 +122,27 @@ impl ChannelBlocks {
     }
 }
 
+/// The disk's driver is gone, and this channel to it does not come back. End here instead of
+/// answering every client with an I/O error: they reconnect to the server Sora starts on the new
+/// driver, as after any crash of this one.
+fn disk_gone() -> ! {
+    log_notice(b"redoxfsd: the disk's driver is gone; ending\n");
+    kumo_rt::process_exit(0)
+}
+
 impl BlockTransport for ChannelBlocks {
     fn exchange(&mut self, request: &[u8], reply: &mut [u8]) -> Option<usize> {
-        if channel_write(self.channel, request.as_ptr(), request.len()) != 0 {
+        let sent = channel_write(self.channel, request.as_ptr(), request.len());
+        if sent == kumo_abi::Errno::PeerClosed.status() {
+            disk_gone();
+        }
+        if sent != 0 {
             return None;
         }
         let n = channel_read(self.channel, reply.as_mut_ptr(), reply.len());
+        if n == 0 {
+            disk_gone();
+        }
         (n != 0 && n != u64::MAX && n <= reply.len() as u64).then_some(n as usize)
     }
 

@@ -1,4 +1,5 @@
 //J987_r54_001
+//J990_r58_001
 //! Modern virtio over PCI (virtio 1.2 §4.1), behind the same [`RegisterIo`] the MMIO transport
 //! uses: [`PciTransport`] answers virtio-mmio register offsets from the PCI structures, so feature
 //! negotiation, queue activation and the block engine are shared unchanged.
@@ -6,7 +7,7 @@
 //! [`locate`] turns a function's capabilities into the one page range a driver needs. Whoever owns
 //! configuration space maps nothing else for it; the MSI-X table in particular stays out of reach.
 
-use crate::{device_status, ids, mmio, RegisterIo, RESET_POLL_LIMIT};
+use crate::{device_status, ids, mmio, RegisterIo};
 use kumo_pcie::endpoint::ConfigRead;
 use kumo_pcie::function::{Function, Msix};
 
@@ -271,22 +272,14 @@ impl<W: Window> PciTransport<W> {
     /// The features the device offers. Resets it before and after: this is for choosing a device,
     /// before any driver owns it.
     pub fn offered_features(&mut self) -> Option<u64> {
-        self.reset()?;
+        crate::reset(self).then_some(())?;
         self.write32(mmio::STATUS, device_status::ACKNOWLEDGE);
         self.write32(
             mmio::STATUS,
             device_status::ACKNOWLEDGE | device_status::DRIVER,
         );
         let features = crate::read_device_features(self);
-        self.reset()?;
-        Some(features)
-    }
-
-    fn reset(&mut self) -> Option<()> {
-        self.write32(mmio::STATUS, 0);
-        (0..RESET_POLL_LIMIT)
-            .any(|_| self.read32(mmio::STATUS) == 0)
-            .then_some(())
+        crate::reset(self).then_some(features)
     }
 
     fn enable_queue(&mut self) {

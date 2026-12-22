@@ -2,6 +2,7 @@
 #![no_main]
 //j930
 //J987_r54_001
+//J990_r58_001
 //! `drv-virtio-blk`: a virtio-blk disk over modern virtio-mmio (SH8-d, PLAN/008 S3) or virtio
 //! PCI, served like any offered volume.
 //!
@@ -9,9 +10,9 @@
 //! a Resource bounded to the transport's MMIO page and its one interrupt line. The driver mints
 //! both itself (the slot sits at `offset` inside the page). For a PCI function the frame is
 //! [`kumo_virtio::pci::Bootstrap`]: the register pages Sora located and the MSI-X vector it
-//! programmed. The channel then becomes the storage control channel. The driver announces the disk
-//! (`MediaReady`, label `DISK`) and serves every client Sora connects, with the access Sora
-//! fixed for it.
+//! programmed. A [`DmaGrant`] follows with the memory the driver shares with the disk. The channel
+//! then becomes the storage control channel. The driver announces the disk (`MediaReady`, label
+//! `DISK`) and serves every client Sora connects, with the access Sora fixed for it.
 //!
 //! One request is in flight at a time, completed by the interrupt; nothing polls, because a
 //! polling child starves Sora. A disk without `VIRTIO_BLK_F_FLUSH` cannot keep a write barrier,
@@ -21,12 +22,12 @@ use kumo_abi::{Handle, VmarFlags};
 use kumo_rt::{
     channel_read_with_handle, channel_write, handle_close, handle_koid, interrupt_complete,
     interrupt_create, interrupt_wait, port_bind, port_create, port_unbind, port_wait,
-    resource_mint_mmio, vmar_map, vmo_create_contiguous,
+    resource_mint_mmio, vmar_map,
 };
 use kumo_virtio::blk::{
     acknowledge_interrupt, read_capacity, BlockQueue, Op, Outcome, RegionLayout, QUEUE_SIZE,
 };
-use kumo_virtio::mapped::{Dma, PciWindow};
+use kumo_virtio::mapped::{Dma, DmaGrant, MmioRegisters, PciWindow};
 use kumo_virtio::pci::{Bootstrap, PciTransport};
 use kumo_virtio::{
     activate_block_queue, ids, negotiate_writable_block, RegisterIo, SplitQueueMemory,
@@ -50,22 +51,8 @@ const MAX_CLIENTS: usize = 4;
 const SERIAL: u32 = u32::from_le_bytes(*b"VIRT");
 const LABEL: [u8; 11] = *b"DISK       ";
 
-struct Mmio(u64);
-
-impl RegisterIo for Mmio {
-    fn read32(&mut self, offset: u32) -> u32 {
-        // SAFETY: `self.0` maps the transport's registers (Device memory) for this process.
-        unsafe { ((self.0 + u64::from(offset)) as *const u32).read_volatile() }
-    }
-
-    fn write32(&mut self, offset: u32, value: u32) {
-        // SAFETY: as `read32`.
-        unsafe { ((self.0 + u64::from(offset)) as *mut u32).write_volatile(value) }
-    }
-}
-
 enum Transport {
-    Mmio(Mmio),
+    Mmio(MmioRegisters),
     Pci(PciTransport<PciWindow>),
 }
 
@@ -369,7 +356,8 @@ extern "C" fn main(
             boot.layout,
             ids::BLOCK,
         )),
-        None => Transport::Mmio(Mmio(MMIO_VA + u64::from(offset))),
+        // SAFETY: the transport's page was just mapped here, and `offset` lies in it.
+        None => Transport::Mmio(unsafe { MmioRegisters::new(MMIO_VA + u64::from(offset)) }),
     };
     let negotiated = match negotiate_writable_block(&mut io) {
         Ok(negotiated) => negotiated,
@@ -378,8 +366,13 @@ extern "C" fn main(
     let Ok(layout) = RegionLayout::new() else {
         fail(b"drv-virtio-blk: bad region layout\n");
     };
-    let (dma_raw, phys) = vmo_create_contiguous(layout.total_len as u64);
-    let Some(dma) = valid(dma_raw) else {
+    let mut msg = [0u8; DmaGrant::LEN];
+    let (n, dma_raw) = channel_read_with_handle(control, msg.as_mut_ptr(), msg.len());
+    let (Some(dma), Some(DmaGrant { phys, .. })) = (
+        valid(dma_raw),
+        msg.get(..n)
+            .and_then(|msg| DmaGrant::decode(msg, layout.total_len)),
+    ) else {
         fail(b"drv-virtio-blk: no contiguous DMA memory\n");
     };
     if vmar_map(

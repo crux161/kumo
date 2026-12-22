@@ -1,11 +1,13 @@
 //J987_r54_001
+//J990_r58_001
 #![no_std]
 #![no_main]
 //! `drv-virtio-vsock`: carries one stream of bytes at a time between a program in KUMO and the
 //! host's Baton service, over a virtio PCI socket device.
 //!
 //! The bootstrap channel first delivers one [`kumo_virtio::pci::Bootstrap`] frame with a Resource
-//! bounded to the device's register pages and one interrupt vector. After that it is Sora's admin
+//! bounded to the device's register pages and one interrupt vector, then a [`DmaGrant`] with
+//! the memory it shares with the device. After that it is Sora's admin
 //! channel: each `S` message carries the driver's end of a channel for one program. The driver
 //! opens a fresh connection for it, ending the one before, and each side closing ends the other.
 //! Where connections go is fixed here, so holding such a channel means talking to Baton and
@@ -19,11 +21,10 @@ use kumo_rt::{
     channel_read_with_handle, channel_try_read_with_handle, channel_try_write, clock_get,
     handle_close, handle_koid, interrupt_complete, interrupt_create, interrupt_wait, port_bind,
     port_create, port_unbind, port_wait, resource_mint_mmio, timer_create, vmar_map,
-    vmo_create_contiguous,
 };
 use kumo_virtio::blk::acknowledge_interrupt;
 use kumo_virtio::ids;
-use kumo_virtio::mapped::{Dma, PciWindow};
+use kumo_virtio::mapped::{Dma, DmaGrant, PciWindow};
 use kumo_virtio::pci::{Bootstrap, PciTransport};
 use kumo_virtio::vsock::{region_len, Incoming, Vsock, PAYLOAD};
 
@@ -140,10 +141,15 @@ extern "C" fn main(_arg0: u64, bootstrap: u64) -> ! {
     let Ok(len) = region_len() else {
         fail(b"drv-virtio-vsock: bad region layout\n");
     };
-    let (dma, phys) = vmo_create_contiguous(len as u64);
-    if !valid(dma).is_some_and(|dma| map(dma, DMA_VA, len as u64, VmarFlags(0))) {
+    let mut frame = [0u8; DmaGrant::LEN];
+    let (n, dma) = channel_read_with_handle(admin, frame.as_mut_ptr(), frame.len());
+    let Some(DmaGrant { phys, .. }) = frame
+        .get(..n)
+        .and_then(|frame| DmaGrant::decode(frame, len))
+        .filter(|grant| valid(dma).is_some_and(|dma| map(dma, DMA_VA, grant.len, VmarFlags(0))))
+    else {
         fail(b"drv-virtio-vsock: no DMA memory\n");
-    }
+    };
     // SAFETY: both ranges were just mapped, for this process's whole life, and are used only
     // through these two values; `decode` checked the layout against the window.
     let (registers, mut mem) =
