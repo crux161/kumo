@@ -3030,7 +3030,9 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
             if report.done
                 && report.segments >= 2
                 && report.bootstrap != 0
-                && report.syscalls == 4
+                // Startup drains the bootstrap (read to EOF, close), then J975 (5dbce79b) caches
+                // the process koid; the program writes once and exits: five calls in all.
+                && report.syscalls == 5
                 && report.wrote == X86_HELLO_LEN
                 && report.exit_code == 0
                 && report.switches == 2
