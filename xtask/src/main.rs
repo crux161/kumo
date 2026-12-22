@@ -2045,7 +2045,7 @@ fn build_x86_user_bin(root: &Path, package: &str) -> Result<Vec<u8>, String> {
 /// The AMD64 boot initrd: the first-light program, the supervisor and (j913, U3a) the
 /// architecture-neutral services Sora starts — svc-health, ttyd, drv-blk + fatfs over a FAT32
 /// image, identityd and its files, the Lua REPL and the small tools; and the VirtIO drivers with
-/// what they serve (redoxfsd, netstack, netprobe). Board drivers (Mali, xHCI, NVMe, I2C-HID,
+/// what they serve (redoxfsd, netstack, netprobe, baton). Board drivers (Mali, xHCI, NVMe, I2C-HID,
 /// thermal, PL011, AX88), the graphics clients, relibc/std programs and the Linux persona stay
 /// arm64-only for now.
 fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
@@ -2057,6 +2057,8 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
     let drv_virtio_blk = build_x86_user_bin(root, "drv-virtio-blk")?;
     let drv_virtio_console = build_x86_user_bin(root, "drv-virtio-console")?;
     let drv_virtio_net = build_x86_user_bin(root, "drv-virtio-net")?;
+    let drv_virtio_vsock = build_x86_user_bin(root, "drv-virtio-vsock")?;
+    let baton = build_x86_user_bin(root, "baton")?;
     let netstack = build_x86_user_bin(root, "netstack")?;
     let netprobe = build_x86_user_bin(root, "netprobe")?;
     let fatfs = build_x86_user_bin(root, "fatfs")?;
@@ -2088,6 +2090,8 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
             drv_virtio_console.as_slice(),
         ),
         (kumo_abi::DRV_VIRTIO_NET_PATH, drv_virtio_net.as_slice()),
+        (kumo_abi::DRV_VIRTIO_VSOCK_PATH, drv_virtio_vsock.as_slice()),
+        (kumo_abi::BATON_PATH, baton.as_slice()),
         (kumo_abi::initrd::NETSTACK_PATH, netstack.as_slice()),
         (kumo_abi::initrd::NETPROBE_PATH, netprobe.as_slice()),
         (FATFS_PATH, fatfs.as_slice()),

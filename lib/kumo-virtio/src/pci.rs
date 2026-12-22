@@ -46,6 +46,11 @@ pub fn is_net(function: &Function) -> bool {
     is_device(function, ids::NETWORK, ids::TRANSITIONAL_NETWORK)
 }
 
+/// Whether a function is a virtio socket device, by either ID it can carry.
+pub fn is_vsock(function: &Function) -> bool {
+    is_device(function, ids::SOCKET, ids::TRANSITIONAL_SOCKET)
+}
+
 fn is_device(function: &Function, modern: u32, transitional: u32) -> bool {
     function.endpoint
         && function.vendor == VENDOR
@@ -248,8 +253,8 @@ pub struct PciTransport<W> {
     notify: [Option<u32>; MAX_QUEUES],
 }
 
-/// The most queues a driver here uses: a console's receive and transmit queues.
-const MAX_QUEUES: usize = 2;
+/// The most queues a driver here uses: a socket device's receive, transmit and event queues.
+const MAX_QUEUES: usize = 3;
 
 impl<W: Window> PciTransport<W> {
     pub fn new(window: W, layout: Layout, device_id: u32) -> Self {

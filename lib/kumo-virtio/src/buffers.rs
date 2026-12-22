@@ -205,7 +205,7 @@ pub(crate) mod fake {
         used: u16,
     }
 
-    /// A device with a receive and a transmit queue that works on its queues only when told to, as a host thread does.
+    /// A device with a receive, a transmit and an event queue that works on its queues only when told to, as a host thread does.
     pub struct Device {
         ram: Ram,
         pub id: u32,
@@ -217,7 +217,7 @@ pub(crate) mod fake {
         pub accepted: [u32; 2],
         driver_sel: u32,
         queue: usize,
-        rings: [Ring; 2],
+        rings: [Ring; 3],
         pub notified: Vec<u32>,
     }
 
@@ -285,13 +285,22 @@ pub(crate) mod fake {
 
         /// Fill one receive buffer with `message`; false when the guest left none.
         pub fn deliver(&mut self, message: &[u8]) -> bool {
-            let Some((head, at, len, flags)) = self.pop(0) else {
+            self.fill(0, message)
+        }
+
+        /// Report something on the event queue.
+        pub fn event(&mut self, message: &[u8]) {
+            assert!(self.fill(2, message));
+        }
+
+        fn fill(&mut self, queue: usize, message: &[u8]) -> bool {
+            let Some((head, at, len, flags)) = self.pop(queue) else {
                 return false;
             };
             assert_eq!(flags, split_ring::DESC_F_WRITE);
             assert!(message.len() <= len);
             self.ram.borrow_mut()[at..at + message.len()].copy_from_slice(message);
-            self.complete(0, u32::from(head), message.len() as u32);
+            self.complete(queue, u32::from(head), message.len() as u32);
             true
         }
 

@@ -1,0 +1,23 @@
+[package]
+name = "drv-virtio-vsock"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+# The virtio socket device. The queue and stream logic lives (and is host-tested) in
+# kumo-virtio::vsock; this binary is the syscall boundary.
+[[bin]]
+name = "drv-virtio-vsock"
+path = "src/main.rs"
+test = false
+bench = false
+doctest = false
+
+[dependencies]
+baton = { path = "../../baton" }
+kumo-virtio = { path = "../../../lib/kumo-virtio" }
+
+[target.'cfg(any(target_arch = "aarch64", target_os = "none"))'.dependencies]
+kumo-rt = { path = "../../kumo-rt" }
+kumo-abi = { path = "../../../lib/kumo-abi" }

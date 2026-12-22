@@ -1,0 +1,23 @@
+[package]
+name = "baton"
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+# The client of Baton, the protocol between KUMO and the host under it. The library is the
+# host-tested codec; the program is the syscall boundary.
+[lib]
+test = true
+doctest = false
+
+[[bin]]
+name = "baton"
+path = "src/main.rs"
+test = false
+bench = false
+doctest = false
+
+[target.'cfg(any(target_arch = "aarch64", target_os = "none"))'.dependencies]
+kumo-rt = { path = "../kumo-rt" }
+kumo-abi.workspace = true

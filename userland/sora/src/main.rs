@@ -2694,6 +2694,8 @@ const WIRE_PREFIX: u8 = 24;
 /// Sora's end of the frame-provider admin channel (usb0's driver, or on amd64 the virtio network
 /// driver); 0 when absent.
 static FRAME_ADMIN: AtomicU32 = AtomicU32::new(0);
+/// Sora's end of the virtio socket driver's admin channel; 0 when absent.
+static STREAM_ADMIN: AtomicU32 = AtomicU32::new(0);
 /// Sora's ends of the drivers' storage control channels, one per storage slot
 /// (`sora::StorageTransport`: usb0, usb1, host2, then NVMe since J803); 0 = none.
 static STORAGE_CONTROLS: [AtomicU32; sora::STORAGE_DEVICES] =
@@ -8080,6 +8082,10 @@ fn eval_command(
         } else {
             run_program_granted(initrd, &cmd.args, true);
         }
+    } else if cmd.name == "baton" {
+        // baton [caps|net|check]: the client of the host's Baton service, with one connection
+        // to it. This word is the only way a program gets one.
+        baton_command(initrd, &cmd.args);
     } else if cmd.name == "smart" {
         if cmd.args.is_empty() {
             smart_status();
@@ -13457,6 +13463,18 @@ fn spawn_virtio_disk(initrd: Handle) {
                     log(b"virtio: PCI network device; drv-virtio-net serves frames\n");
                 }
             }
+            if let Some((resource, bootstrap)) = bus.find(&virtio_pci::SOCKET) {
+                if let Some(admin) = start_virtio_driver(
+                    initrd,
+                    kumo_abi::DRV_VIRTIO_VSOCK_PATH,
+                    b"drv-virtio-vsock",
+                    resource,
+                    &bootstrap.encode(),
+                ) {
+                    STREAM_ADMIN.store(admin.0, Ordering::Relaxed);
+                    log(b"virtio: PCI socket device; drv-virtio-vsock reaches the host\n");
+                }
+            }
         }
     }
     let Some(window) = board().and_then(|board| board.spec().virtio_mmio) else {
@@ -13529,6 +13547,51 @@ fn start_virtio_disk(initrd: Handle, resource: Handle, bootstrap: &[u8]) -> bool
     };
     STORAGE_CONTROLS[sora::VIRTIO_STORAGE].store(control.0, Ordering::Relaxed);
     true
+}
+
+/// `baton [args...]`: run the Baton client with a fresh connection to the host as its cap0.
+fn baton_command(initrd: Handle, args: &[alloc::string::String]) {
+    let admin = Handle(STREAM_ADMIN.load(Ordering::Relaxed));
+    if admin.0 == 0 {
+        log(b"baton: no channel to a host on this machine\n");
+        fail_status(1);
+        return;
+    }
+    let (ours, theirs) = channel_create_pair();
+    let (Some(client), Some(driver)) = (syscall_handle(ours), syscall_handle(theirs)) else {
+        log(b"baton: channel unavailable\n");
+        fail_status(1);
+        return;
+    };
+    if channel_write_with_handle(admin, b"S".as_ptr(), 1, driver) != Errno::Ok.status() {
+        let _ = handle_close(driver);
+        let _ = handle_close(client);
+        log(b"baton: drv-virtio-vsock is gone\n");
+        fail_status(1);
+        return;
+    }
+    let mut slots: [&[u8]; MAX_ARGV] = [b""; MAX_ARGV];
+    slots[0] = b"baton";
+    let mut count = 1;
+    for arg in args.iter().take(MAX_ARGV - 1) {
+        slots[count] = arg.as_bytes();
+        count += 1;
+    }
+    CAP0_OVERRIDE.store(client.0, Ordering::Relaxed);
+    run_with_startup_input(
+        initrd,
+        kumo_abi::BATON_PATH.as_bytes(),
+        b"baton",
+        Some(&slots[..count]),
+        true,
+        FsGrant::None,
+        false,
+        false,
+        StdinMode::None,
+        false,
+    );
+    CAP0_OVERRIDE.store(0, Ordering::Relaxed);
+    let _ = handle_close(client);
 }
 
 /// Start the driver at `path` and send it `resource` with its `bootstrap` frame. Returns Sora's
@@ -14953,13 +15016,20 @@ fn run_with_startup_input_full(
         Some(pairs) => env_transfer_handle(pairs),
         None => 0,
     };
-    let cap0_override = Handle(CAP0_OVERRIDE.load(Ordering::Relaxed));
-    let initrd_child_raw = if grant_initrd && cap0_override.0 != 0 {
+    // Taken, not read: no other program that starts while this one runs may get it.
+    let cap0_override = if grant_initrd {
+        Handle(CAP0_OVERRIDE.swap(0, Ordering::Relaxed))
+    } else {
+        Handle(0)
+    };
+    let initrd_child_raw = if cap0_override.0 != 0 {
         // `payload fetch`: the child's cap0 is the writable payload VMO, not the initrd.
-        handle_duplicate(
-            cap0_override,
-            Rights::READ | Rights::WRITE | Rights::TRANSFER,
-        )
+        // `baton`: it is the channel to the host, which the child also waits on.
+        let rights = Rights::READ | Rights::WRITE | Rights::TRANSFER;
+        match handle_duplicate(cap0_override, rights | Rights::WAIT) {
+            u64::MAX => handle_duplicate(cap0_override, rights), // a VMO has nothing to wait for
+            copy => copy,
+        }
     } else if grant_initrd {
         handle_duplicate(initrd, Rights::READ | Rights::TRANSFER)
     } else {

@@ -13,6 +13,7 @@ pub mod console;
 pub mod mapped;
 pub mod net;
 pub mod pci;
+pub mod vsock;
 
 pub mod mmio {
     pub const MAGIC: u32 = 0x7472_6976;
@@ -53,9 +54,11 @@ pub mod ids {
     pub const NETWORK: u32 = 1;
     pub const BLOCK: u32 = 2;
     pub const CONSOLE: u32 = 3;
+    pub const SOCKET: u32 = 19;
     pub const TRANSITIONAL_NETWORK: u32 = 0x1000;
     pub const TRANSITIONAL_BLOCK: u32 = 0x1001;
     pub const TRANSITIONAL_CONSOLE: u32 = 0x1003;
+    pub const TRANSITIONAL_SOCKET: u32 = 0x1012;
 }
 
 pub mod block {
@@ -142,6 +145,8 @@ pub enum Error {
     DriverRejected,
     /// A network device without a usable address of its own.
     MissingMac,
+    /// A socket device without an address a guest can have.
+    MissingCid,
     /// The device used a buffer it was not given.
     UsedRingInvalid,
 }

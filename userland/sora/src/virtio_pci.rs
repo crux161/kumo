@@ -16,7 +16,9 @@ use kumo_pcie::function::{
     COMMAND_MEMORY, CONFIG_LEN, DEVICES, FUNCTIONS,
 };
 use kumo_rt::{handle_close, resource_create_child, resource_mint_mmio, vmar_map, vmar_unmap};
-use kumo_virtio::pci::{is_block, is_console, is_net, locate, Bootstrap, PciTransport, Window};
+use kumo_virtio::pci::{
+    is_block, is_console, is_net, is_vsock, locate, Bootstrap, PciTransport, Window,
+};
 use kumo_virtio::{block, device_features, ids, net};
 use niji_loader::acpi::mcfg::{find_segment, EcamWindow};
 use niji_loader::acpi::{RootTable, Rsdp, SdtHeader, RSDP_V2_MIN_LEN, SDT_HEADER_LEN};
@@ -178,6 +180,14 @@ pub const NETWORK: Kind = Kind {
     irq: x86_msi::FIRST_VECTOR + 2,
     refuse: |features| (features & net::FEATURE_MAC == 0).then_some(b"no address of its own"),
     missing: b"virtio: no network device on PCI bus 0\n",
+};
+
+pub const SOCKET: Kind = Kind {
+    matches: is_vsock,
+    id: ids::SOCKET,
+    irq: x86_msi::FIRST_VECTOR + 3,
+    refuse: |_| None,
+    missing: b"virtio: no socket device on PCI bus 0\n",
 };
 
 /// Bus 0's configuration space, mapped for as long as this lives.

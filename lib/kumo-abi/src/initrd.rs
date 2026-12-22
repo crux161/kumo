@@ -49,6 +49,10 @@ pub const DRV_VIRTIO_BLK_PATH: &str = "bin/drv-virtio-blk";
 pub const DRV_VIRTIO_CONSOLE_PATH: &str = "bin/drv-virtio-console";
 /// The virtio network driver, a frame provider for netstack.
 pub const DRV_VIRTIO_NET_PATH: &str = "bin/drv-virtio-net";
+/// The virtio socket driver, which carries a program's bytes to the host's Baton service.
+pub const DRV_VIRTIO_VSOCK_PATH: &str = "bin/drv-virtio-vsock";
+/// The Baton client, launched by Sora's `baton` word with a stream from that driver.
+pub const BATON_PATH: &str = "bin/baton";
 pub const FAT32_IMG_PATH: &str = "bin/fat32.img";
 /// The identity service (PLAN/012): handed `/etc/passwd`, `/etc/group` and `/etc/shadow` as one
 /// read-only bundle, it answers `verify` and `lookup` and is the only process that checks a
