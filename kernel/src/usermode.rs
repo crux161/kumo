@@ -1696,6 +1696,9 @@ fn teardown_process_and_signal(koid: KoId) {
                 .engine
                 .process_by_koid(koid)
                 .and_then(|proc| proc.ttbr0.map(|root| (root, proc.user_stack())))
+                // A record that stays may be torn down again. AArch64 notices by the ASID;
+                // AMD64 cannot, so there such a process keeps its tables.
+                .filter(|_| clear_slot || cfg!(feature = "arch_aarch64"))
             {
                 crate::mm::retire_user_aspace(root, user_stack);
             }
