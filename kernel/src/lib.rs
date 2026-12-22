@@ -1833,7 +1833,9 @@ pub fn x86_first_light_bootinfo(boot: *const BootInfo, kernel_stack_top: u64) ->
 /// loader's pool, still identity-mapped; bounded and read byte-wise as the console-level copy is.
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 fn x86_cmdline_has_word(boot: &BootInfo, wanted: &[u8]) -> bool {
-    if boot.cmdline.ptr == 0 || !(1..=kumo_abi::boot::CMDLINE_MAX as u64).contains(&boot.cmdline.len) {
+    if boot.cmdline.ptr == 0
+        || !(1..=kumo_abi::boot::CMDLINE_MAX as u64).contains(&boot.cmdline.len)
+    {
         return false;
     }
     let mut line = [0u8; kumo_abi::boot::CMDLINE_MAX];
@@ -1842,7 +1844,9 @@ fn x86_cmdline_has_word(boot: &BootInfo, wanted: &[u8]) -> bool {
         // SAFETY: the loader wrote `len` bytes there, bounded above.
         *slot = unsafe { core::ptr::read_volatile((boot.cmdline.ptr as *const u8).add(i)) };
     }
-    line[..len].split(|b| b.is_ascii_whitespace()).any(|word| word == wanted)
+    line[..len]
+        .split(|b| b.is_ascii_whitespace())
+        .any(|word| word == wanted)
 }
 
 /// Whether the boot command line asked the x86 userland to stay up (`kumo.serve`). Read early,
@@ -2520,6 +2524,23 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
             kumo_hal::active::halt();
         }
     };
+
+    let power = kumo_hal::active::discover_acpi_power(acpi_root, paging.mapped_bytes);
+    kumo_hal::active::set_acpi_power(power);
+    match power.soft_off {
+        Some(off) => klog!(
+            "ACPI POWER         Check     S5 type {} at {:#x}  reset {:x?}   OK\n",
+            off.types[0],
+            off.ports[0],
+            power.reset
+        ),
+        // Not fatal: the machine then halts where it would have switched off.
+        None => klog_at!(
+            kmsg::WARNING,
+            "ACPI POWER         Check     no soft-off; reset {:x?}   SKIP\n",
+            power.reset
+        ),
+    }
 
     match madt.legacy_timer_route {
         Some(route) => {
@@ -3224,7 +3245,10 @@ fn x86_serve_loop(boot: &BootInfo) -> ! {
         user_thread::pump_idle_floor();
         kumo_hal::active::wait_for_interrupt_unless(user_thread::idle_floor_has_work);
     }
-    klog_at!(kmsg::ERR, "x86_64 MUREX userland ended: Sora exited; HALTING.\n");
+    klog_at!(
+        kmsg::ERR,
+        "x86_64 MUREX userland ended: Sora exited; HALTING.\n"
+    );
     kumo_hal::active::halt()
 }
 

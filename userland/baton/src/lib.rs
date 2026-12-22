@@ -10,6 +10,9 @@ pub const HEADER_LEN: usize = 16;
 pub const FRAME_MAX: usize = 4096;
 pub const BODY_MAX: usize = FRAME_MAX - HEADER_LEN;
 const LENGTH_LEN: usize = 4;
+/// The program's last message on its output if it succeeded. Sora does not get the exit code of
+/// a child that had to wait, and must not take a refusal for a yes.
+pub const SUCCEEDED: [u8; 1] = [6];
 const REPLY: u16 = 1;
 
 pub mod op {
@@ -27,6 +30,29 @@ pub mod status {
     pub const BAD_FRAME: u16 = 3;
     pub const BAD_REQUEST: u16 = 4;
     pub const UNAVAILABLE: u16 = 5;
+    pub const BUSY: u16 = 6;
+    pub const NOT_PREPARED: u16 = 7;
+}
+
+/// A step of a PowerOff or a Reboot. All steps of one carry the same ID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Step {
+    /// Ask whether the host will do it.
+    Prepare = 1,
+    /// Everything is flushed: the host may act, and will.
+    Commit = 2,
+    Cancel = 3,
+}
+
+impl Step {
+    pub const fn encode(self) -> [u8; 4] {
+        [self as u8, 0, 0, 0]
+    }
+}
+
+/// How long the host now waits, in milliseconds: the reply to a step.
+pub fn time_limit(body: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(body.try_into().ok()?))
 }
 
 /// The fields of a frame's header after its length.
@@ -264,6 +290,50 @@ mod tests {
         ] {
             assert_eq!(reply(name).0.status, status, "{name}");
         }
+    }
+
+    #[test]
+    fn transitions_match_the_vectors() {
+        let (off, reboot) = (op::POWER_OFF, op::REBOOT);
+        for (name, op, id, step, status, limit) in [
+            ("prepare", off, 21, Step::Prepare, status::OK, Some(30_000)),
+            ("cancel", off, 21, Step::Cancel, status::OK, Some(0)),
+            (
+                "commit-reboot",
+                reboot,
+                23,
+                Step::Commit,
+                status::OK,
+                Some(15_000),
+            ),
+            (
+                "commit-cancelled",
+                off,
+                21,
+                Step::Commit,
+                status::NOT_PREPARED,
+                None,
+            ),
+            (
+                "other-operation",
+                reboot,
+                21,
+                Step::Prepare,
+                status::BUSY,
+                None,
+            ),
+        ] {
+            assert_eq!(
+                frame(Header::request(op, id), &step.encode()),
+                vector(name).0,
+                "{name}"
+            );
+            let (header, body) = reply(name);
+            assert_eq!((header.op, header.id, header.status), (op, id, status));
+            assert_eq!(time_limit(&body), limit, "{name}");
+        }
+        let caps = Capabilities::parse(&reply("capabilities-offered").1).unwrap();
+        assert!(caps.offers(off) && caps.offers(reboot));
     }
 
     #[test]

@@ -7742,12 +7742,7 @@ fn eval_command(
         cmd.name.as_str(),
         "reboot" | "reset" | "shutdown" | "poweroff" | "halt"
     ) {
-        if nvme_shutdown_owner() {
-            if channel_write(root, raw.as_ptr(), raw.len()) != 0 {
-                fail_status(1);
-            }
-        } else {
-            log(b"power: NVMe shutdown failed; power command refused\n");
+        if !power_command(initrd, cmd.name.as_str(), root, raw) {
             fail_status(1);
         }
         return true;
@@ -13379,20 +13374,7 @@ fn umount_command(cmd: &kumoza::Command, cwd: &WorkingDirectory) {
         );
         return;
     }
-    set_media(None);
-    // A planned unmount: `media` is already clear, so the supervisor never restarts it.
-    let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
-    if port.0 != 0 && media.server_end.0 != 0 {
-        let _ = port_unbind(port, media.process);
-    }
-    if media.server_end.0 != 0 {
-        let _ = handle_close(media.server_end);
-    }
-    if media.process.0 != 0 {
-        let _ = process_kill(media.process);
-        let _ = handle_close(media.process);
-    }
-    let _ = handle_close(media.control);
+    stop_volume(Slot::Media, media);
     notice(&[
         b"media: ",
         &sora::disk_path(media.device),
@@ -13400,6 +13382,71 @@ fn umount_command(cmd: &kumoza::Command, cwd: &WorkingDirectory) {
         media.name.as_bytes(),
         b"\n",
     ]);
+}
+
+/// End the server of the volume in `slot`. What it acknowledged is on the disk already.
+fn stop_volume(slot: Slot, volume: Media) {
+    set_mounted(slot, None);
+    // A planned end: the slot is already clear, so the supervisor never restarts it.
+    let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
+    if port.0 != 0 && volume.server_end.0 != 0 {
+        let _ = port_unbind(port, volume.process);
+    }
+    if volume.server_end.0 != 0 {
+        let _ = handle_close(volume.server_end);
+    }
+    if volume.process.0 != 0 {
+        let _ = process_kill(volume.process);
+        let _ = handle_close(volume.process);
+    }
+    let _ = handle_close(volume.control);
+}
+
+/// `poweroff`, `reboot` and their other names: stop what writes to disks, then let the kernel end
+/// the machine. Under a host that offers it, that is the host's machine too: it has to agree
+/// before anything is stopped, and is told once nothing is left to write. Returns only if the
+/// command was refused, or was forwarded to the kernel.
+fn power_command(initrd: Handle, name: &str, root: Handle, raw: &[u8]) -> bool {
+    let what: &[u8] = match name {
+        "poweroff" | "shutdown" => b"poweroff",
+        "reboot" | "reset" => b"reboot",
+        _ => b"",
+    };
+    let id = alloc::format!("{}", kumo_rt::clock_get() as u32);
+    let step = |step: &[u8]| run_baton(initrd, &[b"power", step, what, id.as_bytes()]);
+    let hosted = !what.is_empty() && STREAM_ADMIN.load(Ordering::Relaxed) != 0;
+    let with_host = hosted && step(b"offered");
+    if hosted && !with_host {
+        log(b"power: the host does not offer this; only this VM ends\n");
+    }
+    if with_host && !step(b"prepare") {
+        log(b"power: the host did not agree; power command refused\n");
+        return false;
+    }
+    for slot in SLOTS {
+        // The NVMe root's server goes with its controller, below.
+        if let Some(volume) = mounted(slot).filter(|v| v.device != sora::NVME_ROOT_STORAGE) {
+            stop_volume(slot, volume);
+            notice(&[
+                b"power: ",
+                &sora::disk_path(volume.device),
+                b" flushed and stopped\n",
+            ]);
+        }
+    }
+    if !nvme_shutdown_owner() {
+        log(b"power: NVMe shutdown failed; power command refused\n");
+        if with_host {
+            step(b"cancel");
+        }
+        return false;
+    }
+    // Under the same ID a second commit does no harm, and the first one's reply may be lost.
+    if with_host && !step(b"commit") && !step(b"commit") {
+        log(b"power: the host did not confirm; KUMO keeps running without its disks\n");
+        return false;
+    }
+    channel_write(root, raw.as_ptr(), raw.len()) == 0
 }
 
 /// The board this boot runs on, from BootInfo (j930).
@@ -13549,27 +13596,8 @@ fn start_virtio_disk(initrd: Handle, resource: Handle, bootstrap: &[u8]) -> bool
     true
 }
 
-/// `baton [args...]`: run the Baton client with a fresh connection to the host as its cap0.
+/// `baton [args...]`
 fn baton_command(initrd: Handle, args: &[alloc::string::String]) {
-    let admin = Handle(STREAM_ADMIN.load(Ordering::Relaxed));
-    if admin.0 == 0 {
-        log(b"baton: no channel to a host on this machine\n");
-        fail_status(1);
-        return;
-    }
-    let (ours, theirs) = channel_create_pair();
-    let (Some(client), Some(driver)) = (syscall_handle(ours), syscall_handle(theirs)) else {
-        log(b"baton: channel unavailable\n");
-        fail_status(1);
-        return;
-    };
-    if channel_write_with_handle(admin, b"S".as_ptr(), 1, driver) != Errno::Ok.status() {
-        let _ = handle_close(driver);
-        let _ = handle_close(client);
-        log(b"baton: drv-virtio-vsock is gone\n");
-        fail_status(1);
-        return;
-    }
     let mut slots: [&[u8]; MAX_ARGV] = [b""; MAX_ARGV];
     slots[0] = b"baton";
     let mut count = 1;
@@ -13577,21 +13605,63 @@ fn baton_command(initrd: Handle, args: &[alloc::string::String]) {
         slots[count] = arg.as_bytes();
         count += 1;
     }
+    if !run_baton(initrd, &slots[..count]) {
+        fail_status(1);
+    }
+}
+
+/// Run the Baton client with a fresh connection to the host as its cap0. Returns whether it said
+/// that it succeeded.
+fn run_baton(initrd: Handle, argv: &[&[u8]]) -> bool {
+    let admin = Handle(STREAM_ADMIN.load(Ordering::Relaxed));
+    if admin.0 == 0 {
+        log(b"baton: no channel to a host on this machine\n");
+        return false;
+    }
+    let (ours, theirs) = channel_create_pair();
+    let (Some(client), Some(driver)) = (syscall_handle(ours), syscall_handle(theirs)) else {
+        log(b"baton: channel unavailable\n");
+        return false;
+    };
+    if channel_write_with_handle(admin, b"S".as_ptr(), 1, driver) != Errno::Ok.status() {
+        let _ = handle_close(driver);
+        let _ = handle_close(client);
+        log(b"baton: drv-virtio-vsock is gone\n");
+        return false;
+    }
     CAP0_OVERRIDE.store(client.0, Ordering::Relaxed);
-    run_with_startup_input(
+    // Interactive only so that its output comes here.
+    let child = run_with_startup_input(
         initrd,
         kumo_abi::BATON_PATH.as_bytes(),
         b"baton",
-        Some(&slots[..count]),
+        Some(argv),
         true,
         FsGrant::None,
         false,
         false,
-        StdinMode::None,
+        StdinMode::Interactive,
         false,
     );
     CAP0_OVERRIDE.store(0, Ordering::Relaxed);
     let _ = handle_close(client);
+    let Some(child) = child else {
+        return false;
+    };
+    let _ = handle_close(child.stdin);
+    let mut succeeded = false;
+    let mut buf = [0u8; kumo_ipc::MAX_INLINE_BYTES];
+    while let Some(n) = read_channel_ready(child.stdout, &mut buf).filter(|n| *n != 0) {
+        succeeded = buf[..n] == baton::SUCCEEDED;
+        if !succeeded {
+            sora::relay_console_output(&buf[..n], |chunk| shell_write(chunk.as_ptr(), chunk.len()));
+        }
+    }
+    let _ = handle_close(child.stdout);
+    if let Some(process) = child.process {
+        let _ = handle_close(process);
+    }
+    succeeded
 }
 
 /// Start the driver at `path` and send it `resource` with its `bootstrap` frame. Returns Sora's

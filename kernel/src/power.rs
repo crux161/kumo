@@ -16,20 +16,20 @@
 //!   3. only then does firmware get the call.
 //!
 //! What it does *not* mean: userspace is never *notified*. There is no shutdown message in
-//! the ABI for a server to acknowledge, so servers are stopped rather than asked to stop —
-//! adequate while nothing above the kernel owns dirty state, and the obvious next slice
-//! once something does.
+//! the ABI for a server to acknowledge, so servers are stopped rather than asked to stop.
+//! That is Sora's part: before it forwards a power command it stops the file servers, which
+//! flush everything they acknowledge, and the NVMe controller.
 
 use core::fmt::Write;
 
 /// How the operator asked for the machine to stop.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PowerAction {
-    /// Cut the rails through firmware (PSCI `SYSTEM_OFF`).
+    /// Cut the rails through firmware (PSCI `SYSTEM_OFF`), or ACPI's soft-off on x86.
     PowerOff,
     /// Stop this CPU and leave the board powered.
     Halt,
-    /// Warm reset through firmware (PSCI `SYSTEM_RESET`).
+    /// Warm reset through firmware (PSCI `SYSTEM_RESET`), or the reset register on x86.
     Reset,
 }
 
@@ -49,9 +49,15 @@ impl PowerAction {
     /// console route, and therefore the last one the framebuffer can show.
     pub const fn notice(self) -> &'static str {
         match self {
+            #[cfg(all(target_os = "none", target_arch = "x86_64"))]
+            Self::PowerOff => "shutting down: ACPI S5",
+            #[cfg(all(target_os = "none", target_arch = "x86_64"))]
+            Self::Reset => "rebooting: reset register",
+            #[cfg(not(all(target_os = "none", target_arch = "x86_64")))]
             Self::PowerOff => "shutting down: PSCI SYSTEM_OFF",
-            Self::Halt => "halting: stopping this CPU",
+            #[cfg(not(all(target_os = "none", target_arch = "x86_64")))]
             Self::Reset => "rebooting: PSCI SYSTEM_RESET",
+            Self::Halt => "halting: stopping this CPU",
         }
     }
 

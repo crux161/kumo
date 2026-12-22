@@ -12,6 +12,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+baton = { path = "../baton" }
 bmp-view = { path = "../bmp-view" }
 drv-fb = { path = "../servers/drv-fb" }
 drv-gpu = { path = "../servers/drv-gpu" }

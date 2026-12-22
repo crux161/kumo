@@ -145,6 +145,149 @@ pub fn discover_acpi_madt(root: AcpiRootReport, mapped_top: u64) -> Option<AcpiM
     }
 }
 
+/// How this machine is switched off and reset, as its FADT and `\_S5_` object say.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AcpiPowerReport {
+    pub soft_off: Option<AcpiSoftOff>,
+    /// The I/O port of the reset register, and what to write there.
+    pub reset: Option<(u16, u8)>,
+}
+
+/// The PM1 control ports and the sleep type each takes for S5. The second port is 0 when the
+/// machine has one register block.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AcpiSoftOff {
+    pub ports: [u16; 2],
+    pub types: [u8; 2],
+}
+
+/// Read how to switch the machine off and reset it from the FADT, and from the DSDT or an SSDT.
+pub fn discover_acpi_power(root: AcpiRootReport, mapped_top: u64) -> AcpiPowerReport {
+    let mut report = AcpiPowerReport::default();
+    #[cfg(target_os = "none")]
+    unsafe {
+        let kind = if root.uses_xsdt {
+            RootTableKind::Xsdt
+        } else {
+            RootTableKind::Rsdt
+        };
+        let Some(root_table) = mapped_sdt(root.root_address, mapped_top)
+            .and_then(|bytes| RootTable::parse(bytes, kind).ok())
+        else {
+            return report;
+        };
+        let tables = || {
+            root_table
+                .entries()
+                .filter_map(|address| mapped_sdt(address, mapped_top))
+        };
+        let Some(fadt) = tables().find(|table| table.starts_with(b"FACP")) else {
+            return report;
+        };
+        report.reset = fadt_reset(fadt);
+        let types = fadt_dsdt(fadt)
+            .and_then(|address| mapped_sdt(address, mapped_top))
+            .and_then(s5_types)
+            .or_else(|| {
+                tables()
+                    .filter(|table| table.starts_with(b"SSDT"))
+                    .find_map(s5_types)
+            });
+        report.soft_off = fadt_pm1_control(fadt)
+            .zip(types)
+            .map(|(ports, types)| AcpiSoftOff { ports, types });
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (root, mapped_top, &mut report);
+    }
+    report
+}
+
+#[cfg(any(target_os = "none", test))]
+fn field<const N: usize>(table: &[u8], at: usize) -> Option<[u8; N]> {
+    table.get(at..at + N)?.try_into().ok()
+}
+
+/// The address in the Generic Address Structure at `at`, if it is an I/O port.
+#[cfg(any(target_os = "none", test))]
+fn io_port(table: &[u8], at: usize) -> Option<u16> {
+    const SYSTEM_IO: u8 = 1;
+    let address = u64::from_le_bytes(field(table, at + 4)?);
+    (*table.get(at)? == SYSTEM_IO && address != 0)
+        .then(|| u16::try_from(address).ok())
+        .flatten()
+}
+
+#[cfg(any(target_os = "none", test))]
+fn fadt_reset(fadt: &[u8]) -> Option<(u16, u8)> {
+    const RESET_REG_SUP: u32 = 1 << 10;
+    let flags = u32::from_le_bytes(field(fadt, 112)?);
+    if flags & RESET_REG_SUP == 0 {
+        return None;
+    }
+    Some((io_port(fadt, 116)?, *fadt.get(128)?))
+}
+
+/// The DSDT's address: the 64-bit field, or the older 32-bit one.
+#[cfg(any(target_os = "none", test))]
+fn fadt_dsdt(fadt: &[u8]) -> Option<u64> {
+    field(fadt, 140)
+        .map(u64::from_le_bytes)
+        .filter(|address| *address != 0)
+        .or_else(|| Some(u32::from_le_bytes(field(fadt, 40)?).into()))
+        .filter(|address| *address != 0)
+}
+
+/// The PM1a and PM1b control ports: the extended fields, or the older ones.
+#[cfg(any(target_os = "none", test))]
+fn fadt_pm1_control(fadt: &[u8]) -> Option<[u16; 2]> {
+    let port = |extended, legacy| {
+        io_port(fadt, extended).or_else(|| {
+            u16::try_from(u32::from_le_bytes(field(fadt, legacy)?))
+                .ok()
+                .filter(|port| *port != 0)
+        })
+    };
+    Some([port(172, 64)?, port(184, 68).unwrap_or(0)])
+}
+
+/// The sleep types in `Name (_S5_, Package {a, b, ...})`. Firmware writes that object with
+/// constants, so its bytes can be found without an AML interpreter.
+#[cfg(any(target_os = "none", test))]
+fn s5_types(table: &[u8]) -> Option<[u8; 2]> {
+    const NAME_OP: u8 = 0x08;
+    const PACKAGE_OP: u8 = 0x12;
+    let mut rest = table;
+    loop {
+        let at = rest.windows(4).position(|name| name == b"_S5_")?;
+        let before = &rest[..at];
+        let named = before.ends_with(&[NAME_OP]) || before.ends_with(&[NAME_OP, b'\\']);
+        rest = &rest[at + 4..];
+        if !named || rest.first() != Some(&PACKAGE_OP) {
+            continue;
+        }
+        // The length's first byte counts the bytes that follow it; then the element count.
+        let elements = 2 + usize::from(rest.get(1)? >> 6) + 1;
+        let (a, next) = small_constant(rest.get(elements..)?)?;
+        let (b, _) = small_constant(next)?;
+        return (a < 8 && b < 8).then_some([a, b]);
+    }
+}
+
+/// An AML integer constant below 256, and what follows it.
+#[cfg(any(target_os = "none", test))]
+fn small_constant(aml: &[u8]) -> Option<(u8, &[u8])> {
+    let (value, len) = match *aml.first()? {
+        op @ (0 | 1) => (op, 1),
+        0x0a => (*aml.get(1)?, 2),
+        0x0b if aml.get(2) == Some(&0) => (aml[1], 3),
+        0x0c if aml.get(2..5) == Some(&[0; 3]) => (aml[1], 5),
+        _ => return None,
+    };
+    Some((value, &aml[len..]))
+}
+
 #[cfg(any(target_os = "none", test))]
 fn summarize_madt(address: u64, bytes: &[u8]) -> Option<AcpiMadtReport> {
     let madt = Madt::parse(bytes).ok()?;
@@ -247,6 +390,73 @@ mod tests {
         assert_eq!(report.rsdp_address, 0xe0010);
         assert_eq!(report.root_address, 0x1234_5678_0000);
         assert!(report.uses_xsdt);
+    }
+
+    /// A FADT with only `fields` set: offsets and the bytes there.
+    fn fadt(fields: &[(usize, &[u8])]) -> [u8; 244] {
+        let mut table = [0; 244];
+        for (at, bytes) in fields {
+            table[*at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        table
+    }
+
+    #[test]
+    fn the_reset_register_counts_only_when_supported_and_a_port() {
+        let register = [1, 8, 0, 1, 0xf9, 0x0c, 0, 0, 0, 0, 0, 0, 6];
+        let supported = 0x400u32.to_le_bytes();
+        let both = fadt(&[(112, &supported), (116, &register)]);
+        assert_eq!(fadt_reset(&both), Some((0xcf9, 6)));
+        assert_eq!(fadt_reset(&fadt(&[(116, &register)])), None);
+        let mut memory = both;
+        memory[116] = 0;
+        assert_eq!(fadt_reset(&memory), None);
+        assert_eq!(fadt_reset(&both[..120]), None, "an ACPI 1.0 table");
+    }
+
+    #[test]
+    fn pm1_ports_and_the_dsdt_come_from_the_newer_fields_first() {
+        let old: [(usize, &[u8]); 3] = [
+            (40, &[0, 0, 0xe0, 0x7f]),
+            (64, &[4, 6, 0, 0]),
+            (68, &[4, 7, 0, 0]),
+        ];
+        assert_eq!(fadt_pm1_control(&fadt(&old)), Some([0x604, 0x704]));
+        assert_eq!(fadt_dsdt(&fadt(&old)), Some(0x7fe0_0000));
+        assert_eq!(fadt_pm1_control(&fadt(&old)[..116]), Some([0x604, 0x704]));
+        let mut table = fadt(&old);
+        table[172..184].copy_from_slice(&[1, 16, 0, 2, 4, 8, 0, 0, 0, 0, 0, 0]);
+        table[140..148].copy_from_slice(&0x7fd0_0000u64.to_le_bytes());
+        assert_eq!(fadt_pm1_control(&table), Some([0x804, 0x704]));
+        assert_eq!(fadt_dsdt(&table), Some(0x7fd0_0000));
+        assert_eq!(fadt_pm1_control(&fadt(&[])), None);
+        assert_eq!(fadt_dsdt(&fadt(&[])), None);
+    }
+
+    #[test]
+    fn sleep_types_are_read_from_the_s5_package() {
+        // As crosvm writes it, as QEMU does, and with every other way to say a small number.
+        assert_eq!(s5_types(b"..\x08_S5_\x12\x06\x04\0\0\0\0.."), Some([0, 0]));
+        assert_eq!(
+            s5_types(b"\x08_S1_\x12\x06\x04\x01\x01\0\0\x08\\_S5_\x12\x08\x04\x0a\x05\x0a\x07\0\0"),
+            Some([5, 7])
+        );
+        assert_eq!(
+            s5_types(b"\x08_S5_\x12\x4b\x00\x04\x0b\x05\0\x0c\x01\0\0\0\0\0"),
+            Some([5, 1])
+        );
+        // A mention that is not the definition, a type that does not fit, and cut-off tables.
+        assert_eq!(s5_types(b"\x70_S5_\x60"), None);
+        assert_eq!(s5_types(b"\x08_S5_\x12\x08\x04\x0a\x08\0\0\0"), None);
+        let whole = b"\x08_S5_\x12\x06\x04\x01\x01";
+        for end in 0..whole.len() {
+            assert_eq!(s5_types(&whole[..end]), None);
+        }
+        assert_eq!(s5_types(whole), Some([1, 1]));
+        assert_eq!(
+            s5_types(b"\x70_S5_\x60\x08_S5_\x12\x06\x04\x01\0\0\0"),
+            Some([1, 0])
+        );
     }
 
     #[test]

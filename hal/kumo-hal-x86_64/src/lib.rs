@@ -29,8 +29,8 @@ pub use io_apic::{
 };
 pub use pci_serial::{discover_pci_serial_console, PciSerialReport};
 pub use platform_acpi::{
-    discover_acpi_madt, discover_acpi_root, inspect_acpi_rsdp, AcpiLegacyIrqRoute, AcpiMadtReport,
-    AcpiRootReport,
+    discover_acpi_madt, discover_acpi_power, discover_acpi_root, inspect_acpi_rsdp,
+    AcpiLegacyIrqRoute, AcpiMadtReport, AcpiPowerReport, AcpiRootReport, AcpiSoftOff,
 };
 pub use ring3::{Ring3Error, Ring3Report, PING_TOKEN as RING3_PING_TOKEN};
 pub use userspace::first_light_smoke as run_ring3_smoke;
@@ -822,7 +822,7 @@ pub(crate) mod serial {
     const MIRROR_SPINS: u32 = 200_000;
     const MIRROR_SPINS_STALLED: u32 = 64;
 
-    unsafe fn outb(port: u16, value: u8) {
+    pub(crate) unsafe fn outb(port: u16, value: u8) {
         unsafe {
             core::arch::asm!("out dx, al", in("dx") port, in("al") value,
                 options(nostack, nomem, preserves_flags));
@@ -854,6 +854,16 @@ pub(crate) mod serial {
         unsafe {
             while inb(COM1 + 5) & 0x20 == 0 {} // wait for THR empty
             outb(COM1, byte);
+        }
+    }
+
+    pub(crate) fn drain() {
+        const EMPTY: u8 = 0x40;
+        let begin = super::monotonic_nanos();
+        while unsafe { inb(COM1 + 5) } & EMPTY == 0
+            && super::monotonic_nanos().wrapping_sub(begin) < 100_000_000
+        {
+            core::hint::spin_loop();
         }
     }
 
@@ -1525,14 +1535,27 @@ pub fn configure_tlmm_gpio_interrupt(_pin: u32, _flags: u32, _irq_key: u32) -> b
     false
 }
 
-/// No PSCI on x86; a reset here would go through the 0xcf9 reset control register or ACPI.
-/// Exists so arch-generic kernel code can name one `system_reset`.
-pub fn system_reset() {}
+/// Reset the machine: the register the FADT names, then the one every PC chipset has, then the
+/// keyboard controller's line. Returns if it is still running after all three.
+pub fn system_reset() {
+    #[cfg(target_os = "none")]
+    unsafe {
+        if let Some((port, value)) = power::reset() {
+            serial::outb(port, value);
+            power::wait_for_the_end();
+        }
+        serial::outb(0xcf9, 0x06);
+        power::wait_for_the_end();
+        serial::outb(0x64, 0xfe);
+        power::wait_for_the_end();
+    }
+}
 
-/// Wait for the console transmitter to drain. The x86 console is the 16550 debug port driven by
-/// the same polled `putc`; nothing here yet distinguishes "queued" from "sent", so this is the
-/// honest no-op until it does.
-pub fn console_drain() {}
+/// Wait until COM1 has sent everything, for at most 100 ms.
+pub fn console_drain() {
+    #[cfg(target_os = "none")]
+    serial::drain();
+}
 
 /// Whether the interrupt being handled landed in ring 3: the safety predicate for preemption (see
 /// the arm64 backend). Kernel code reached by `int 0x80` runs with IF clear, so a tick never
@@ -1583,8 +1606,93 @@ pub fn wait_for_interrupt_unless(busy: impl FnOnce() -> bool) {
     let _ = busy();
 }
 
-/// No PSCI on x86; power-off would go through ACPI. Returns so the caller falls back to a halt.
-pub fn system_off() {}
+/// Enter ACPI's soft-off state. Returns if the tables did not say how, or it did not work.
+pub fn system_off() {
+    #[cfg(target_os = "none")]
+    if let Some(off) = power::soft_off() {
+        const SLEEP_TYPE: u16 = 7 << 10;
+        const SLEEP_ENABLE: u16 = 1 << 13;
+        for (port, kind) in off.ports.into_iter().zip(off.types) {
+            if port != 0 {
+                unsafe {
+                    let rest = power::inw(port) & !(SLEEP_TYPE | SLEEP_ENABLE);
+                    power::outw(port, rest | u16::from(kind) << 10 | SLEEP_ENABLE);
+                }
+            }
+        }
+        power::wait_for_the_end();
+    }
+}
+
+/// Remember how `report` says this machine is switched off and reset.
+pub fn set_acpi_power(report: AcpiPowerReport) {
+    #[cfg(target_os = "none")]
+    power::set(report);
+    #[cfg(not(target_os = "none"))]
+    let _ = report;
+}
+
+#[cfg(target_os = "none")]
+mod power {
+    use super::{AcpiPowerReport, AcpiSoftOff};
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+    // Ports in the low half, the PM1a one lowest, and their sleep types above; 0 = unknown.
+    static SOFT_OFF: AtomicU64 = AtomicU64::new(0);
+    // The port, and the value above it; 0 = unknown.
+    static RESET: AtomicU32 = AtomicU32::new(0);
+
+    pub fn set(report: AcpiPowerReport) {
+        let off = report.soft_off.map_or(0, |off| {
+            u64::from(off.ports[0])
+                | u64::from(off.ports[1]) << 16
+                | u64::from(off.types[0]) << 32
+                | u64::from(off.types[1]) << 40
+        });
+        SOFT_OFF.store(off, Ordering::Relaxed);
+        let reset = report
+            .reset
+            .map_or(0, |(port, value)| u32::from(port) | u32::from(value) << 16);
+        RESET.store(reset, Ordering::Relaxed);
+    }
+
+    pub fn soft_off() -> Option<AcpiSoftOff> {
+        let off = SOFT_OFF.load(Ordering::Relaxed);
+        (off != 0).then_some(AcpiSoftOff {
+            ports: [off as u16, (off >> 16) as u16],
+            types: [(off >> 32) as u8, (off >> 40) as u8],
+        })
+    }
+
+    pub fn reset() -> Option<(u16, u8)> {
+        let reset = RESET.load(Ordering::Relaxed);
+        (reset != 0).then_some((reset as u16, (reset >> 16) as u8))
+    }
+
+    /// The write that ends the machine may take effect a little later, above all under a VMM.
+    pub fn wait_for_the_end() {
+        let begin = super::monotonic_nanos();
+        while super::monotonic_nanos().wrapping_sub(begin) < 1_000_000_000 {
+            core::hint::spin_loop();
+        }
+    }
+
+    pub unsafe fn inw(port: u16) -> u16 {
+        let value: u16;
+        unsafe {
+            core::arch::asm!("in ax, dx", out("ax") value, in("dx") port,
+                options(nostack, nomem, preserves_flags));
+        }
+        value
+    }
+
+    pub unsafe fn outw(port: u16, value: u16) {
+        unsafe {
+            core::arch::asm!("out dx, ax", in("dx") port, in("ax") value,
+                options(nostack, nomem, preserves_flags));
+        }
+    }
+}
 
 /// Stop this CPU: mask interrupts, then park in `hlt`.
 #[cfg(target_os = "none")]

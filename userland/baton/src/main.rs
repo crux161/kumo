@@ -6,10 +6,13 @@
 //! of one connection to the host's Baton service. The program can neither choose where that
 //! connection goes nor open another. Started any other way, it has none.
 //!
+//! For `poweroff` and `reboot` Sora starts it as `power STEP OPERATION ID`, which nobody can type:
+//! `offered` asks whether the host would do it, and the other steps are Baton's own.
+//!
 //! `check` also sends what the host must refuse, and 1 MiB of echoes that must come back exactly.
 
-use baton::{network, op, parse, status, Capabilities, Header, Network};
-use baton::{BODY_MAX, FRAME_MAX, HEADER_LEN, VERSION};
+use baton::{network, op, parse, status, time_limit, Capabilities, Header, Network, Step};
+use baton::{BODY_MAX, FRAME_MAX, HEADER_LEN, SUCCEEDED, VERSION};
 use core::fmt::Write;
 use kumo_abi::{unpack_argv, Handle};
 use kumo_rt::{
@@ -92,13 +95,6 @@ impl Link {
         Ok(())
     }
 
-    fn request(&mut self, op: u16, body: &[u8]) -> Result<Header, Lost> {
-        let header = Header::request(op, self.next_id);
-        self.next_id += 1;
-        self.send_frame(&header, body)?;
-        Ok(header)
-    }
-
     fn send_frame(&self, header: &Header, body: &[u8]) -> Result<(), Lost> {
         self.send(&header.encode(body.len()))?;
         self.send(body)
@@ -173,7 +169,21 @@ impl Link {
         body: &[u8],
         read: impl FnOnce(&[u8]) -> T,
     ) -> Result<(u16, T), Lost> {
-        let request = self.request(op, body)?;
+        let id = self.next_id;
+        self.next_id += 1;
+        self.ask_as(id, op, body, read)
+    }
+
+    /// [`Self::ask`] with an ID that was chosen elsewhere.
+    fn ask_as<T>(
+        &mut self,
+        id: u32,
+        op: u16,
+        body: &[u8],
+        read: impl FnOnce(&[u8]) -> T,
+    ) -> Result<(u16, T), Lost> {
+        let request = Header::request(op, id);
+        self.send_frame(&request, body)?;
         let (status, len) = self.reply(&request)?;
         let value = read(self.body(len));
         self.done(len);
@@ -239,6 +249,49 @@ fn network_state(link: &mut Link, out: &Out) -> Result<bool, Lost> {
     Ok(true)
 }
 
+/// One step of switching the whole machine off or restarting it: `power STEP OPERATION ID`.
+fn power<'a>(
+    link: &mut Link,
+    out: &Out,
+    mut args: impl Iterator<Item = &'a [u8]>,
+) -> Result<bool, Lost> {
+    let step = args.next();
+    let (op, what) = match args.next() {
+        Some(b"poweroff") => (op::POWER_OFF, "power-off"),
+        Some(b"reboot") => (op::REBOOT, "reboot"),
+        _ => return Ok(false),
+    };
+    let id = args
+        .next()
+        .and_then(|id| core::str::from_utf8(id).ok()?.parse().ok());
+    let step = match (step, id) {
+        (Some(b"offered"), _) => {
+            let (status, caps) = link.ask(op::GET_CAPABILITIES, &[], Capabilities::parse)?;
+            return Ok(status == status::OK && caps.is_some_and(|caps| caps.offers(op)));
+        }
+        (Some(b"prepare"), Some(id)) => (Step::Prepare, id),
+        (Some(b"commit"), Some(id)) => (Step::Commit, id),
+        (Some(b"cancel"), Some(id)) => (Step::Cancel, id),
+        _ => return Ok(false),
+    };
+    let (status, limit) = link.ask_as(step.1, op, &step.0.encode(), time_limit)?;
+    match (status, step.0, limit) {
+        (status::OK, Step::Prepare, Some(ms)) => {
+            out.line(format_args!(
+                "the host agrees to the {what}, within {ms} ms"
+            ));
+        }
+        (status::OK, Step::Commit, Some(_)) => {
+            out.line(format_args!("the host takes over the {what}"));
+        }
+        (status::OK, Step::Cancel, _) => out.line(format_args!("{what} cancelled")),
+        (status::BUSY, ..) => out.line(format_args!("another transition is under way")),
+        (status::NOT_PREPARED, ..) => out.line(format_args!("the host's time for it ran out")),
+        _ => out.line(format_args!("{what} refused, status {status}")),
+    }
+    Ok(status == status::OK)
+}
+
 /// Byte `at` of echo `round`: no two rounds and no two places alike for long.
 fn pattern(round: u32, at: usize) -> u8 {
     (round.wrapping_mul(31) as usize + at * 13 + (at >> 8)) as u8
@@ -259,8 +312,8 @@ fn check(link: &mut Link, out: &Out) -> Result<bool, Lost> {
     );
     expect("network state answered", network_state(link, out)?);
 
-    // What the host does not offer it must refuse, and nothing else may happen. An operation it
-    // does offer is not tried: it would act.
+    // What the host does not offer it must refuse, and nothing else may happen. A transition it
+    // does offer is only asked for in ways that cannot start one.
     for (name, code) in [
         ("power-off not offered, refused", op::POWER_OFF),
         ("reboot not offered, refused", op::REBOOT),
@@ -268,6 +321,19 @@ fn check(link: &mut Link, out: &Out) -> Result<bool, Lost> {
     ] {
         if !caps.offers(code) {
             expect(name, link.ask(code, &[], |_| ())?.0 == status::UNSUPPORTED);
+        }
+    }
+    for (name, code) in [
+        ("power-off without a prepare refused", op::POWER_OFF),
+        ("reboot without a prepare refused", op::REBOOT),
+    ] {
+        if caps.offers(code) {
+            let commit = link.ask(code, &Step::Commit.encode(), |_| ())?.0;
+            let empty = link.ask(code, &[], |_| ())?.0;
+            expect(
+                name,
+                (commit, empty) == (status::NOT_PREPARED, status::BAD_REQUEST),
+            );
         }
     }
     let later = Header {
@@ -349,9 +415,11 @@ extern "C" fn main(bootstrap: u64) -> ! {
     let read = startup
         .argv
         .is_some_and(|argv| vmo_read(argv, 0, packed.as_mut_ptr(), packed.len()) == 0);
-    let mut args = unpack_argv(if read { &packed[..] } else { &[] }).skip(1);
-    let (mode, rest) = (args.next().unwrap_or(b"caps"), args.next());
-    if !matches!(mode, b"caps" | b"net" | b"check") || rest.is_some() {
+    let argv = if read { &packed[..] } else { &[] };
+    let by_sora = unpack_argv(argv).next() == Some(b"power");
+    let mut typed = unpack_argv(argv).skip(1);
+    let (mode, rest) = (typed.next().unwrap_or(b"caps"), typed.next());
+    if !by_sora && (!matches!(mode, b"caps" | b"net" | b"check") || rest.is_some()) {
         out.line(format_args!("usage: baton [caps|net|check]"));
         process_exit(2);
     }
@@ -373,6 +441,7 @@ extern "C" fn main(bootstrap: u64) -> ! {
         next_id: 1,
     };
     let result = match mode {
+        _ if by_sora => power(&mut link, &out, unpack_argv(argv).skip(1)),
         b"net" => network_state(&mut link, &out),
         b"check" => check(&mut link, &out),
         _ => capabilities(&mut link, &out).map(|caps| caps.is_some()),
@@ -388,8 +457,11 @@ extern "C" fn main(bootstrap: u64) -> ! {
             }
         ));
     }
-    if mode == b"check" {
+    if mode == b"check" && !by_sora {
         out.line(format_args!("check {}", if good { "PASS" } else { "FAIL" }));
+    }
+    if let Some(stdout) = out.0.filter(|_| good) {
+        let _ = channel_write(stdout, SUCCEEDED.as_ptr(), SUCCEEDED.len());
     }
     process_exit(u64::from(!good))
 }
