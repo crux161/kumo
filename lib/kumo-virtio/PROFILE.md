@@ -19,6 +19,12 @@ in the same commit.
 | **test** | a host unit test covers it |
 | **code** | read in the source; nobody has watched it happen |
 
+**Checking it.** `scripts/profile-smoke.py` boots KUMO in two QEMU guests and checks most of these
+rules from outside the guest: features, queue sizes, status, ACPI tables, PCI layout and MSI-X. It
+takes the features and queue sizes from the table under Devices, so change that table and the drivers
+together. It does not cover the socket device, power, timekeeping beyond the first tick, or what a
+driver does with its data; Kimbap's lanes run most of that.
+
 ## Machine and firmware
 
 | # | Rule | Known |
@@ -28,7 +34,7 @@ in the same commit.
 | M3 | Firmware must use 4-level paging. The kernel stops if 5-level paging is on. | code |
 | M4 | RAM must lie below 512 GiB. 1088 MiB is the only size tested; no minimum is claimed. | NUC, QEMU |
 | M5 | Firmware must offer `EFI_RNG_PROTOCOL`; 32 bytes seed the kernel's generator. Without them random numbers are refused. | NUC, QEMU |
-| M6 | Firmware should offer `GetTime` in UTC. Without it KUMO has no wall clock. | NUC |
+| M6 | Firmware should offer `GetTime` in UTC. Without it KUMO has no wall clock. | NUC, QEMU |
 | M7 | A display is optional. KUMO boots without GOP (crosvm today) and uses it when present (QEMU). | NUC, QEMU |
 
 ### ACPI
@@ -56,12 +62,12 @@ T1 rules out hosts without a PIT. Version 2 is meant to drop it.
 | # | Rule | Known |
 |---|---|---|
 | P1 | Every device KUMO should use must sit on bus 0. KUMO reads all 32 devices and their functions, and walks no bridge. | NUC, QEMU |
-| P2 | Devices must be modern virtio: vendor `1AF4`, `VIRTIO_F_VERSION_1` offered. Transitional IDs are accepted if the modern interface is there; a legacy-only device is skipped. | NUC, QEMU; refusal: test |
+| P2 | Devices must be modern virtio: vendor `1AF4`, `VIRTIO_F_VERSION_1` offered. Transitional IDs are accepted if the modern interface is there; a legacy-only device is skipped. | NUC, QEMU |
 | P3 | The common, notify, ISR and device structures must share one memory BAR, within 1 MiB. That BAR may be 64-bit and high: QEMU puts it at 768 GiB. | NUC, QEMU |
 | P4 | The MSI-X table must not share a 4 KiB page with those structures, because drivers get the pages and must not reach the table. It may share the BAR. | NUC, QEMU; refusal: test |
 | P5 | Firmware must assign every BAR. KUMO moves none. | NUC, QEMU |
-| P6 | The host must attach **at most one** usable device of each kind under Devices. KUMO takes the first and ignores the rest; which one is first is not promised. | code |
-| P7 | Devices outside that list are ignored. crosvm's default `virtio-rng` is one: only the firmware uses it. | NUC |
+| P6 | The host must attach **at most one** usable device of each kind under Devices. KUMO takes the first and ignores the rest; which one is first is not promised. | QEMU |
+| P7 | Devices outside that list are ignored. crosvm's default `virtio-rng` is one: only the firmware uses it. | NUC, QEMU |
 
 How the two hosts lay it out, both allowed by P3 and P4:
 
@@ -75,7 +81,7 @@ How the two hosts lay it out, both allowed by P3 and P4:
 | # | Rule | Known |
 |---|---|---|
 | V1 | Split virtqueues. The host may offer packed queues, `EVENT_IDX`, `INDIRECT_DESC`, `RING_RESET` or `SUSPEND`; KUMO accepts none of them. | QEMU (queried), NUC |
-| V2 | The host must not require `VIRTIO_F_ACCESS_PLATFORM`. KUMO gives devices guest-physical addresses, and there is no IOMMU, so protected VMs are out. | code |
+| V2 | The host must not require `VIRTIO_F_ACCESS_PLATFORM`. KUMO gives devices guest-physical addresses, and there is no IOMMU, so protected VMs are out. A device that insists gets no driver. | QEMU |
 | V3 | KUMO picks the largest power of two up to its own size (see Devices) that the device allows. | QEMU |
 | V4 | Reset must finish within 1024 reads of the status register. | code |
 | V5 | KUMO resets a device it is only looking at, and leaves a refused one reset with its PCI command register restored. | QEMU |
