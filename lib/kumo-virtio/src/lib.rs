@@ -8,6 +8,8 @@
 //! SH8-d (j930): [`blk`] adds the request engine `drv-virtio-blk` drives.
 
 pub mod blk;
+pub mod console;
+pub mod mapped;
 pub mod pci;
 
 pub mod mmio {
@@ -47,7 +49,9 @@ pub mod mmio {
 pub mod ids {
     pub const NONE: u32 = 0;
     pub const BLOCK: u32 = 2;
+    pub const CONSOLE: u32 = 3;
     pub const TRANSITIONAL_BLOCK: u32 = 0x1001;
+    pub const TRANSITIONAL_CONSOLE: u32 = 0x1003;
 }
 
 pub mod block {
@@ -132,6 +136,8 @@ pub enum Error {
     QueueRejected,
     DriverStatusInvalid,
     DriverRejected,
+    /// The device used a buffer it was not given.
+    UsedRingInvalid,
 }
 
 /// A dword register port for the modern virtio-MMIO register window. A live
@@ -198,7 +204,21 @@ pub fn negotiate_writable_block<IO: RegisterIo>(io: &mut IO) -> Result<Negotiate
         io.read32(mmio::VENDOR_ID),
     )
     .require_modern_block()?;
+    negotiate(io, identity, |offered| {
+        if BlockConfig::is_read_only(offered) {
+            return Err(Error::ReadOnlyDevice);
+        }
+        Ok(offered & block::FEATURE_FLUSH)
+    })
+}
 
+/// Reset the device and negotiate VERSION_1 plus what `choose` takes from the offered features.
+/// `choose` may refuse the device instead.
+fn negotiate<IO: RegisterIo>(
+    io: &mut IO,
+    identity: MmioIdentity,
+    choose: impl FnOnce(u64) -> Result<u64, Error>,
+) -> Result<NegotiatedFeatures, Error> {
     io.write32(mmio::STATUS, 0);
     let mut reset = false;
     for _ in 0..RESET_POLL_LIMIT {
@@ -220,11 +240,10 @@ pub fn negotiate_writable_block<IO: RegisterIo>(io: &mut IO) -> Result<Negotiate
     if offered & device_features::VERSION_1 == 0 {
         return fail_negotiation(io, progress, Error::MissingVersion1);
     }
-    if BlockConfig::is_read_only(offered) {
-        return fail_negotiation(io, progress, Error::ReadOnlyDevice);
-    }
-
-    let accepted = device_features::VERSION_1 | (offered & block::FEATURE_FLUSH);
+    let accepted = match choose(offered) {
+        Ok(optional) => device_features::VERSION_1 | optional,
+        Err(error) => return fail_negotiation(io, progress, error),
+    };
     write_driver_features(io, accepted);
 
     progress |= device_status::FEATURES_OK;
@@ -264,6 +283,22 @@ pub fn activate_block_queue<IO: RegisterIo>(
     queue_index: u16,
     memory: SplitQueueMemory,
 ) -> Result<ActiveSplitQueue, Error> {
+    let queue = enable_queue(io, negotiated, queue_index, memory)?;
+    start_device(io)?;
+    Ok(queue)
+}
+
+/// The status between feature negotiation and [`start_device`].
+const READY_STATUS: u32 =
+    device_status::ACKNOWLEDGE | device_status::DRIVER | device_status::FEATURES_OK;
+
+/// Program one split queue and enable it, before the device goes live.
+fn enable_queue<IO: RegisterIo>(
+    io: &mut IO,
+    negotiated: NegotiatedFeatures,
+    queue_index: u16,
+    memory: SplitQueueMemory,
+) -> Result<ActiveSplitQueue, Error> {
     if negotiated.accepted & device_features::VERSION_1 == 0 {
         return Err(Error::MissingVersion1);
     }
@@ -277,8 +312,7 @@ pub fn activate_block_queue<IO: RegisterIo>(
         return Err(Error::QueueMemoryMisaligned);
     }
 
-    let ready_status =
-        device_status::ACKNOWLEDGE | device_status::DRIVER | device_status::FEATURES_OK;
+    let ready_status = READY_STATUS;
     let observed = io.read32(mmio::STATUS);
     if observed & device_status::DEVICE_NEEDS_RESET != 0 {
         return Err(Error::DeviceNeedsReset);
@@ -330,6 +364,18 @@ pub fn activate_block_queue<IO: RegisterIo>(
         return fail_activation(io, ready_status, Error::QueueRejected);
     }
 
+    Ok(ActiveSplitQueue {
+        index: queue_index,
+        layout,
+        descriptor,
+        available,
+        used,
+    })
+}
+
+/// Set `DRIVER_OK` once every queue is enabled.
+fn start_device<IO: RegisterIo>(io: &mut IO) -> Result<(), Error> {
+    let ready_status = READY_STATUS;
     let observed = io.read32(mmio::STATUS);
     if observed & device_status::DEVICE_NEEDS_RESET != 0 {
         return fail_activation(io, ready_status, Error::DeviceNeedsReset);
@@ -346,14 +392,7 @@ pub fn activate_block_queue<IO: RegisterIo>(
     if observed != (ready_status | device_status::DRIVER_OK) {
         return fail_activation(io, ready_status, Error::DriverRejected);
     }
-
-    Ok(ActiveSplitQueue {
-        index: queue_index,
-        layout,
-        descriptor,
-        available,
-        used,
-    })
+    Ok(())
 }
 
 fn bounded_queue_size(maximum: u32, preferred: u16) -> Result<u16, Error> {
@@ -422,6 +461,10 @@ impl MmioIdentity {
     }
 
     pub fn require_modern_block(self) -> Result<Self, Error> {
+        self.require_modern(ids::BLOCK)
+    }
+
+    pub fn require_modern(self, device_id: u32) -> Result<Self, Error> {
         if self.magic != mmio::MAGIC {
             return Err(Error::BadMagic);
         }
@@ -432,7 +475,7 @@ impl MmioIdentity {
         }
         match self.device_id {
             ids::NONE => Err(Error::MissingDevice),
-            ids::BLOCK => Ok(self),
+            id if id == device_id => Ok(self),
             _ => Err(Error::UnsupportedDevice),
         }
     }

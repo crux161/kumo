@@ -33,10 +33,19 @@ const QUEUE_DEVICE: u32 = 48;
 
 /// Whether a function is a virtio block device, by either ID it can carry.
 pub fn is_block(function: &Function) -> bool {
+    is_device(function, ids::BLOCK, ids::TRANSITIONAL_BLOCK)
+}
+
+/// Whether a function is a virtio console, by either ID it can carry.
+pub fn is_console(function: &Function) -> bool {
+    is_device(function, ids::CONSOLE, ids::TRANSITIONAL_CONSOLE)
+}
+
+fn is_device(function: &Function, modern: u32, transitional: u32) -> bool {
     function.endpoint
         && function.vendor == VENDOR
-        && (function.device == MODERN_ID_BASE + ids::BLOCK as u16
-            || function.device == ids::TRANSITIONAL_BLOCK as u16)
+        && (function.device == MODERN_ID_BASE + modern as u16
+            || function.device == transitional as u16)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -228,9 +237,14 @@ pub struct PciTransport<W> {
     window: W,
     layout: Layout,
     device_id: u32,
-    /// Where the enabled queue is notified; one queue per driver so far.
-    notify: Option<u32>,
+    /// The queue the queue registers name now.
+    selected: usize,
+    /// Where each enabled queue is notified.
+    notify: [Option<u32>; MAX_QUEUES],
 }
+
+/// The most queues a driver here uses: a console's receive and transmit queues.
+const MAX_QUEUES: usize = 2;
 
 impl<W: Window> PciTransport<W> {
     pub fn new(window: W, layout: Layout, device_id: u32) -> Self {
@@ -238,7 +252,8 @@ impl<W: Window> PciTransport<W> {
             window,
             layout,
             device_id,
-            notify: None,
+            selected: 0,
+            notify: [None; MAX_QUEUES],
         }
     }
 
@@ -265,6 +280,9 @@ impl<W: Window> PciTransport<W> {
 
     fn enable_queue(&mut self) {
         let common = self.layout.common;
+        if self.selected >= MAX_QUEUES {
+            return;
+        }
         self.window.write16(common + QUEUE_MSIX_VECTOR, 0);
         // A device that cannot take the vector reads back 0xffff. Leave the queue off then:
         // it would never interrupt, and `activate_block_queue` reports the refusal.
@@ -281,7 +299,7 @@ impl<W: Window> PciTransport<W> {
         else {
             return;
         };
-        self.notify = Some(self.layout.notify + at);
+        self.notify[self.selected] = Some(self.layout.notify + at);
         self.window.write16(common + QUEUE_ENABLE, 1);
     }
 }
@@ -340,11 +358,14 @@ impl<W: Window> RegisterIo for PciTransport<W> {
                 self.window.write32(common + DRIVER_FEATURE_SELECT, value);
             }
             mmio::DRIVER_FEATURES => self.window.write32(common + DRIVER_FEATURE, value),
-            mmio::QUEUE_SEL => self.window.write16(common + QUEUE_SELECT, value as u16),
+            mmio::QUEUE_SEL => {
+                self.selected = value as usize;
+                self.window.write16(common + QUEUE_SELECT, value as u16);
+            }
             mmio::QUEUE_NUM => self.window.write16(common + QUEUE_SIZE, value as u16),
             mmio::QUEUE_READY if value == 1 => self.enable_queue(),
             mmio::QUEUE_NOTIFY => {
-                if let Some(at) = self.notify {
+                if let Some(at) = self.notify.get(value as usize).copied().flatten() {
                     self.window.write16(at, value as u16);
                 }
             }
@@ -553,6 +574,23 @@ mod tests {
         let mut device = Device::new(WRITABLE);
         device.ram[QUEUE_NOTIFY_OFF as usize + 1] = 0xff;
         assert_eq!(activate(&mut device), Err(Error::QueueRejected));
+    }
+
+    #[test]
+    fn each_queue_is_notified_at_its_own_address() {
+        let mut device = Device::new(WRITABLE);
+        let layout = place(crosvm()).unwrap();
+        let mut io = PciTransport::new(&mut device, layout, ids::CONSOLE);
+        for queue in [0, 1] {
+            io.window.ram[QUEUE_NOTIFY_OFF as usize] = 5 + queue as u8;
+            io.write32(mmio::QUEUE_SEL, queue);
+            io.write32(mmio::QUEUE_READY, 1);
+        }
+        io.write32(mmio::QUEUE_NOTIFY, 0);
+        io.write32(mmio::QUEUE_NOTIFY, 1);
+        io.write32(mmio::QUEUE_NOTIFY, 2);
+        let notified: Vec<_> = device.writes.iter().filter(|w| w.0 >= 0x3000).collect();
+        assert_eq!(notified, [&(0x3000 + 5 * 4, 0), &(0x3000 + 6 * 4, 1)]);
     }
 
     #[test]

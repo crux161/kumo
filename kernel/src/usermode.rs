@@ -4652,7 +4652,8 @@ pub fn poll_root_command(env: &mut crate::shell::ShellEnv) -> usize {
         // A diagnostic exchange is not a completed shell line (no extra prompt).
         return 0;
     }
-    let line = core::str::from_utf8(&buf[..len]).unwrap_or("");
+    let asked = buf[..len].strip_prefix(&kumo_abi::sys::SHELL_REPLY);
+    let line = core::str::from_utf8(asked.unwrap_or(&buf[..len])).unwrap_or("");
     env.uptime_ns = kumo_hal::active::monotonic_nanos();
     let preempt = crate::kdemo::preempt_stats();
     env.preempt_ticks = preempt.ticks;
@@ -4660,9 +4661,68 @@ pub fn poll_root_command(env: &mut crate::shell::ShellEnv) -> usize {
     env.preempted_runaways = crate::user_thread::preempted_runaways();
     env.census = shell_census();
     let tasks = crate::kdemo::tasks();
+    if asked.is_some() {
+        let mut out = RootReply {
+            buf: [0; 256],
+            len: 0,
+        };
+        crate::shell::run_command(line, env, &tasks, &mut out);
+        out.flush();
+        send_root_reply(&kumo_abi::sys::SHELL_REPLY_END);
+        // Sora draws its own prompt once it has the whole answer.
+        return 0;
+    }
     let mut out = crate::bootstrap::console::Writer;
     crate::shell::run_command(line, env, &tasks, &mut out);
     len
+}
+
+/// Shell output on its way back to Sora ([`kumo_abi::sys::SHELL_REPLY`]).
+struct RootReply {
+    buf: [u8; 256],
+    len: usize,
+}
+
+impl RootReply {
+    fn flush(&mut self) {
+        if self.len != 0 {
+            send_root_reply(&self.buf[..self.len]);
+            self.len = 0;
+        }
+    }
+}
+
+impl core::fmt::Write for RootReply {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        for &byte in text.as_bytes() {
+            self.buf[self.len] = byte;
+            self.len += 1;
+            if self.len == self.buf.len() {
+                self.flush();
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Queue one message for Sora on the root channel. The channel borrow ends before the wake.
+fn send_root_reply(bytes: &[u8]) {
+    let Some(message) = Message::new(1, bytes, &[])
+        .ok()
+        .and_then(|message| KernelMessage::from_borrowed(message).ok())
+    else {
+        return;
+    };
+    let peer = with_sora_mut(|sora| {
+        let end = sora.kernel_end;
+        let channel = sora.engine.ipc_mut().channel_pair_mut(sora.root_channel)?;
+        let peer = channel.peer_object(end).koid();
+        channel.write(end, message).ok()?;
+        Some(peer)
+    });
+    if let Some(peer) = peer {
+        signal_and_wake(peer);
+    }
 }
 
 /// J966_r33_001 (PLAN/014 MP0): the `mem` census, copied before anything prints. — TEAL

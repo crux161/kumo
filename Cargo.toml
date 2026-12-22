@@ -71,6 +71,7 @@ members = [
     "userland/servers/drv-serial",
     "userland/servers/drv-thermal",
     "userland/servers/drv-virtio-blk",
+    "userland/servers/drv-virtio-console",
     "userland/servers/fatfs",
     "userland/servers/redoxfsd",
     "userland/servers/identityd",

@@ -2126,7 +2126,58 @@ fn log_notice_dec(prefix: &[u8], mut value: u64) {
 /// same ring it would otherwise narrate into, so its bookkeeping must not feed itself.
 /// — TIMBERDOODLE
 fn term(msg: &[u8]) {
-    let _ = kumo_rt::debug_write(msg.as_ptr(), msg.len());
+    let _ = terminal_write(msg.as_ptr(), msg.len());
+}
+
+/// Sora's end of `drv-virtio-console`'s channel, or 0 without one: the host's typing comes in
+/// and terminal output goes out.
+static VIRTIO_CONSOLE: AtomicU32 = AtomicU32::new(0);
+/// The host stopped reading the virtio console, so output for it is dropped until it has room.
+static VIRTIO_CONSOLE_STALLED: AtomicBool = AtomicBool::new(false);
+/// How long one write waits for the host before output is dropped instead.
+const VIRTIO_CONSOLE_PATIENCE_NS: u64 = 1_000_000_000;
+
+/// Write to the terminal: the kernel's console, and the virtio console when there is one. The
+/// kernel log goes to the first alone.
+fn terminal_write(ptr: *const u8, len: usize) -> u64 {
+    let written = kumo_rt::debug_write(ptr, len);
+    if written <= len as u64 {
+        // SAFETY: the caller's buffer, as `debug_write` just read it.
+        virtio_console_write(unsafe { core::slice::from_raw_parts(ptr, written as usize) });
+    }
+    written
+}
+
+fn virtio_console_write(bytes: &[u8]) {
+    let channel = VIRTIO_CONSOLE.load(Ordering::Relaxed);
+    if channel == 0 || bytes.is_empty() {
+        return;
+    }
+    let mut deadline = None;
+    loop {
+        let status = kumo_rt::channel_try_write(Handle(channel), bytes);
+        if status == Errno::Ok.status() {
+            VIRTIO_CONSOLE_STALLED.store(false, Ordering::Relaxed);
+            return;
+        }
+        if status != Errno::ShouldWait.status() {
+            // The driver is gone; the kernel's console still works. The serve port may still
+            // watch this end, so it stays open.
+            VIRTIO_CONSOLE.store(0, Ordering::Relaxed);
+            warn(b"virtio: console driver ended\n");
+            return;
+        }
+        if VIRTIO_CONSOLE_STALLED.load(Ordering::Relaxed) {
+            return;
+        }
+        let now = kumo_rt::clock_get();
+        if now >= *deadline.get_or_insert(now + VIRTIO_CONSOLE_PATIENCE_NS) {
+            VIRTIO_CONSOLE_STALLED.store(true, Ordering::Relaxed);
+            warn(b"virtio: the host is not reading the console; dropping its output\n");
+            return;
+        }
+        kumo_rt::thread_yield();
+    }
 }
 
 /// Set when the serve loop is about to draw its first prompt (J559). Until then everything Sora
@@ -2150,7 +2201,7 @@ fn debug_write(ptr: *const u8, len: usize) -> u64 {
     let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
     if SERVING.load(Ordering::Relaxed) {
         match BACKGROUND.load(Ordering::Relaxed) {
-            0 => kumo_rt::debug_write(ptr, len),
+            0 => terminal_write(ptr, len),
             level => kumo_rt::log_write(level, bytes),
         }
     } else {
@@ -2186,7 +2237,7 @@ fn shell_write(ptr: *const u8, len: usize) -> u64 {
     // Shell output is the terminal's even when a background wake draws it (a prompt after a
     // ttyd restart or a login pause). — TEAL (J985_r52_001)
     if SERVING.load(Ordering::Relaxed) {
-        kumo_rt::debug_write(ptr, len)
+        terminal_write(ptr, len)
     } else {
         debug_write(ptr, len)
     }
@@ -6652,6 +6703,12 @@ extern "C" fn sora_main(
                 port_bind(port, hid_kbd);
             }
         }
+        // The host's typing on a virtio console is a keyboard too.
+        let virtio_console = Handle(VIRTIO_CONSOLE.load(Ordering::Relaxed));
+        let virtio_console_koid = (virtio_console.0 != 0)
+            .then(|| handle_koid(virtio_console))
+            .filter(|&koid| koid != u64::MAX && port_bind(port, virtio_console) == 0)
+            .map(|koid| Handle(koid as u32));
         if let Some(mouse) = mouse_input {
             if mouse_koid != u64::MAX {
                 port_bind(port, mouse);
@@ -7238,11 +7295,16 @@ extern "C" fn sora_main(
                 }
             }
             // keyboard handler — input only (keystrokes → ttyd → parsed command line)
-            if source == kbd_k || (hid_kbd_koid != u64::MAX && source == hid_kbd_k) {
+            if source == kbd_k
+                || (hid_kbd_koid != u64::MAX && source == hid_kbd_k)
+                || virtio_console_koid == Some(source)
+            {
                 // Typing: echo, login, and every command line's replies.
                 BACKGROUND.store(0, Ordering::Relaxed);
                 let input = if source == kbd_k {
                     kbd
+                } else if virtio_console_koid == Some(source) {
+                    virtio_console
                 } else {
                     match hid_keyboard_input {
                         Some(handle) => handle,
@@ -8128,9 +8190,33 @@ fn eval_command(
             // The kernel shell prints `unknown command`; the status says so too.
             fail_status(127);
         }
-        channel_write(root, raw.as_ptr(), raw.len());
+        if VIRTIO_CONSOLE.load(Ordering::Relaxed) == 0 {
+            channel_write(root, raw.as_ptr(), raw.len());
+        } else if !kernel_shell(root, raw) {
+            fail_status(1);
+        }
     }
     true
+}
+
+/// Have the kernel's shell run `line` and print its answer here: the kernel's own console is not
+/// the only terminal. False when the answer never came.
+fn kernel_shell(root: Handle, line: &[u8]) -> bool {
+    let request = [&kumo_abi::sys::SHELL_REPLY[..], line].concat();
+    if channel_write(root, request.as_ptr(), request.len()) != 0 {
+        return false;
+    }
+    let mut answer = [0u8; 256];
+    while let Some(n) = actor_read(root, &mut answer) {
+        if answer[..n] == kumo_abi::sys::SHELL_REPLY_END {
+            return true;
+        }
+        if n == 0 {
+            return false;
+        }
+        shell_write(answer.as_ptr(), n);
+    }
+    false
 }
 
 /// Run a program with one self-terminating bootstrap startup message. stdout (a channel Sora
@@ -13337,11 +13423,24 @@ fn spawn_virtio_disk(initrd: Handle) {
     #[cfg(target_arch = "x86_64")]
     {
         let rsdp = with_boot_info(|boot| boot.platform.acpi_rsdp).unwrap_or(0);
-        if let Some((resource, bootstrap)) = virtio_pci::find_disk(root, rsdp) {
-            if start_virtio_driver(initrd, resource, &bootstrap.encode()) {
-                log(b"virtio: PCI block device; drv-virtio-blk serves /dev/disk5s1\n");
+        if let Some(bus) = virtio_pci::Bus::open(root, rsdp) {
+            if let Some((resource, bootstrap)) = bus.find(&virtio_pci::DISK) {
+                if start_virtio_disk(initrd, resource, &bootstrap.encode()) {
+                    log(b"virtio: PCI block device; drv-virtio-blk serves /dev/disk5s1\n");
+                }
             }
-            return;
+            if let Some((resource, bootstrap)) = bus.find(&virtio_pci::CONSOLE) {
+                if let Some(channel) = start_virtio_driver(
+                    initrd,
+                    kumo_abi::DRV_VIRTIO_CONSOLE_PATH,
+                    b"drv-virtio-console",
+                    resource,
+                    &bootstrap.encode(),
+                ) {
+                    VIRTIO_CONSOLE.store(channel.0, Ordering::Relaxed);
+                    log(b"virtio: PCI console; drv-virtio-console carries the terminal\n");
+                }
+            }
         }
     }
     let Some(window) = board().and_then(|board| board.spec().virtio_mmio) else {
@@ -13394,7 +13493,7 @@ fn spawn_virtio_disk(initrd: Handle) {
     bootstrap[1..9].copy_from_slice(&page.to_le_bytes());
     bootstrap[9..13].copy_from_slice(&((address - page) as u32).to_le_bytes());
     bootstrap[13..17].copy_from_slice(&irq.to_le_bytes());
-    if start_virtio_driver(initrd, resource, &bootstrap) {
+    if start_virtio_disk(initrd, resource, &bootstrap) {
         log(b"virtio: block transport in slot ");
         log_dec(u64::from(slot));
         log(b"; drv-virtio-blk serves /dev/disk5s1\n");
@@ -13402,12 +13501,34 @@ fn spawn_virtio_disk(initrd: Handle) {
 }
 
 /// Start `drv-virtio-blk` with `resource` and its `bootstrap` frame, as storage slot 5.
-fn start_virtio_driver(initrd: Handle, resource: Handle, bootstrap: &[u8]) -> bool {
+fn start_virtio_disk(initrd: Handle, resource: Handle, bootstrap: &[u8]) -> bool {
+    let Some(control) = start_virtio_driver(
+        initrd,
+        kumo_abi::DRV_VIRTIO_BLK_PATH,
+        b"drv-virtio-blk",
+        resource,
+        bootstrap,
+    ) else {
+        return false;
+    };
+    STORAGE_CONTROLS[sora::VIRTIO_STORAGE].store(control.0, Ordering::Relaxed);
+    true
+}
+
+/// Start the driver at `path` and send it `resource` with its `bootstrap` frame. Returns Sora's
+/// end of the driver's channel.
+fn start_virtio_driver(
+    initrd: Handle,
+    path: &str,
+    name: &[u8],
+    resource: Handle,
+    bootstrap: &[u8],
+) -> Option<Handle> {
     let (control_raw, driver_raw) = channel_create_pair();
     if control_raw == u64::MAX || driver_raw == u64::MAX {
         let _ = handle_close(resource);
         log(b"virtio: control channel unavailable\n");
-        return false;
+        return None;
     }
     let control = Handle(control_raw as u32);
     if channel_write_with_handle(control, bootstrap.as_ptr(), bootstrap.len(), resource)
@@ -13415,25 +13536,24 @@ fn start_virtio_driver(initrd: Handle, resource: Handle, bootstrap: &[u8]) -> bo
     {
         let _ = handle_close(resource);
         log(b"virtio: driver bootstrap failed\n");
-        return false;
+        return None;
     }
     let flags = (ProcessRunFlags::ASYNC | ProcessRunFlags::TRANSFER_ARG2).bits();
     let mut kept = None;
     if !run_elf_threads(
         initrd,
-        kumo_abi::DRV_VIRTIO_BLK_PATH.as_bytes(),
+        path.as_bytes(),
         0,
         driver_raw,
         flags,
-        b"drv-virtio-blk",
+        name,
         0,
         Some(&mut kept),
     ) {
         let _ = handle_close(control);
-        return false;
+        return None;
     }
-    STORAGE_CONTROLS[sora::VIRTIO_STORAGE].store(control.0, Ordering::Relaxed);
-    true
+    Some(control)
 }
 
 /// The work volume's VMO (SH8-b). Sora keeps its own handle, so the volume's bytes outlive the

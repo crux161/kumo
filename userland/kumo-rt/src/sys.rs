@@ -891,6 +891,30 @@ pub fn channel_write(_channel: Handle, _ptr: *const u8, _len: usize) -> Status {
     kumo_abi::Errno::NotSupported.status()
 }
 
+/// Write one message unless the reader's inbox is full, which answers `Errno::ShouldWait`: the
+/// kernel's pipe bound (`CHANNEL_WRITE_BOUNDED`), without parking.
+#[cfg(any(
+    target_arch = "aarch64",
+    all(target_arch = "x86_64", target_os = "none")
+))]
+pub fn channel_try_write(channel: Handle, bytes: &[u8]) -> Status {
+    syscall(
+        Syscall::ChannelWrite,
+        channel.0 as u64,
+        bytes.as_ptr() as u64,
+        bytes.len() as u64,
+        kumo_abi::sys::CHANNEL_WRITE_BOUNDED | kumo_abi::sys::CHANNEL_WRITE_NONBLOCK,
+    ) as Status
+}
+
+#[cfg(not(any(
+    target_arch = "aarch64",
+    all(target_arch = "x86_64", target_os = "none")
+)))]
+pub fn channel_try_write(_channel: Handle, _bytes: &[u8]) -> Status {
+    kumo_abi::Errno::NotSupported.status()
+}
+
 /// Call a server over `handle` with up to [`kumo_abi::MAX_CALL_BYTES`] payload bytes and block
 /// until it replies or `deadline_ns` (absolute monotonic nanoseconds; `0` = no deadline)
 /// passes (AX2).

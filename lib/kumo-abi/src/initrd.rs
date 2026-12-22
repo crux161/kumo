@@ -45,6 +45,8 @@ pub const REDOXFSD_PATH: &str = "bin/redoxfsd";
 pub const REDOXPROBE_PATH: &str = "bin/redoxprobe";
 /// SH8-d (j930): the virtio-blk disk driver Sora starts on boards with a virtio-mmio window.
 pub const DRV_VIRTIO_BLK_PATH: &str = "bin/drv-virtio-blk";
+/// The virtio PCI console driver Sora starts on amd64.
+pub const DRV_VIRTIO_CONSOLE_PATH: &str = "bin/drv-virtio-console";
 pub const FAT32_IMG_PATH: &str = "bin/fat32.img";
 /// The identity service (PLAN/012): handed `/etc/passwd`, `/etc/group` and `/etc/shadow` as one
 /// read-only bundle, it answers `verify` and `lookup` and is the only process that checks a

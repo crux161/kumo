@@ -1,7 +1,7 @@
-//! amd64: find a virtio disk on PCI and hand it to `drv-virtio-blk`.
+//! amd64: find virtio devices on PCI and hand each to its driver.
 //!
 //! Configuration space is memory-mapped where ACPI's MCFG table says. Sora holds the root
-//! Resource, so it reads the tables, scans bus 0 and programs MSI-X itself. The driver's whole
+//! Resource, so it reads the tables, scans bus 0 and programs MSI-X itself. A driver's whole
 //! authority is the pages holding the virtio registers plus one interrupt vector: not
 //! configuration space, and not the MSI-X table.
 //!
@@ -16,7 +16,7 @@ use kumo_pcie::function::{
     COMMAND_MEMORY, CONFIG_LEN, DEVICES, FUNCTIONS,
 };
 use kumo_rt::{handle_close, resource_create_child, resource_mint_mmio, vmar_map, vmar_unmap};
-use kumo_virtio::pci::{is_block, locate, Bootstrap, PciTransport, Window};
+use kumo_virtio::pci::{is_block, is_console, locate, Bootstrap, PciTransport, Window};
 use kumo_virtio::{block, device_features, ids};
 use niji_loader::acpi::mcfg::{find_segment, EcamWindow};
 use niji_loader::acpi::{RootTable, Rsdp, SdtHeader, RSDP_V2_MIN_LEN, SDT_HEADER_LEN};
@@ -144,55 +144,96 @@ fn find_ecam(root: Handle, rsdp: u64) -> Option<EcamWindow> {
     })
 }
 
-/// The first writable modern block device on bus 0, routed to an MSI-X vector and ready for its
-/// driver. The boot disk is a read-only virtio device too; it is reset and otherwise left alone.
-pub fn find_disk(root: Handle, rsdp: u64) -> Option<(Handle, Bootstrap)> {
-    let Some(ecam) = find_ecam(root, rsdp).filter(|ecam| ecam.start_bus == 0) else {
-        crate::diag(b"virtio: no PCI configuration window (ACPI MCFG)\n");
-        return None;
-    };
-    let Some(bus) = Mapped::new(root, ecam.base, BUS_LEN, CONFIG_VA, true) else {
-        crate::log(b"virtio: PCI configuration map failed\n");
-        return None;
-    };
-    for device in 0..DEVICES {
-        for function in 0..FUNCTIONS {
-            let mut io = Config {
-                bus: &bus,
-                page: page_offset(device, function),
-            };
-            debug_assert!(io.page + CONFIG_LEN <= BUS_LEN);
-            let Some(found) = Function::read(&mut io) else {
-                if function == 0 {
-                    break;
-                }
-                continue;
-            };
-            if is_block(&found) {
-                match prepare(root, &mut io, &found) {
-                    Ok(ready) => return Some(ready),
-                    Err(reason) => {
-                        crate::diag(b"virtio: PCI 00:");
-                        crate::diag_hex(u64::from(device));
-                        crate::diag(b" skipped: ");
-                        crate::diag(reason);
-                        crate::diag(b"\n");
+/// What to look for, and the interrupt line its driver gets.
+pub struct Kind {
+    matches: fn(&Function) -> bool,
+    id: u32,
+    irq: u32,
+    /// Why a device offering these features will not do.
+    refuse: fn(u64) -> Option<&'static [u8]>,
+    missing: &'static [u8],
+}
+
+/// A writable disk. The boot disk is a read-only virtio device too; it is reset and otherwise
+/// left alone.
+pub const DISK: Kind = Kind {
+    matches: is_block,
+    id: ids::BLOCK,
+    irq: x86_msi::FIRST_VECTOR,
+    refuse: |features| (features & block::FEATURE_RO != 0).then_some(b"read-only disk"),
+    missing: b"virtio: no writable block device on PCI bus 0\n",
+};
+
+pub const CONSOLE: Kind = Kind {
+    matches: is_console,
+    id: ids::CONSOLE,
+    irq: x86_msi::FIRST_VECTOR + 1,
+    refuse: |_| None,
+    missing: b"virtio: no console on PCI bus 0\n",
+};
+
+/// Bus 0's configuration space, mapped for as long as this lives.
+pub struct Bus {
+    root: Handle,
+    config: Mapped,
+}
+
+impl Bus {
+    pub fn open(root: Handle, rsdp: u64) -> Option<Self> {
+        let Some(ecam) = find_ecam(root, rsdp).filter(|ecam| ecam.start_bus == 0) else {
+            crate::diag(b"virtio: no PCI configuration window (ACPI MCFG)\n");
+            return None;
+        };
+        let Some(config) = Mapped::new(root, ecam.base, BUS_LEN, CONFIG_VA, true) else {
+            crate::log(b"virtio: PCI configuration map failed\n");
+            return None;
+        };
+        Some(Self { root, config })
+    }
+
+    /// The first usable modern device of `kind`, routed to its MSI-X vector and ready for its
+    /// driver.
+    pub fn find(&self, kind: &Kind) -> Option<(Handle, Bootstrap)> {
+        for device in 0..DEVICES {
+            for function in 0..FUNCTIONS {
+                let mut io = Config {
+                    bus: &self.config,
+                    page: page_offset(device, function),
+                };
+                debug_assert!(io.page + CONFIG_LEN <= BUS_LEN);
+                let Some(found) = Function::read(&mut io) else {
+                    if function == 0 {
+                        break;
+                    }
+                    continue;
+                };
+                if (kind.matches)(&found) {
+                    match prepare(self.root, &mut io, &found, kind) {
+                        Ok(ready) => return Some(ready),
+                        Err(reason) => {
+                            crate::diag(b"virtio: PCI 00:");
+                            crate::diag_hex(u64::from(device));
+                            crate::diag(b" skipped: ");
+                            crate::diag(reason);
+                            crate::diag(b"\n");
+                        }
                     }
                 }
-            }
-            if function == 0 && !found.multifunction {
-                break;
+                if function == 0 && !found.multifunction {
+                    break;
+                }
             }
         }
+        crate::diag(kind.missing);
+        None
     }
-    crate::diag(b"virtio: no writable block device on PCI bus 0\n");
-    None
 }
 
 fn prepare(
     root: Handle,
     io: &mut Config<'_>,
     function: &Function,
+    kind: &Kind,
 ) -> Result<(Handle, Bootstrap), &'static [u8]> {
     let msix = function.msix(io).ok_or(&b"no MSI-X"[..])?;
     let layout = locate(io, function, Some(&msix)).map_err(|_| &b"unusable register layout"[..])?;
@@ -206,19 +247,18 @@ fn prepare(
     };
     let features =
         Mapped::new(root, layout.base, layout.len.into(), REGISTERS_VA, true).and_then(|mapped| {
-            PciTransport::new(Registers(mapped), layout, ids::BLOCK).offered_features()
+            PciTransport::new(Registers(mapped), layout, kind.id).offered_features()
         });
     let refused: Option<&'static [u8]> = match features {
         None => Some(b"registers do not answer"),
         Some(bits) if bits & device_features::VERSION_1 == 0 => Some(b"legacy only"),
-        Some(bits) if bits & block::FEATURE_RO != 0 => Some(b"read-only disk"),
-        Some(_) => None,
+        Some(bits) => (kind.refuse)(bits),
     };
     if let Some(reason) = refused {
         restore(io);
         return Err(reason);
     }
-    let irq = x86_msi::FIRST_VECTOR;
+    let irq = kind.irq;
     let (Some(entries), Some(resource)) = (
         Mapped::new(root, table, msix.table_len(), MSIX_VA, true),
         crate::syscall_handle(resource_create_child(

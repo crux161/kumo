@@ -312,6 +312,12 @@ pub const KERNEL_SHELL_COMMANDS: &[&str] = &[
 /// child wait. A leading NUL keeps it from ever being a typed shell line.
 pub const SORA_SERVING: [u8; 4] = *b"\0SRV";
 
+/// Before a line on the root channel: answer it there, not on the kernel's console. The output
+/// comes back in messages of at most 256 bytes, then [`SHELL_REPLY_END`] alone. Sora asks this
+/// way when its terminal is somewhere the kernel's console does not reach.
+pub const SHELL_REPLY: [u8; 4] = *b"\0SHL";
+pub const SHELL_REPLY_END: [u8; 1] = [0];
+
 /// `LogLevel`'s level argument that reports the console level without changing it.
 pub const LOG_LEVEL_QUERY: u64 = u64::MAX;
 

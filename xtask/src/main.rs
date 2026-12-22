@@ -2054,6 +2054,7 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
     let ttyd = build_x86_user_bin(root, "ttyd")?;
     let drv_blk = build_x86_user_bin(root, "drv-blk")?;
     let drv_virtio_blk = build_x86_user_bin(root, "drv-virtio-blk")?;
+    let drv_virtio_console = build_x86_user_bin(root, "drv-virtio-console")?;
     let fatfs = build_x86_user_bin(root, "fatfs")?;
     let redoxfsd = build_x86_user_bin(root, "redoxfsd")?;
     let redoxprobe = if redoxprobe_wanted()? {
@@ -2078,6 +2079,10 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
         (TTYD_PATH, ttyd.as_slice()),
         (DRV_BLK_PATH, drv_blk.as_slice()),
         (kumo_abi::DRV_VIRTIO_BLK_PATH, drv_virtio_blk.as_slice()),
+        (
+            kumo_abi::DRV_VIRTIO_CONSOLE_PATH,
+            drv_virtio_console.as_slice(),
+        ),
         (FATFS_PATH, fatfs.as_slice()),
         (kumo_abi::REDOXFSD_PATH, redoxfsd.as_slice()),
         (FAT32_IMG_PATH, fat32_img.as_slice()),

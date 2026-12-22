@@ -23,10 +23,10 @@ use kumo_rt::{
     resource_mint_mmio, vmar_map, vmo_create_contiguous,
 };
 use kumo_virtio::blk::{
-    acknowledge_interrupt, read_capacity, BlockQueue, DmaRegion, Op, Outcome, RegionLayout,
-    QUEUE_SIZE,
+    acknowledge_interrupt, read_capacity, BlockQueue, Op, Outcome, RegionLayout, QUEUE_SIZE,
 };
-use kumo_virtio::pci::{Bootstrap, PciTransport, Window};
+use kumo_virtio::mapped::{Dma, PciWindow};
+use kumo_virtio::pci::{Bootstrap, PciTransport};
 use kumo_virtio::{
     activate_block_queue, ids, negotiate_writable_block, RegisterIo, SplitQueueMemory,
 };
@@ -63,30 +63,6 @@ impl RegisterIo for Mmio {
     }
 }
 
-/// The mapped registers of a virtio PCI function; the transport keeps offsets inside them.
-struct PciWindow(u64);
-
-macro_rules! window_access {
-    ($($read:ident $write:ident $word:ty),*) => {
-        $(
-            fn $read(&mut self, offset: u32) -> $word {
-                // SAFETY: `self.0` maps the function's registers (Device memory) for this process,
-                // and `Bootstrap::decode` bounded every structure to that mapping.
-                unsafe { ((self.0 + u64::from(offset)) as *const $word).read_volatile() }
-            }
-
-            fn $write(&mut self, offset: u32, value: $word) {
-                // SAFETY: as the read.
-                unsafe { ((self.0 + u64::from(offset)) as *mut $word).write_volatile(value) }
-            }
-        )*
-    };
-}
-
-impl Window for PciWindow {
-    window_access!(read8 write8 u8, read16 write16 u16, read32 write32 u32);
-}
-
 enum Transport {
     Mmio(Mmio),
     Pci(PciTransport<PciWindow>),
@@ -104,43 +80,6 @@ impl RegisterIo for Transport {
         match self {
             Self::Mmio(io) => io.write32(offset, value),
             Self::Pci(io) => io.write32(offset, value),
-        }
-    }
-}
-
-struct Dma {
-    va: u64,
-    phys: u64,
-    len: usize,
-}
-
-impl DmaRegion for Dma {
-    fn device_addr(&self) -> u64 {
-        self.phys
-    }
-
-    fn write(&mut self, offset: usize, bytes: &[u8]) {
-        assert!(offset + bytes.len() <= self.len);
-        // SAFETY: inside this process's private DMA mapping; volatile so the device sees each
-        // byte (the J539/J540 noalias lesson).
-        for (i, b) in bytes.iter().enumerate() {
-            unsafe { ((self.va + (offset + i) as u64) as *mut u8).write_volatile(*b) }
-        }
-    }
-
-    fn read(&mut self, offset: usize, out: &mut [u8]) {
-        assert!(offset + out.len() <= self.len);
-        for (i, b) in out.iter_mut().enumerate() {
-            // SAFETY: as `write`.
-            *b = unsafe { ((self.va + (offset + i) as u64) as *const u8).read_volatile() };
-        }
-    }
-
-    fn barrier(&mut self) {
-        // Order DMA-visible accesses against each other and the doorbell (outer shareable).
-        #[cfg(target_arch = "aarch64")]
-        unsafe {
-            core::arch::asm!("dmb osh", options(nostack, preserves_flags));
         }
     }
 }
@@ -424,7 +363,8 @@ extern "C" fn main(
     }
     let mut io = match pci {
         Some(boot) => Transport::Pci(PciTransport::new(
-            PciWindow(MMIO_VA),
+            // SAFETY: the whole window was just mapped here, and `decode` checked the layout.
+            unsafe { PciWindow::new(MMIO_VA) },
             boot.layout,
             ids::BLOCK,
         )),
@@ -452,11 +392,8 @@ extern "C" fn main(
     {
         fail(b"drv-virtio-blk: DMA map failed\n");
     }
-    let mem = Dma {
-        va: DMA_VA,
-        phys,
-        len: layout.total_len,
-    };
+    // SAFETY: just mapped, private to this process, and used only through this value.
+    let mem = unsafe { Dma::new(DMA_VA, phys, layout.total_len) };
     let active = match activate_block_queue(
         &mut io,
         negotiated,
