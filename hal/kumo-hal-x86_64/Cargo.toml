@@ -10,6 +10,7 @@ version.workspace = true
 
 [dependencies]
 kumo-fbcon = { workspace = true }
+kumo-abi = { workspace = true }
 niji-loader = { path = "../../boot/niji-loader" }
 
 [lib]

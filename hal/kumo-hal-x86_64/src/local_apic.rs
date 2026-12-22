@@ -28,6 +28,7 @@ const TIMER_LVT: u32 = 0x832;
 const TIMER_INITIAL_COUNT: u32 = 0x838;
 const TIMER_CURRENT_COUNT: u32 = 0x839;
 const TIMER_DIVIDE: u32 = 0x83e;
+const SELF_IPI: u32 = 0x83f;
 
 const SOFTWARE_ENABLE: u32 = 1 << 8;
 const TIMER_MASKED: u32 = 1 << 16;
@@ -107,6 +108,12 @@ fn acknowledge<IO: ApicIo>(io: &mut IO) {
 #[cfg(target_os = "none")]
 pub(crate) fn acknowledge_external() {
     acknowledge(&mut HardwareMsrs);
+}
+
+/// Pend `vector` on this CPU; it is taken once interrupts are next enabled.
+#[cfg(target_os = "none")]
+pub(crate) fn raise_self(vector: u8) {
+    HardwareMsrs.write(SELF_IPI, u32::from(vector));
 }
 
 #[cfg(target_os = "none")]

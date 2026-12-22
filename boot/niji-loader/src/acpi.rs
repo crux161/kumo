@@ -10,6 +10,7 @@
 //! the next discovery layer may map. ACPI 6.3 §§5.2.5–5.2.8 are the governing format definitions.
 
 pub mod madt;
+pub mod mcfg;
 
 pub const RSDP_V1_LEN: usize = 20;
 pub const RSDP_V2_MIN_LEN: usize = 36;

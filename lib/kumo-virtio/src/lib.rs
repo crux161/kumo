@@ -8,6 +8,7 @@
 //! SH8-d (j930): [`blk`] adds the request engine `drv-virtio-blk` drives.
 
 pub mod blk;
+pub mod pci;
 
 pub mod mmio {
     pub const MAGIC: u32 = 0x7472_6976;

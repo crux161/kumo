@@ -2053,6 +2053,7 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
     let svc_health = build_x86_user_bin(root, "svc-health")?;
     let ttyd = build_x86_user_bin(root, "ttyd")?;
     let drv_blk = build_x86_user_bin(root, "drv-blk")?;
+    let drv_virtio_blk = build_x86_user_bin(root, "drv-virtio-blk")?;
     let fatfs = build_x86_user_bin(root, "fatfs")?;
     let identityd = build_x86_user_bin(root, "identityd")?;
     let lua_repl = build_x86_user_bin(root, "lua-repl")?;
@@ -2070,6 +2071,7 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
         (SVC_HEALTH_PATH, svc_health.as_slice()),
         (TTYD_PATH, ttyd.as_slice()),
         (DRV_BLK_PATH, drv_blk.as_slice()),
+        (kumo_abi::DRV_VIRTIO_BLK_PATH, drv_virtio_blk.as_slice()),
         (FATFS_PATH, fatfs.as_slice()),
         (FAT32_IMG_PATH, fat32_img.as_slice()),
         (IDENTITYD_PATH, identityd.as_slice()),

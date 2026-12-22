@@ -442,6 +442,16 @@ pub const fn interrupt_authority_key(irq: u32) -> u32 {
     }
 }
 
+/// Message-signalled interrupts on amd64: an IRQ number in this range is the local-APIC vector a
+/// PCI function's MSI-X entry raises. The kernel delivers it; whoever owns the function's
+/// configuration space (Sora) programs [`ADDRESS`](x86_msi::ADDRESS) and the vector as the data.
+pub mod x86_msi {
+    pub const FIRST_VECTOR: u32 = 0x32;
+    pub const LAST_VECTOR: u32 = 0x3e;
+    /// Fixed delivery to the boot CPU, local-APIC ID 0.
+    pub const ADDRESS: u64 = 0xfee0_0000;
+}
+
 /// Options for [`Syscall::ProcessRun`].
 ///
 /// Unmarked arguments are copied into the child when they name handles. A

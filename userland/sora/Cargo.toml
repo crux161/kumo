@@ -36,6 +36,7 @@ kumo-xhci = { path = "../../lib/kumo-xhci" }
 kumoza = { path = "../kumoza" }
 linked_list_allocator = "0.10.6"
 ls = { path = "../ls" }
+niji-loader = { path = "../../boot/niji-loader" }
 persona-linux = { path = "../persona-linux" }
 persona-posix = { path = "../persona-posix" }
 svc-health = { path = "../servers/svc-health" }

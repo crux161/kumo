@@ -9,6 +9,9 @@
 
 extern crate alloc;
 
+#[cfg(target_arch = "x86_64")]
+mod virtio_pci;
+
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use drv_blk::BlockAccess;
 use kumo_abi::{
@@ -13305,17 +13308,22 @@ fn umount_command(cmd: &kumoza::Command, cwd: &WorkingDirectory) {
     ]);
 }
 
-/// The board this boot runs on, from BootInfo (j930). Mapped briefly; `None` without BootInfo.
+/// The board this boot runs on, from BootInfo (j930).
 fn board() -> Option<kumo_bsp::Board> {
+    with_boot_info(|boot| kumo_bsp::Board::from_id(boot.board_id())).flatten()
+}
+
+/// Read BootInfo, mapped briefly; `None` without one.
+fn with_boot_info<R>(read: impl FnOnce(&BootInfo) -> R) -> Option<R> {
     const PEEK_VA: u64 = kumo_rt::USER_WINDOW_BASE + 0x3f10_0000;
     let vmo = Handle(BOOTINFO_VMO_HANDLE.load(Ordering::Relaxed) as u32);
     if vmo.0 == 0 || vmar_map(Handle(0), vmo, 0, PEEK_VA, 4096, VmarFlags::READ.0) != 0 {
         return None;
     }
     // SAFETY: the kernel populated this BootInfo page, mapped read-only just above.
-    let board = kumo_bsp::Board::from_id(unsafe { &*(PEEK_VA as *const BootInfo) }.board_id());
+    let result = read(unsafe { &*(PEEK_VA as *const BootInfo) });
     let _ = kumo_rt::vmar_unmap(PEEK_VA, 4096);
-    board
+    Some(result)
 }
 
 /// j930 (SH8-d, D2): probe the board's virtio-mmio window (read-only) and start
@@ -13325,10 +13333,20 @@ fn board() -> Option<kumo_bsp::Board> {
 fn spawn_virtio_disk(initrd: Handle) {
     use kumo_virtio::{ids, mmio};
     const PROBE_VA: u64 = kumo_rt::USER_WINDOW_BASE + 0x3f00_0000;
+    let root = Handle(ROOT_RESOURCE.load(Ordering::Relaxed) as u32);
+    #[cfg(target_arch = "x86_64")]
+    {
+        let rsdp = with_boot_info(|boot| boot.platform.acpi_rsdp).unwrap_or(0);
+        if let Some((resource, bootstrap)) = virtio_pci::find_disk(root, rsdp) {
+            if start_virtio_driver(initrd, resource, &bootstrap.encode()) {
+                log(b"virtio: PCI block device; drv-virtio-blk serves /dev/disk5s1\n");
+            }
+            return;
+        }
+    }
     let Some(window) = board().and_then(|board| board.spec().virtio_mmio) else {
         return;
     };
-    let root = Handle(ROOT_RESOURCE.load(Ordering::Relaxed) as u32);
     let len = (u64::from(window.slots) * window.stride).next_multiple_of(0x1000);
     let Some(view) = syscall_handle(resource_mint_mmio(root, window.base, len)) else {
         log(b"virtio: window mint failed\n");
@@ -13371,24 +13389,33 @@ fn spawn_virtio_disk(initrd: Handle) {
         log(b"virtio: transport resource failed\n");
         return;
     };
-    let (control_raw, driver_raw) = channel_create_pair();
-    if control_raw == u64::MAX || driver_raw == u64::MAX {
-        let _ = handle_close(resource);
-        log(b"virtio: control channel unavailable\n");
-        return;
-    }
-    let control = Handle(control_raw as u32);
     let mut bootstrap = [0u8; 17];
     bootstrap[0] = b'R';
     bootstrap[1..9].copy_from_slice(&page.to_le_bytes());
     bootstrap[9..13].copy_from_slice(&((address - page) as u32).to_le_bytes());
     bootstrap[13..17].copy_from_slice(&irq.to_le_bytes());
+    if start_virtio_driver(initrd, resource, &bootstrap) {
+        log(b"virtio: block transport in slot ");
+        log_dec(u64::from(slot));
+        log(b"; drv-virtio-blk serves /dev/disk5s1\n");
+    }
+}
+
+/// Start `drv-virtio-blk` with `resource` and its `bootstrap` frame, as storage slot 5.
+fn start_virtio_driver(initrd: Handle, resource: Handle, bootstrap: &[u8]) -> bool {
+    let (control_raw, driver_raw) = channel_create_pair();
+    if control_raw == u64::MAX || driver_raw == u64::MAX {
+        let _ = handle_close(resource);
+        log(b"virtio: control channel unavailable\n");
+        return false;
+    }
+    let control = Handle(control_raw as u32);
     if channel_write_with_handle(control, bootstrap.as_ptr(), bootstrap.len(), resource)
         != Errno::Ok.status()
     {
         let _ = handle_close(resource);
         log(b"virtio: driver bootstrap failed\n");
-        return;
+        return false;
     }
     let flags = (ProcessRunFlags::ASYNC | ProcessRunFlags::TRANSFER_ARG2).bits();
     let mut kept = None;
@@ -13403,12 +13430,10 @@ fn spawn_virtio_disk(initrd: Handle) {
         Some(&mut kept),
     ) {
         let _ = handle_close(control);
-        return;
+        return false;
     }
     STORAGE_CONTROLS[sora::VIRTIO_STORAGE].store(control.0, Ordering::Relaxed);
-    log(b"virtio: block transport in slot ");
-    log_dec(u64::from(slot));
-    log(b"; drv-virtio-blk serves /dev/disk5s1\n");
+    true
 }
 
 /// The work volume's VMO (SH8-b). Sora keeps its own handle, so the volume's bytes outlive the

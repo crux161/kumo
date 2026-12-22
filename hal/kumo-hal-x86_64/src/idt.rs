@@ -342,6 +342,9 @@ mod metal {
         if crate::io_apic::handle(frame.vector as u8) {
             return;
         }
+        if crate::msi::handle(frame.vector as u8) {
+            return;
+        }
         if frame.vector >= crate::legacy_irq::INTERRUPT_VECTOR_BASE as u64
             && frame.vector
                 < (crate::legacy_irq::INTERRUPT_VECTOR_BASE

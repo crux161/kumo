@@ -10,3 +10,6 @@ version.workspace = true
 path = "src/lib.rs"
 test = true
 doctest = false
+
+[dependencies]
+kumo-pcie.workspace = true

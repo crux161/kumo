@@ -13,6 +13,7 @@ pub mod idt;
 mod io_apic;
 mod legacy_irq;
 mod local_apic;
+mod msi;
 mod paging;
 mod pci_serial;
 mod platform_acpi;
@@ -1219,11 +1220,17 @@ pub fn set_interrupt_hook(hook: extern "C" fn(u32)) {
 /// Deliver one scheduler tick to the installed interrupt hook, if any.
 #[cfg(any(target_os = "none", test))]
 pub(crate) fn run_timer_interrupt_hook() {
+    run_interrupt_hook(TIMER_IRQ_KEY);
+}
+
+/// Deliver one interrupt, by the kernel's IRQ number, to the installed hook, if any.
+#[cfg(any(target_os = "none", test))]
+pub(crate) fn run_interrupt_hook(irq: u32) {
     let hook = INTERRUPT_HOOK.load(core::sync::atomic::Ordering::Relaxed);
     if hook != 0 {
         // SAFETY: only ever set from `set_interrupt_hook` with a real `extern "C" fn(u32)`.
         let hook: extern "C" fn(u32) = unsafe { core::mem::transmute(hook) };
-        hook(TIMER_IRQ_KEY);
+        hook(irq);
     }
 }
 
@@ -1518,9 +1525,6 @@ pub fn configure_tlmm_gpio_interrupt(_pin: u32, _flags: u32, _irq_key: u32) -> b
     false
 }
 
-/// x86 has no GIC; device interrupt routing here is IOAPIC-based and configured elsewhere, so this
-/// is a no-op success (the interrupt binding still registers). Exists so the arch-generic kernel
-/// can name one `configure_spi_interrupt`.
 /// No PSCI on x86; a reset here would go through the 0xcf9 reset control register or ACPI.
 /// Exists so arch-generic kernel code can name one `system_reset`.
 pub fn system_reset() {}
@@ -1600,15 +1604,36 @@ pub fn halt_cpu() -> ! {
     }
 }
 
+/// Accept a device interrupt line. x86 lines are message-signalled ([`msi`]), and the arch-generic
+/// kernel keeps the arm64 names. Any other line is refused: nothing would ever deliver it.
+#[cfg(target_os = "none")]
+pub fn configure_spi_interrupt(irq: u32) -> bool {
+    msi::configure(irq)
+}
+
+#[cfg(target_os = "none")]
+pub fn mask_spi_interrupt(irq: u32) -> bool {
+    msi::mask(irq)
+}
+
+/// Unmask a line its driver has serviced; a message that arrived meanwhile is raised again.
+#[cfg(target_os = "none")]
+pub fn unmask_spi_interrupt(irq: u32) -> bool {
+    msi::unmask(irq)
+}
+
+/// Host builds of the kernel exercise its bindings with arm64 line numbers, as on that backend.
+#[cfg(not(target_os = "none"))]
 pub fn configure_spi_interrupt(_irq: u32) -> bool {
     true
 }
 
-/// No GIC on x86; device-line masking is IOAPIC-side and handled elsewhere.
+#[cfg(not(target_os = "none"))]
 pub fn mask_spi_interrupt(_irq: u32) -> bool {
     true
 }
 
+#[cfg(not(target_os = "none"))]
 pub fn unmask_spi_interrupt(_irq: u32) -> bool {
     true
 }

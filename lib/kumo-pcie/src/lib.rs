@@ -24,6 +24,7 @@ use core::fmt;
 use kumo_fdt::{be32, status_enabled, string_list_contains, string_value, Fdt, Node};
 
 pub mod endpoint;
+pub mod function;
 pub mod nvme;
 
 /// APB client window of PCIe3_4L (TRM Table 11-1), which selects the M.2 controller.
