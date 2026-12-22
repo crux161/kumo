@@ -2,8 +2,9 @@
 //! brings Ethernet frames in and queue 1 takes them out. Each buffer is a [`HEADER_LEN`]-byte
 //! header and one whole frame.
 //!
-//! With no offload negotiated the header carries nothing: the device must hand over complete
-//! frames with finished checksums, and gets the same.
+//! With no offload negotiated the device must hand over complete frames with finished checksums,
+//! and gets the same. Its header may still carry a remark, such as that somebody has already
+//! verified the checksum: Linux passes that on from a real network card. Remarks are ignored.
 
 use crate::blk::DmaRegion;
 use crate::buffers::{BufferQueue, Shape};
@@ -16,6 +17,8 @@ pub const FRAME_MAX: usize = 1514;
 const FRAME_MIN: usize = 14;
 /// `virtio_net_hdr_v1`. A VERSION_1 device always uses the form with `num_buffers`.
 pub const HEADER_LEN: usize = 12;
+/// The one header flag that means work left for the driver: the checksum is not finished.
+const NEEDS_CHECKSUM: u8 = 1;
 pub const RECEIVE_BUFFERS: u16 = 32;
 pub const TRANSMIT_BUFFERS: u16 = 16;
 /// Room for more than the largest frame, so one that is too long is seen as such.
@@ -102,12 +105,14 @@ impl Net {
             return Ok(None);
         };
         let at = self.receive.buffer(slot);
-        // `flags` and `gso_type`: work left for the driver, which it never agreed to do.
+        // An unfinished checksum or a merged frame is work the driver never agreed to do.
         let mut offload = [0; 2];
         mem.read(at, &mut offload);
+        let [flags, gso_type] = offload;
+        let whole = flags & NEEDS_CHECKSUM == 0 && gso_type == 0;
         let len = written
             .checked_sub(HEADER_LEN)
-            .filter(|len| (FRAME_MIN..=FRAME_MAX).contains(len) && offload == [0; 2]);
+            .filter(|len| (FRAME_MIN..=FRAME_MAX).contains(len) && whole);
         if let Some(len) = len {
             mem.read(at + HEADER_LEN, &mut out[..len]);
         }
@@ -280,6 +285,21 @@ mod tests {
         );
         for len in [0, FRAME_MIN - 1, FRAME_MAX + 1] {
             assert_eq!(net.send(&mut device, &mut mem, &[1; 1600][..len]), None);
+        }
+    }
+
+    #[test]
+    fn a_checksum_already_verified_is_no_reason_to_refuse() {
+        let (mut device, mut mem, mut net) = started();
+        let mut out = [0; FRAME_MAX];
+        // DATA_VALID, as behind a real network card, then every flag but NEEDS_CSUM.
+        for flags in [2, !NEEDS_CHECKSUM] {
+            let mut marked = message(&[7; 60]);
+            marked[0] = flags;
+            assert!(device.deliver(&marked));
+            let got = net.receive(&mut mem, &mut out).unwrap().unwrap();
+            assert_eq!((got.len, &out[..60]), (Some(60), &[7; 60][..]));
+            net.release(&mut device, &mut mem, got.slot);
         }
     }
 

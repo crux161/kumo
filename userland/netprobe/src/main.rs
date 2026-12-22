@@ -18,6 +18,7 @@
 //! echoed back exact across partial writes, then half-close and EOF (NET2c).
 //! `net netprobe restartwait` / `restartfresh <epoch>`: old TCP session death and fresh state.
 //! `net netprobe reach <name> <port> [KiB]`: resolve, connect and echo over the wire, timed.
+//! `net netprobe web <name>`: resolve, and ask the web server there (port 80) for its front page.
 //! `net netprobe tcperrors`: refusal, would-block, deadline, a full send buffer and EOF. Run without `net`, it reports that it holds no network grant —
 //! the grant is a launcher decision, not something a program can ask for.
 
@@ -1925,6 +1926,83 @@ fn reach(client: &mut Client, name: &[u8], port: u16, kib: usize) {
     }
 }
 
+/// A server nobody here controls: look `name` up, ask it for `/` over HTTP, and read the answer to
+/// its end. Any HTTP status will do, since the point is that a real server gave it.
+fn web(client: &mut Client, name: &[u8]) {
+    let start = kumo_rt::clock_get();
+    let spent = || (kumo_rt::clock_get() - start) / 1_000_000;
+    let pause = client.udp_socket();
+    client.bind_any(pause, 0);
+    let (status, addr) = dns_resolve(client, pause, name, REACH_BUDGET_MS);
+    client.expect(b"web lookup", status, Status::Ok);
+    if status != Status::Ok {
+        return;
+    }
+    let ip = (addr as u32).to_be_bytes();
+    let stream = wire_connect_settled(client, ip, 80, 0);
+    if stream == 0 {
+        return;
+    }
+    let mut request = [0u8; 320];
+    let mut size = 0;
+    for part in [
+        &b"GET / HTTP/1.1\r\nHost: "[..],
+        name,
+        b"\r\nUser-Agent: netprobe\r\nConnection: close\r\n\r\n",
+    ] {
+        let take = part.len().min(request.len() - size);
+        request[size..size + take].copy_from_slice(&part[..take]);
+        size += take;
+    }
+    // A new connection's send buffer takes a request this small whole.
+    let sent = client.call(Op::Send, stream, 0, &request[..size]);
+    client.expect(b"web send", sent.status, Status::Ok);
+
+    let (mut head, mut total, mut ended) = ([0u8; 64], 0usize, false);
+    while !ended && spent() < REACH_BUDGET_MS {
+        let reply = client.call(Op::Recv, stream, STREAM_CHUNK as u64, &[]);
+        match reply.status {
+            Status::Ok if reply.len == 0 => ended = true,
+            Status::Ok => {
+                let data = client.payload(&reply);
+                if total < head.len() {
+                    let take = data.len().min(head.len() - total);
+                    head[total..total + take].copy_from_slice(&data[..take]);
+                }
+                total += data.len();
+            }
+            Status::WouldBlock => {
+                let _ = wait(client, stream, WAIT_READABLE, 1000);
+            }
+            other => {
+                client.fail(&[b"web recv -> ", status_name(other)]);
+                break;
+            }
+        }
+    }
+    let _ = client.call(Op::Close, stream, 0, &[]);
+    // A stranger's bytes: nothing in them may steer the terminal.
+    for byte in &mut head {
+        if !matches!(*byte, b' '..=b'~' | b'\r' | b'\n') {
+            *byte = b'?';
+        }
+    }
+    let line = head[..total.min(head.len())]
+        .split(|&byte| byte == b'\r' || byte == b'\n')
+        .next()
+        .unwrap_or(b"");
+    let [a, b, c, d] = ip.map(|octet| dec(octet.into()));
+    #[rustfmt::skip]
+    client.out.line(&[
+        b"netprobe: web ", name, b" ", a.bytes(), b".", b.bytes(), b".", c.bytes(), b".",
+        d.bytes(), b" said ", line, b", ", dec(total as u64).bytes(), b" bytes by ",
+        dec(spent()).bytes(), b" ms",
+    ]);
+    if !ended || !line.starts_with(b"HTTP/1.") {
+        client.fail(&[b"web answer not whole, not HTTP or not in time"]);
+    }
+}
+
 /// Poll one lookup until a terminal status. NetUnreachable (the wire is not up yet) is
 /// retried on the same budget as the boot.
 fn dns_resolve(client: &mut Client, pause: u32, name: &[u8], budget_ms: u64) -> (Status, u64) {
@@ -2651,7 +2729,11 @@ extern "C" fn main(
     // `dns tcp|notcp`: the campaign's truncation expectation follows the boot's resolver
     // policy, which only the launcher knows.
     let dns_mode = if mode == b"dns" { args.next() } else { None };
-    let reach_name = if mode == b"reach" { args.next() } else { None };
+    let reach_name = if mode == b"reach" || mode == b"web" {
+        args.next()
+    } else {
+        None
+    };
     // `wire <ip> <port> [count]` and `ping <ip> [count]` take an address where the other
     // modes take a port; ping has no port, so its first number is the count.
     let wire_ip = if mode == b"wire"
@@ -2702,6 +2784,7 @@ extern "C" fn main(
             port.unwrap_or(0),
             count.map_or(1024, usize::from).clamp(1, 16 * 1024),
         ),
+        b"web" if reach_name.is_some() => web(&mut client, reach_name.unwrap_or(b"")),
         b"udp" => udp(&mut client),
         b"hold" => {
             let s = client.udp_socket();
