@@ -1845,6 +1845,11 @@ fn x86_cmdline_has_word(boot: &BootInfo, wanted: &[u8]) -> bool {
     line[..len].split(|b| b.is_ascii_whitespace()).any(|word| word == wanted)
 }
 
+/// Whether the boot command line asked the x86 userland to stay up (`kumo.serve`). Read early,
+/// while the loader's copy of the line is certainly intact, and consulted after the POST.
+#[cfg(all(target_os = "none", target_arch = "x86_64"))]
+static X86_SERVE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// Resolve Nijigumo's BootInfo before any field is trusted. The firmware identity map is still
 /// live, so the struct, its region slice and the initrd are readable wherever UEFI put them.
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
@@ -2025,6 +2030,9 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
     // carries `kumo.panic_test`, so the panic capture and symbolization path can be proven.
     if loader.is_some_and(|boot| x86_cmdline_has_word(boot, b"kumo.panic_test")) {
         panic!("controlled panic requested by kumo.panic_test");
+    }
+    if loader.is_some_and(|boot| x86_cmdline_has_word(boot, b"kumo.serve")) {
+        X86_SERVE.store(true, core::sync::atomic::Ordering::Relaxed);
     }
     match serial_mirror {
         Some(uart) => klog!(
@@ -3100,8 +3108,9 @@ fn x86_bring_up(entry: X86Entry, kernel_stack_top: u64) -> ! {
 /// PLAN/026 U2 (j912): after first light, run the userland supervisor through the same
 /// `usermode::run_sora` path arm64's stage_a uses: Sora's ELF from the initrd in its own CR3,
 /// the bootstrap channels, its greeting and root-channel handshake, until it parks serving.
-/// The checkpoints and userspace POST tail are shared with stage_a. U3c adds the shell loop;
-/// until then the boot halts here after the POST with Sora serving.
+/// The checkpoints and userspace POST tail are shared with stage_a. With `kumo.serve` on the boot
+/// command line the boot floor then stays up in [`x86_serve_loop`] (U3c); without it the boot
+/// halts here after the POST with Sora serving.
 #[cfg(all(target_os = "none", target_arch = "x86_64"))]
 fn x86_start_sora(boot: &BootInfo) -> ! {
     let initrd = unsafe {
@@ -3167,7 +3176,55 @@ fn x86_start_sora(boot: &BootInfo) -> ! {
         kumo_hal::active::halt();
     }
     userland_post(Some(initrd), u.serving);
+    if X86_SERVE.load(core::sync::atomic::Ordering::Relaxed) {
+        x86_serve_loop(boot);
+    }
     klog!("x86_64 MUREX userland online: Sora serving; HALTING.\n");
+    kumo_hal::active::halt()
+}
+
+/// PLAN/026 U3c/U4: the x86 boot floor's serial shell, the duties of stage_a's REPL loop. Console
+/// input is COM1 and the AMT SOL mirror, which raise no interrupt here, so both the scheduler tick
+/// (inside `signal_irq`) and this floor poll them; the floor masks interrupts around its poll, so
+/// the UART and the input ring keep one reader at a time. With nobody runnable the CPU sleeps until
+/// the next tick, which bounds input latency at one tick period.
+#[cfg(all(target_os = "none", target_arch = "x86_64"))]
+fn x86_serve_loop(boot: &BootInfo) -> ! {
+    let report = match inspect_boot(boot) {
+        Ok(report) => report,
+        Err(err) => tower_halt_ascii("x86 serve loop BootInfo", Some(err)),
+    };
+    let mut env = shell::ShellEnv {
+        arch: report.arch,
+        abi_version: report.abi_version,
+        usable_frames: report.usable_bytes / mm::PAGE_SIZE as u64,
+        usable_bytes: report.usable_bytes,
+        total_bytes: report.total_bytes,
+        heap_kib: (mm::heap::HEAP_SIZE >> 10) as u64,
+        uptime_ns: 0,
+        preempt_ticks: 0,
+        preempt_switches: 0,
+        preempted_runaways: 0,
+        census: shell::Census::default(),
+    };
+    let mut out = bootstrap::console::Writer;
+    klog!("x86_64 MUREX userland online: Sora serving; console live.\n");
+    klog!("{}", shell::PROMPT);
+    while !user_thread::is_done() {
+        if let Some(action) = kumo_hal::active::without_interrupts(conin::poll_from_irq) {
+            run_sysrq(action, &env, &mut out);
+        }
+        forward_console_input();
+        if let Some(action) = conin::take_deferred_action() {
+            run_sysrq(action, &env, &mut out);
+        }
+        if usermode::poll_root_command(&mut env) > 0 {
+            klog!("{}", shell::PROMPT);
+        }
+        user_thread::pump_idle_floor();
+        kumo_hal::active::wait_for_interrupt_unless(user_thread::idle_floor_has_work);
+    }
+    klog_at!(kmsg::ERR, "x86_64 MUREX userland ended: Sora exited; HALTING.\n");
     kumo_hal::active::halt()
 }
 

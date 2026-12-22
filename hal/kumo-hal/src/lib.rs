@@ -103,7 +103,7 @@ pub mod active {
         system_off, system_reset, timer_irq_count, unmap_user_span, unmask_boot_io_apic_timer,
         unmask_spi_interrupt, user_device_page_desc, user_entry_context, user_nc_page_desc,
         user_page_desc, wait_for_io_apic_timer_irqs, wait_for_local_timer_irqs,
-        wait_for_timer_irqs, AcpiLegacyIrqRoute, AcpiMadtReport, AcpiRootReport, AppsSmmuTopology,
+        wait_for_interrupt_unless, wait_for_timer_irqs, without_interrupts, AcpiLegacyIrqRoute, AcpiMadtReport, AcpiRootReport, AppsSmmuTopology,
         DescriptorTableReport, DevicePowerError, DevicePowerReadout, DevicePowerUnitInfo,
         DevicePowerUpOutcome, El0Report, FpSimdReport, FramebufferMapReport, GicTimerGateReport,
         IoApicRedirectionEntry, IoApicReport, IoApicTimerApplied, IoApicTimerPlan, PciSerialReport,

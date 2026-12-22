@@ -2459,6 +2459,20 @@ pub fn wake_user_after_irq_signal() {
     }
 }
 
+/// Whether [`pump_idle_floor`] would hand the CPU to someone now. One pump is one handoff, so a
+/// floor that sleeps must drain these first or every hop between services waits for a tick.
+pub fn idle_floor_has_work() -> bool {
+    let opt: *const Option<UserSched> = USER_SCHED.0.get();
+    if !unsafe { (&*opt).is_some() } {
+        return false;
+    }
+    let s = unsafe { &*sched_ptr() };
+    !s.done
+        && s.dispatcher.current() == Some(s.idle.koid())
+        && (s.dispatcher.runnable_count() != 0
+            || s.user_wake_pending && matches!(s.user_thread.state(), ThreadState::Blocked))
+}
+
 /// Run one deferred user/resident-child handoff from the boot/idle floor. This is the
 /// safe replacement for switching directly out of `kumo_irq_common` when a timer or
 /// device IRQ makes EL0 work runnable.

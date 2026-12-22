@@ -184,9 +184,17 @@ pub(crate) fn initialize(reference_hz: u64, target_hz: u64) -> Result<TimerSetup
     let align = crate::legacy_irq::count();
     crate::legacy_irq::wait(align, 1);
     io.write(TIMER_INITIAL_COUNT, CALIBRATION_START);
+    let clock_start = crate::legacy_irq::sample_clocks();
     let reference_start = crate::legacy_irq::count();
-    crate::legacy_irq::wait(reference_start, CALIBRATION_TICKS);
+    let reference_seen = crate::legacy_irq::wait(reference_start, CALIBRATION_TICKS);
     let current = io.read(TIMER_CURRENT_COUNT);
+    // Interrupt arrival jitters by about a percent of this window, too coarse for a clock, so
+    // the TSC is measured against the PIT's own count at both ends.
+    crate::legacy_irq::calibrate_tsc(
+        clock_start,
+        crate::legacy_irq::sample_clocks(),
+        reference_seen,
+    );
     io.write(TIMER_INITIAL_COUNT, 0);
 
     let elapsed = CALIBRATION_START.wrapping_sub(current);
@@ -210,6 +218,8 @@ pub(crate) fn handle(vector: u8) -> bool {
     // Drive preemption after EOI (mirrors the aarch64 timer IRQ), so the installed scheduler tick
     // runs once per canonical local-APIC timer interrupt. — CORVUS
     crate::run_preempt_hook();
+    // The shared kernel's tick: timer sweep, console drain, wakes and preemption.
+    crate::run_timer_interrupt_hook();
     true
 }
 

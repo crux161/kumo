@@ -622,15 +622,30 @@ pub unsafe fn enable_kernel_mmu(
     Ok((0, 0))
 }
 
+/// Nanoseconds since the TSC was calibrated against the PIT (`local_apic::initialize`), and 0
+/// before that, so nothing reads an uncalibrated clock as elapsed time.
 pub fn monotonic_nanos() -> u64 {
-    // The x86_64 monotonic clock (TSC/HPET) lands with the x86_64 metal milestone.
-    0
+    #[cfg(target_os = "none")]
+    {
+        tsc::nanos()
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        0
+    }
 }
 
+/// One received console byte: COM1 first, then the PCI serial mirror (AMT SOL). Never waits.
+/// Single reader at a time: the timer IRQ, or the boot floor with interrupts masked.
 pub fn console_read_byte() -> Option<u8> {
-    // No serial input wired on the x86_64 backend yet (CI/QEMU-only). The shared
-    // kernel can call this unconditionally.
-    None
+    #[cfg(target_os = "none")]
+    {
+        serial::read_byte()
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        None
+    }
 }
 
 /// Accepted and ignored: a PL011 is an ARM peripheral and no x86_64 board has one — this
@@ -738,6 +753,57 @@ impl kumo_fbcon::Scanout for Glass {
     }
 }
 
+/// Whether a 16550 line-status value says a received byte is waiting. All ones is an absent port.
+#[cfg(any(target_os = "none", test))]
+const fn uart_has_byte(line_status: u8) -> bool {
+    line_status != 0xff && line_status & 1 != 0
+}
+
+/// TSC ticks elapsed at `hz`, as nanoseconds; saturating, and 0 for an uncalibrated clock.
+#[cfg(any(target_os = "none", test))]
+fn ticks_to_nanos(ticks: u64, hz: u64) -> u64 {
+    if hz == 0 {
+        return 0;
+    }
+    u64::try_from(u128::from(ticks) * 1_000_000_000 / u128::from(hz)).unwrap_or(u64::MAX)
+}
+
+/// The TSC as the monotonic clock. Single CPU; calibrated once over the same PIT window that
+/// calibrates the local-APIC timer.
+#[cfg(target_os = "none")]
+pub(crate) mod tsc {
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    static HZ: AtomicU64 = AtomicU64::new(0);
+    static BASE: AtomicU64 = AtomicU64::new(0);
+
+    pub(crate) fn read() -> u64 {
+        // LFENCE keeps the read from moving ahead of earlier loads.
+        unsafe {
+            core::arch::x86_64::_mm_lfence();
+            core::arch::x86_64::_rdtsc()
+        }
+    }
+
+    /// `elapsed` TSC ticks passed during `reference_ticks` periods of a `reference_hz` clock.
+    pub(crate) fn calibrate(elapsed: u64, reference_ticks: u64, reference_hz: u64) {
+        if HZ.load(Ordering::Relaxed) != 0 || reference_ticks == 0 {
+            return;
+        }
+        let hz = u128::from(elapsed) * u128::from(reference_hz) / u128::from(reference_ticks);
+        BASE.store(read(), Ordering::Relaxed);
+        HZ.store(u64::try_from(hz).unwrap_or(0), Ordering::Release);
+    }
+
+    pub(crate) fn nanos() -> u64 {
+        let hz = HZ.load(Ordering::Acquire);
+        if hz == 0 {
+            return 0;
+        }
+        super::ticks_to_nanos(read().saturating_sub(BASE.load(Ordering::Relaxed)), hz)
+    }
+}
+
 /// 16550 UART (COM1) early console for the freestanding x86_64 kernel.
 #[cfg(target_os = "none")]
 pub(crate) mod serial {
@@ -825,6 +891,23 @@ pub(crate) mod serial {
     /// Mirror bytes dropped in a row because the mirror UART would not drain (0 = flowing).
     pub(crate) fn mirror_stalls() -> u32 {
         MIRROR_STALLS.load(Ordering::Relaxed)
+    }
+
+    /// Take one received byte from the UART at `base`, if it holds one. A port nobody decodes
+    /// reads all ones, which would look like an endless stream of 0xff, so that is "no UART".
+    fn take_byte(base: u16) -> Option<u8> {
+        let status = unsafe { inb(base + 5) };
+        (super::uart_has_byte(status)).then(|| unsafe { inb(base) })
+    }
+
+    pub(crate) fn read_byte() -> Option<u8> {
+        if !READY.load(Ordering::Acquire) {
+            return None; // not programmed yet: the first write does that
+        }
+        take_byte(COM1).or_else(|| match MIRROR.load(Ordering::Acquire) {
+            0 => None,
+            mirror => take_byte(mirror),
+        })
     }
 
     pub fn write(bytes: &[u8]) {
@@ -1120,8 +1203,40 @@ pub(crate) fn run_preempt_hook() {
     }
 }
 
-/// Stub: P9-a interrupt-signal hook — arm64 spine first.
-pub fn set_interrupt_hook(_hook: extern "C" fn(u32)) {}
+/// The interrupt number the shared kernel knows the scheduler tick by: arm64's timer PPI, which
+/// Sora binds its timer Interrupt object to. Below 32, so it is never taken for a device line.
+#[cfg(any(target_os = "none", test))]
+const TIMER_IRQ_KEY: u32 = 27;
+
+static INTERRUPT_HOOK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Install the hook that delivers IRQs to kernel Interrupt objects, sweeps timers and drains the
+/// console (P9-a). It runs in the local-APIC timer IRQ after EOI and may context-switch.
+pub fn set_interrupt_hook(hook: extern "C" fn(u32)) {
+    INTERRUPT_HOOK.store(hook as usize, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Deliver one scheduler tick to the installed interrupt hook, if any.
+#[cfg(any(target_os = "none", test))]
+pub(crate) fn run_timer_interrupt_hook() {
+    let hook = INTERRUPT_HOOK.load(core::sync::atomic::Ordering::Relaxed);
+    if hook != 0 {
+        // SAFETY: only ever set from `set_interrupt_hook` with a real `extern "C" fn(u32)`.
+        let hook: extern "C" fn(u32) = unsafe { core::mem::transmute(hook) };
+        hook(TIMER_IRQ_KEY);
+    }
+}
+
+/// What the current interrupt interrupted: CS and RIP from the hardware frame. Written on every
+/// interrupt entry (single CPU, IF clear in the handler), read by the scheduler tick.
+static INTERRUPTED_CS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static INTERRUPTED_RIP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+#[cfg(any(target_os = "none", test))]
+pub(crate) fn record_interrupted(cs: u64, rip: u64) {
+    INTERRUPTED_CS.store(cs, core::sync::atomic::Ordering::Relaxed);
+    INTERRUPTED_RIP.store(rip, core::sync::atomic::Ordering::Relaxed);
+}
 
 /// Which kind of thread was running at a fatal exception; mirrors the arm64 HAL's type so the
 /// arch-generic kernel can install one hook for both backends.
@@ -1415,14 +1530,53 @@ pub fn system_reset() {}
 /// honest no-op until it does.
 pub fn console_drain() {}
 
-/// Ring of the interrupted context. Not yet wired on this backend, so preemption stays off.
+/// Whether the interrupt being handled landed in ring 3: the safety predicate for preemption (see
+/// the arm64 backend). Kernel code reached by `int 0x80` runs with IF clear, so a tick never
+/// interrupts it; ring 0 here is the boot floor.
 pub fn interrupted_at_el0() -> bool {
-    false
+    INTERRUPTED_CS.load(core::sync::atomic::Ordering::Relaxed) & 3 == 3
 }
 
-/// j881: the boot CPU census's PC sample. x86 has no EL0 census source yet: 0.
+/// j881: the boot CPU census's PC sample, the RIP the current interrupt landed on.
 pub fn interrupted_pc() -> u64 {
-    0
+    INTERRUPTED_RIP.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Run `f` with maskable interrupts off, restoring the caller's interrupt flag afterwards.
+pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(target_os = "none")]
+    {
+        let flags: u64;
+        unsafe {
+            core::arch::asm!("pushfq", "pop {}", "cli", out(reg) flags);
+        }
+        let result = f();
+        if flags & (1 << 9) != 0 {
+            unsafe { core::arch::asm!("sti") };
+        }
+        result
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        f()
+    }
+}
+
+/// Sleep until the next interrupt unless `busy`, and return with interrupts on. The boot floor's
+/// idle: it gives a hypervisor its CPU back. `busy` runs with interrupts masked and STI holds them
+/// off until HLT has started, so work an interrupt queues is either seen here or ends the sleep.
+pub fn wait_for_interrupt_unless(busy: impl FnOnce() -> bool) {
+    #[cfg(target_os = "none")]
+    unsafe {
+        core::arch::asm!("cli", options(nostack));
+        if busy() {
+            core::arch::asm!("sti", options(nostack));
+        } else {
+            core::arch::asm!("sti", "hlt", options(nostack));
+        }
+    }
+    #[cfg(not(target_os = "none"))]
+    let _ = busy();
 }
 
 /// No PSCI on x86; power-off would go through ACPI. Returns so the caller falls back to a halt.
@@ -1585,6 +1739,46 @@ mod tests {
         }
     }
     use core::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn uart_status_needs_a_waiting_byte_and_a_present_port() {
+        assert!(uart_has_byte(0x61));
+        assert!(!uart_has_byte(0x60));
+        assert!(!uart_has_byte(0xff));
+    }
+
+    #[test]
+    fn tsc_ticks_become_nanoseconds_without_overflow() {
+        assert_eq!(ticks_to_nanos(5, 0), 0);
+        assert_eq!(ticks_to_nanos(2_208_000_000, 2_208_000_000), 1_000_000_000);
+        // Ten years at 5 GHz: the product needs more than 64 bits.
+        let seconds = 10 * 365 * 86_400;
+        assert_eq!(
+            ticks_to_nanos(seconds * 5_000_000_000, 5_000_000_000),
+            seconds * 1_000_000_000
+        );
+        assert_eq!(ticks_to_nanos(u64::MAX, 1), u64::MAX);
+    }
+
+    #[test]
+    fn interrupted_ring_comes_from_the_recorded_code_segment() {
+        record_interrupted(0x23, 0x8000_0000_1234);
+        assert!(interrupted_at_el0());
+        assert_eq!(interrupted_pc(), 0x8000_0000_1234);
+        record_interrupted(0x08, 0x0100_0000);
+        assert!(!interrupted_at_el0());
+    }
+
+    #[test]
+    fn timer_tick_reaches_the_interrupt_hook_as_the_timer_key() {
+        static SEEN: AtomicU64 = AtomicU64::new(0);
+        extern "C" fn hook(irq: u32) {
+            SEEN.store(u64::from(irq), Ordering::Relaxed);
+        }
+        set_interrupt_hook(hook);
+        run_timer_interrupt_hook();
+        assert_eq!(SEEN.load(Ordering::Relaxed), 27);
+    }
 
     #[test]
     fn reports_arch_name() {

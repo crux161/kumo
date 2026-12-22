@@ -335,6 +335,7 @@ mod metal {
             }
             return;
         }
+        crate::record_interrupted(frame.cs, frame.rip);
         if crate::local_apic::handle(frame.vector as u8) {
             return;
         }

@@ -35,6 +35,23 @@ const PIT_INPUT_HZ: u64 = 1_193_182;
 const PRIMARY_ALL_MASKED: u8 = 0xff;
 
 static TIMER_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
+/// The divisor PIT channel 0 was last programmed with.
+#[cfg(target_os = "none")]
+static PIT_DIVISOR: AtomicU64 = AtomicU64::new(0);
+
+/// PIT input clocks between two latched channel-0 counts. The counter runs down from the divisor
+/// to 1 and reloads, so the counts give the exact phase; `ticks`, the interrupts seen in between,
+/// only has to pick the right number of reloads and may be off by just under half a period.
+fn elapsed_clocks(first: u16, last: u16, ticks: u64, divisor: u16) -> Option<u64> {
+    if divisor == 0 || first > divisor || last > divisor {
+        return None;
+    }
+    let period = i64::from(divisor);
+    let phase = i64::from(first) - i64::from(last);
+    let estimate = i64::try_from(ticks).ok()?.checked_mul(period)?;
+    let reloads = (estimate - phase + period / 2).div_euclid(period);
+    u64::try_from(reloads * period + phase).ok().filter(|&clocks| clocks != 0)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TimerSetup {
@@ -147,8 +164,50 @@ impl PortIo for HardwarePorts {
     }
 }
 
+/// The TSC and the PIT's channel-0 count, read back to back.
+#[cfg(target_os = "none")]
+#[derive(Clone, Copy)]
+pub(crate) struct ClockSample {
+    pub tsc: u64,
+    count: u16,
+}
+
+#[cfg(target_os = "none")]
+pub(crate) fn sample_clocks() -> ClockSample {
+    unsafe fn read8(port: u16) -> u8 {
+        let value: u8;
+        unsafe {
+            core::arch::asm!("in al, dx", out("al") value, in("dx") port,
+                options(nostack, nomem, preserves_flags));
+        }
+        value
+    }
+    crate::without_interrupts(|| {
+        // Counter-latch command for channel 0: freezes the count for the next two reads.
+        HardwarePorts.write8(PIT_COMMAND, 0x00);
+        let tsc = crate::tsc::read();
+        let low = unsafe { read8(PIT_CHANNEL0) };
+        let high = unsafe { read8(PIT_CHANNEL0) };
+        ClockSample {
+            tsc,
+            count: u16::from_le_bytes([low, high]),
+        }
+    })
+}
+
+/// Calibrate the TSC from two samples about `ticks` PIT periods apart.
+#[cfg(target_os = "none")]
+pub(crate) fn calibrate_tsc(first: ClockSample, last: ClockSample, ticks: u64) {
+    let divisor = PIT_DIVISOR.load(Ordering::Relaxed) as u16;
+    let clocks = elapsed_clocks(first.count, last.count, ticks, divisor)
+        // A PIT whose count cannot be read back still gives the coarser interrupt count.
+        .unwrap_or(ticks * u64::from(divisor));
+    crate::tsc::calibrate(last.tsc.wrapping_sub(first.tsc), clocks, PIT_INPUT_HZ);
+}
+
 #[cfg(target_os = "none")]
 pub(crate) fn initialize(setup: TimerSetup) {
+    PIT_DIVISOR.store(u64::from(setup.divisor), Ordering::Relaxed);
     TIMER_INTERRUPTS.store(0, Ordering::Relaxed);
     initialize_sequence(&mut HardwarePorts, setup);
 }
@@ -225,6 +284,19 @@ mod tests {
         assert_eq!(timer_setup(0), None);
         assert_eq!(timer_setup(1), None);
         assert_eq!(timer_setup(PIT_INPUT_HZ + 1), None);
+    }
+
+    #[test]
+    fn latched_counts_give_the_exact_span_despite_late_ticks() {
+        // Two periods and a bit: started 100 clocks after a reload, ended 350 after one.
+        assert_eq!(elapsed_clocks(900, 650, 2, 1000), Some(2250));
+        // The phase wraps: 1.8 periods, during which one or two ticks may have been counted.
+        assert_eq!(elapsed_clocks(500, 700, 2, 1000), Some(1800));
+        assert_eq!(elapsed_clocks(1000, 1000, 2, 1000), Some(2000));
+        assert_eq!(elapsed_clocks(700, 700, 0, 1000), None);
+        // An unreadable port (all ones) is not a count.
+        assert_eq!(elapsed_clocks(0xffff, 0xffff, 2, 59_659), None);
+        assert_eq!(elapsed_clocks(1, 1, 2, 0), None);
     }
 
     #[test]
