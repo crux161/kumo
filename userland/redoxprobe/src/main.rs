@@ -2,17 +2,19 @@
 #![no_main]
 //j928
 //j929
-//! `media redoxprobe write|verify|crash|verify-crash`: the SH8-b and SH8-c gates over the volume
-//! session Sora grants. Prints one `REDOXPROBE <PHASE> PASS` or `REDOXPROBE <PHASE> FAIL at
+//! `media redoxprobe write|verify|crash|verify-crash|fill <seed>|sum`: the SH8-b and SH8-c gates
+//! and the 64 MiB pattern ([`redoxprobe::pattern`]) over the volume session Sora grants. Prints one `REDOXPROBE <PHASE> PASS` or `REDOXPROBE <PHASE> FAIL at
 //! <step>` line. `crash` runs through a reconnecting session over the mount's control endpoint
 //! (`fs_mount`), which Sora grants with a read-write `media` launch of a supervised mount.
 
-use kumo_abi::{unpack_argv, Handle, Rights};
+use kumo_abi::{unpack_argv, Handle, Rights, VmarFlags};
 use kumo_rt::{
     channel_create_pair, channel_read, channel_write, channel_write_with_handle, debug_write,
-    handle_close, handle_duplicate, process_exit, startup, vmo_create, vmo_read, vmo_write,
+    handle_close, handle_duplicate, process_exit, startup, vmar_map, vmo_create, vmo_read,
+    vmo_write,
 };
 use kumo_vfs::reconnect::{LinkError, Reconnecting, SessionLink};
+use redoxprobe::pattern::{self, Bulk, PATTERN_LEN, PIECE};
 use redoxprobe::{crash_phase, verify_crash_phase, verify_phase, write_phase, CrashHost, Vfs};
 
 kumo_rt::entry!(main);
@@ -129,6 +131,80 @@ impl CrashHost for Host {
     }
 }
 
+/// The pattern phases' session and the buffer it shares with the server.
+struct BulkSession {
+    fs: Handle,
+    vmo: Handle,
+}
+
+impl BulkSession {
+    const VA: u64 = kumo_rt::USER_WINDOW_BASE + 0x1100_0000;
+
+    fn new(fs: Handle) -> Option<Self> {
+        let raw = vmo_create(PIECE as u64);
+        if raw == 0 || raw == u64::MAX {
+            return None;
+        }
+        let vmo = Handle(raw as u32);
+        let flags = (VmarFlags::READ | VmarFlags::WRITE).0;
+        (vmar_map(Handle(0), vmo, 0, Self::VA, PIECE as u64, flags) == 0)
+            .then_some(Self { fs, vmo })
+    }
+}
+
+impl Bulk for BulkSession {
+    fn call(&mut self, request: &[u8], carry: bool, reply: &mut [u8]) -> Option<usize> {
+        if !carry {
+            return Channel(self.fs).call(request, reply);
+        }
+        let mut link = Link {
+            session: self.fs,
+            control: Handle(0),
+        };
+        link.exchange(request, self.vmo.0, reply).ok()
+    }
+
+    fn buffer(&mut self) -> &mut [u8] {
+        // SAFETY: `new` mapped `PIECE` writable bytes there for the life of the process. The
+        // server maps them only while it answers a request, and every request is answered
+        // before the next `buffer`.
+        unsafe { core::slice::from_raw_parts_mut(Self::VA as *mut u8, PIECE) }
+    }
+}
+
+/// Run a pattern phase and report the digest: `REDOXPROBE <NAME> PASS sha256=<hex>`.
+fn run_pattern(
+    stdout: Handle,
+    fs: Handle,
+    name: &[u8],
+    phase: impl FnOnce(&mut BulkSession) -> Result<[u8; 32], &'static str>,
+) -> ! {
+    let result = BulkSession::new(fs)
+        .ok_or("buffer")
+        .and_then(|mut bulk| phase(&mut bulk));
+    match result {
+        Ok(digest) => {
+            let mut hex = [0u8; 64];
+            for (out, byte) in hex.chunks_exact_mut(2).zip(digest) {
+                out[0] = b"0123456789abcdef"[usize::from(byte >> 4)];
+                out[1] = b"0123456789abcdef"[usize::from(byte & 15)];
+            }
+            emit(
+                stdout,
+                &[b"REDOXPROBE ", name, b" PASS sha256=", &hex, b"\n"],
+            );
+            process_exit(0)
+        }
+        Err(step) => {
+            emit(
+                stdout,
+                &[b"REDOXPROBE ", name, b" FAIL at ", step.as_bytes(), b"\n"],
+            );
+            process_exit(1)
+        }
+    }
+}
+
 fn emit(stdout: Handle, parts: &[&[u8]]) {
     let mut line = [0u8; 128];
     let mut len = 0;
@@ -172,7 +248,14 @@ extern "C" fn main(
         );
         process_exit(2);
     };
+    let seed = unpack_argv(&argv)
+        .nth(2)
+        .and_then(|arg| core::str::from_utf8(arg).ok()?.parse::<u64>().ok());
     let (name, result): (&[u8], _) = match phase {
+        b"fill" if seed.is_some() => run_pattern(stdout, fs, b"FILL", |bulk| {
+            pattern::fill(bulk, seed.unwrap_or(0), PATTERN_LEN)
+        }),
+        b"sum" => run_pattern(stdout, fs, b"SUM", |bulk| pattern::sum(bulk, PATTERN_LEN)),
         b"write" => (b"WRITE", write_phase(&mut Channel(fs))),
         b"verify" => (b"VERIFY", verify_phase(&mut Channel(fs))),
         b"verify-crash" => (b"VERIFY-CRASH", verify_crash_phase(&mut Channel(fs))),
@@ -204,7 +287,7 @@ extern "C" fn main(
         _ => {
             emit(
                 stdout,
-                &[b"usage: redoxprobe write|verify|crash|verify-crash\n"],
+                &[b"usage: redoxprobe write|verify|crash|verify-crash|fill <seed>|sum\n"],
             );
             process_exit(2);
         }

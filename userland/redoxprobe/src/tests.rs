@@ -237,3 +237,60 @@ fn the_server_killed_before_or_after_any_sampled_request_loses_nothing() {
         }
     }
 }
+
+// --- fill / sum ---
+
+struct LocalBulk {
+    server: Server,
+    vmos: Vec<Vec<u8>>,
+}
+
+impl pattern::Bulk for LocalBulk {
+    fn call(&mut self, request: &[u8], carry: bool, reply: &mut [u8]) -> Option<usize> {
+        let vmo = carry as u32;
+        Some(
+            self.server
+                .dispatch(0, request, vmo, &mut VmoWindow(&mut self.vmos), reply),
+        )
+    }
+
+    fn buffer(&mut self) -> &mut [u8] {
+        &mut self.vmos[0]
+    }
+}
+
+#[test]
+fn the_pattern_outlives_the_server_and_sum_reports_what_the_disk_holds() {
+    let bulk = |ram, format| LocalBulk {
+        server: serve(ram, format),
+        vmos: vec![vec![0; pattern::PIECE]],
+    };
+    // Not a whole number of pieces, nor of words.
+    let len = 2 * pattern::PIECE as u64 + 12_345;
+    let expected = {
+        let bytes: Vec<u8> = (0..len.div_ceil(8))
+            .flat_map(|i| pattern::word(7, i).to_le_bytes())
+            .take(len as usize)
+            .collect();
+        kumo_sha256::digest(&bytes)
+    };
+    let mut first = bulk(Ram(vec![0; (SECTORS * 512) as usize]), true);
+    assert_eq!(pattern::sum(&mut first, len), Err("open"));
+    assert_eq!(pattern::fill(&mut first, 7, len), Ok(expected));
+    first.server.close_session(0);
+    let ram = first.server.fs.disk.into_inner().into_transport();
+    let mut second = bulk(ram, false);
+    assert_eq!(pattern::sum(&mut second, len), Ok(expected));
+    assert_eq!(pattern::sum(&mut second, len + 1), Err("size"));
+    // Refilling replaces the file, and `sum` follows the bytes, not the first run's digest.
+    let other = pattern::fill(&mut second, 8, len).unwrap();
+    assert_ne!(other, expected);
+    assert_eq!(pattern::sum(&mut second, len), Ok(other));
+}
+
+#[test]
+fn the_pattern_is_the_one_the_host_computes() {
+    // scripts/debug/kumo-console.py in the Kimbap repository generates the same words.
+    assert_eq!(pattern::word(0, 0), 0xE220_A839_7B1D_CDAF);
+    assert_eq!(pattern::word(0, 1), 0x6E78_9E6A_A1B9_65F4);
+}

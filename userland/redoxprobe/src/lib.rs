@@ -8,6 +8,8 @@
 //! `write` builds a known tree under `/sh8` and checks every step on the way. `verify`
 //! finds exactly that tree, with exactly those bytes, after the server has been replaced.
 
+pub mod pattern;
+
 use kumo_vfs::reconnect::{Reconnecting, SessionLink};
 use kumo_vfs::{
     parse_dir_reply, parse_open_reply, parse_stat_reply, parse_write_reply, read_payload, Request,

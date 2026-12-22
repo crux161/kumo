@@ -2055,6 +2055,12 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
     let drv_blk = build_x86_user_bin(root, "drv-blk")?;
     let drv_virtio_blk = build_x86_user_bin(root, "drv-virtio-blk")?;
     let fatfs = build_x86_user_bin(root, "fatfs")?;
+    let redoxfsd = build_x86_user_bin(root, "redoxfsd")?;
+    let redoxprobe = if redoxprobe_wanted()? {
+        Some(build_x86_user_bin(root, "redoxprobe")?)
+    } else {
+        None
+    };
     let identityd = build_x86_user_bin(root, "identityd")?;
     let lua_repl = build_x86_user_bin(root, "lua-repl")?;
     let ls = build_x86_user_bin(root, "ls")?;
@@ -2064,7 +2070,7 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
     let shadow = identity::shadow_file()?;
     let sysctl_conf = sysctl_conf()?;
     let fat32_img = build_fat32_image(hello.as_slice(), &[]);
-    build_initrd(&[
+    let mut files = vec![
         // The shared block POST reads the first entry's path as bin/sora. — MILVUS
         (kumo_abi::SORA_INIT_PATH, sora.as_slice()),
         (HELLO_PATH, hello.as_slice()),
@@ -2073,6 +2079,7 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
         (DRV_BLK_PATH, drv_blk.as_slice()),
         (kumo_abi::DRV_VIRTIO_BLK_PATH, drv_virtio_blk.as_slice()),
         (FATFS_PATH, fatfs.as_slice()),
+        (kumo_abi::REDOXFSD_PATH, redoxfsd.as_slice()),
         (FAT32_IMG_PATH, fat32_img.as_slice()),
         (IDENTITYD_PATH, identityd.as_slice()),
         (LUA_REPL_PATH, lua_repl.as_slice()),
@@ -2085,7 +2092,11 @@ fn build_x86_initrd(root: &Path) -> Result<Vec<u8>, String> {
         (GROUP_PATH, identity::GROUP.as_bytes()),
         (SHADOW_PATH, shadow.as_bytes()),
         (SYSCTL_CONF_PATH, sysctl_conf.as_slice()),
-    ])
+    ];
+    if let Some(probe) = &redoxprobe {
+        files.push((kumo_abi::REDOXPROBE_PATH, probe.as_slice()));
+    }
+    build_initrd(&files)
 }
 
 fn build_x86_multiboot_initrd(root: &Path) -> Result<PathBuf, String> {
@@ -2972,9 +2983,17 @@ fn build_fatfs_image(root: &Path) -> Result<Vec<u8>, String> {
 /// j928 (SH8-b): the RedoxFS VFS probe, packed only when `KUMO_REDOXPROBE=1` (the proof image
 /// `scripts/redoxfs-smoke.py` builds); default images stay one entry lighter.
 fn build_redoxprobe(root: &Path) -> Result<Option<Vec<u8>>, String> {
+    if redoxprobe_wanted()? {
+        build_native_bin(root, "redoxprobe").map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn redoxprobe_wanted() -> Result<bool, String> {
     match env::var("KUMO_REDOXPROBE").as_deref() {
-        Ok("1") => build_native_bin(root, "redoxprobe").map(Some),
-        Ok("0") | Err(_) => Ok(None),
+        Ok("1") => Ok(true),
+        Ok("0") | Err(_) => Ok(false),
         Ok(_) => Err("KUMO_REDOXPROBE must be 0 or 1".into()),
     }
 }
