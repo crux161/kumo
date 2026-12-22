@@ -4,6 +4,8 @@
 #j917
 #j924
 #J966_r33_001
+#J985_r52_001
+#J988_r55_001
 """AXH: build, boot and check native NET2 loopback/recovery; restore the default image.
 
 No NIC, credentials or board access. Artifacts remain under build/verification. POST is
@@ -112,6 +114,7 @@ CASES = (
         "std: sh3 fcntl setlk -> OK",
         "std: sh3 fcntl unlock -> OK",
         "std: sh3 fcntl getlk -> OK",
+        "std: sh3 fcntl own process -> OK",
         "std: sh3 mkdir sub -> OK",
         "std: sh3 read dir -> OK",
         "std: sh3 read dir root -> OK",

@@ -3,6 +3,7 @@
 //J955_r21_001
 //J957_r23_001
 //J966_r33_001
+//J988_r55_001
 #![feature(restricted_std)]
 //! The gate I-b program: std::fs, std::io, std::collections, and std::time over the kumo
 //! PAL, with every acceptance line mirrored to the kernel-log ring (the metal serial
@@ -2459,8 +2460,8 @@ fn sh3_probe() {
         fs::read_to_string(b).map(|t| t == "kumo").unwrap_or(false),
         "read back"
     );
-    // SH3-d2b: advisory locks. Both handles share this launch's fatfs server, whose
-    // per-launch lock table conflicts across handles, so contention is observable in
+    // SH3-d2b: advisory locks. A lock belongs to the open handle (J988_r55_001), on the
+    // mount-scoped servers as on the per-launch one, so contention is observable in
     // one process. The blocking form runs only uncontended: the ABI has no sleep
     // primitive to park a contending caller (recorded deviation).
     let h1 = fs::File::open(b);
@@ -2494,6 +2495,12 @@ fn sh3_probe() {
             check!(unsafe { lockf(fd, 2, 0) } == 0, "fcntl setlk");
             check!(unsafe { lockf(fd, 0, 0) } == 0, "fcntl unlock");
             check!(unsafe { lockf(fd, 3, 0) } == 0, "fcntl getlk");
+            // J988_r55_001: the process owns a record lock, so its second open never conflicts.
+            let fd2 = h2.as_raw_fd();
+            check!(
+                unsafe { lockf(fd, 2, 0) == 0 && lockf(fd2, 2, 0) == 0 && lockf(fd2, 0, 0) == 0 },
+                "fcntl own process"
+            );
         }
         _ => sh3log!("lock handles -> FAIL"),
     }

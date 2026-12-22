@@ -4,6 +4,7 @@
 //j929
 //J944_r10_001
 //J957_r23_001
+//J988_r55_001
 //! `redoxfsd`, the RedoxFS-backed `kumo-vfs` handler core (SH8-b, PLAN/008 S5/S6).
 //!
 //! It is the mount-scoped `fatfs` server's protocol with RedoxFS underneath. One process
@@ -29,11 +30,11 @@ use alloc::vec::Vec;
 use kumo_redoxfs::redoxfs::{Disk, FileSystem, Node, Transaction, TreeData, TreePtr, BLOCK_SIZE};
 use kumo_vfs::{
     encode_open_ok, encode_read_vmo_ok, encode_stat_ok, encode_status, encode_write_ok,
-    DirReplyWriter, Request, LOCK_EX, LOCK_SH, LOCK_UN, MAX_PATH, MAX_WRITE_DATA, OPEN_CREATE,
-    OPEN_READ, OPEN_WRITE, READ_VMO_MAX, STAT_KIND_DIRECTORY, STAT_KIND_FILE, VFS_ACCESS_DENIED,
-    VFS_BAD_HANDLE, VFS_BAD_REQUEST, VFS_EXISTS, VFS_IO_ERROR, VFS_IS_DIR, VFS_NOT_DIR,
-    VFS_NOT_EMPTY, VFS_NOT_FOUND, VFS_NOT_SUPPORTED, VFS_NO_SPACE, VFS_OK, VFS_WOULD_BLOCK,
-    WRITE_HEADER_LEN,
+    DirReplyWriter, Request, LOCK_EX, LOCK_RECORD, LOCK_SH, LOCK_UN, MAX_PATH, MAX_WRITE_DATA,
+    OPEN_CREATE, OPEN_READ, OPEN_WRITE, READ_VMO_MAX, STAT_KIND_DIRECTORY, STAT_KIND_FILE,
+    VFS_ACCESS_DENIED, VFS_BAD_HANDLE, VFS_BAD_REQUEST, VFS_EXISTS, VFS_IO_ERROR, VFS_IS_DIR,
+    VFS_NOT_DIR, VFS_NOT_EMPTY, VFS_NOT_FOUND, VFS_NOT_SUPPORTED, VFS_NO_SPACE, VFS_OK,
+    VFS_WOULD_BLOCK, WRITE_HEADER_LEN,
 };
 use syscall::error::{
     Error, Result, EACCES, EEXIST, EINVAL, EISDIR, ENAMETOOLONG, ENOENT, ENOSPC, ENOTDIR,
@@ -273,8 +274,14 @@ impl OpenTable {
 struct LockEntry {
     node: u32,
     session: usize,
+    /// J988_r55_001: the open handle that owns the lock, as `flock` requires, or
+    /// [`RECORD_OWNER`] when the whole session does (`fcntl`).
+    owner: u32,
     mode: u8,
 }
+
+/// The [`LockEntry::owner`] of a session's record lock; no open handle is 0.
+const RECORD_OWNER: u32 = 0;
 
 /// File bytes `[offset, offset + len)` of `node`, read ahead.
 #[derive(Clone, Copy)]
@@ -812,8 +819,16 @@ impl<D: Disk> RedoxServer<D> {
         let Some(file) = self.sessions[session].get(handle) else {
             return write_status(reply, VFS_BAD_HANDLE);
         };
-        let mine =
-            |l: &Option<LockEntry>| l.is_some_and(|l| l.node == file.node && l.session == session);
+        // J988_r55_001: another session's lock conflicts, and so does another handle's in the
+        // same session. A session's record lock never conflicts with its own other locks.
+        let (owner, operation) = if operation & LOCK_RECORD != 0 {
+            (RECORD_OWNER, operation & !LOCK_RECORD)
+        } else {
+            (handle, operation)
+        };
+        let mine = |l: &Option<LockEntry>| {
+            l.is_some_and(|l| l.node == file.node && l.session == session && l.owner == owner)
+        };
         match operation {
             LOCK_UN => {
                 for lock in self.locks.iter_mut().filter(|l| mine(l)) {
@@ -824,7 +839,11 @@ impl<D: Disk> RedoxServer<D> {
             LOCK_SH | LOCK_EX => {
                 let exclusive = operation == LOCK_EX;
                 let conflict = self.locks.iter().flatten().any(|l| {
-                    l.node == file.node && l.session != session && (exclusive || l.mode == LOCK_EX)
+                    let other_handle =
+                        owner != RECORD_OWNER && l.owner != RECORD_OWNER && l.owner != owner;
+                    l.node == file.node
+                        && (l.session != session || other_handle)
+                        && (exclusive || l.mode == LOCK_EX)
                 });
                 if conflict {
                     return write_status(reply, VFS_WOULD_BLOCK);
@@ -839,6 +858,7 @@ impl<D: Disk> RedoxServer<D> {
                 self.locks[slot] = Some(LockEntry {
                     node: file.node,
                     session,
+                    owner,
                     mode: operation,
                 });
                 write_status(reply, VFS_OK)
@@ -847,14 +867,18 @@ impl<D: Disk> RedoxServer<D> {
         }
     }
 
-    /// Release a handle. Its session's lock on the node goes with it (fatfs semantics), and an
-    /// unlinked node nobody holds any more is freed.
+    /// Release a handle. The lock it owns goes with it, and so does its session's record lock on
+    /// the node (fatfs semantics, J988_r55_001); an unlinked node nobody holds any more is freed.
     fn close(&mut self, session: usize, handle: u32, reply: &mut [u8]) -> usize {
         let Some(file) = self.sessions[session].remove(handle) else {
             return write_status(reply, VFS_BAD_HANDLE);
         };
         for lock in self.locks.iter_mut() {
-            if lock.is_some_and(|l| l.node == file.node && l.session == session) {
+            if lock.is_some_and(|l| {
+                l.node == file.node
+                    && l.session == session
+                    && (l.owner == handle || l.owner == RECORD_OWNER)
+            }) {
                 *lock = None;
             }
         }

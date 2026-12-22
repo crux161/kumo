@@ -4,6 +4,7 @@
 //j929
 //J944_r10_001
 //J972_r38_002
+//J988_r55_001
 
 //! `kumo-vfs` — the wire protocol for KUMO's filesystem servers.
 //!
@@ -124,6 +125,17 @@ pub const LOCK_EX: u8 = 1 << 1;
 pub const LOCK_UN: u8 = 1 << 2;
 /// Every lock operation bit this protocol defines; exactly one is sent per request.
 pub const LOCK_KNOWN: u8 = LOCK_SH | LOCK_EX | LOCK_UN;
+/// J988_r55_001: added to one [`LOCK_KNOWN`] operation, this names a POSIX record lock
+/// (`fcntl`). The whole session (one process) owns it, so it never conflicts with the same
+/// session's locks, and closing any of the session's handles on the file releases it. Without
+/// this bit the open handle owns the lock, as `flock` requires.
+pub const LOCK_RECORD: u8 = 1 << 3;
+
+/// Is `operation` one [`LOCK_KNOWN`] bit, with or without [`LOCK_RECORD`]?
+const fn lock_operation_valid(operation: u8) -> bool {
+    let bare = operation & !LOCK_RECORD;
+    bare & !LOCK_KNOWN == 0 && bare.count_ones() == 1
+}
 /// Wire length of a [`Request::Lock`] frame: `op(1) + handle(4) + operation(1)`.
 pub const LOCK_REQUEST_LEN: usize = 6;
 
@@ -227,7 +239,8 @@ pub enum Request<'a> {
     /// Link `from` as `to` (SH3); a server without hard links answers
     /// [`VFS_NOT_SUPPORTED`].
     Link { from: &'a [u8], to: &'a [u8] },
-    /// Advisory lock `handle` (SH3); one of [`LOCK_SH`], [`LOCK_EX`], [`LOCK_UN`].
+    /// Advisory lock `handle` (SH3); one of [`LOCK_SH`], [`LOCK_EX`], [`LOCK_UN`], with
+    /// [`LOCK_RECORD`] for a lock the session owns.
     Lock { handle: u32, operation: u8 },
     /// Record a synthetic permission mode for `path` (SH3-d).
     Chmod { path: &'a [u8], mode: u16 },
@@ -316,7 +329,8 @@ impl<'a> Request<'a> {
         Request::Link { from, to }
     }
 
-    /// A lock request for `handle` and exactly one [`LOCK_KNOWN`] operation.
+    /// A lock request for `handle`: exactly one [`LOCK_KNOWN`] operation, plus
+    /// [`LOCK_RECORD`] or not.
     pub const fn lock(handle: u32, operation: u8) -> Request<'a> {
         Request::Lock { handle, operation }
     }
@@ -446,7 +460,7 @@ impl<'a> Request<'a> {
                 Some(n)
             }
             Request::Lock { handle, operation } => {
-                if operation & !LOCK_KNOWN != 0 || operation.count_ones() != 1 {
+                if !lock_operation_valid(operation) {
                     return None;
                 }
                 let out = buf.get_mut(..LOCK_REQUEST_LEN)?;
@@ -599,7 +613,7 @@ impl<'a> Request<'a> {
             OP_LOCK => {
                 let b = raw.get(..LOCK_REQUEST_LEN)?;
                 let operation = b[5];
-                if operation & !LOCK_KNOWN != 0 || operation.count_ones() != 1 {
+                if !lock_operation_valid(operation) {
                     return None;
                 }
                 Some(Request::Lock {
@@ -1204,6 +1218,15 @@ mod tests {
         let n = lock.encode_into(&mut buf).unwrap();
         assert_eq!(n, LOCK_REQUEST_LEN);
         assert_eq!(Request::decode(&buf[..n]), Some(lock));
+        let record = Request::lock(7, LOCK_UN | LOCK_RECORD);
+        let n = record.encode_into(&mut buf).unwrap();
+        assert_eq!(Request::decode(&buf[..n]), Some(record));
+        // The record bit is not an operation, and two operations are none.
+        for operation in [0, LOCK_RECORD, LOCK_SH | LOCK_EX, LOCK_EX | 1 << 4] {
+            assert_eq!(Request::lock(7, operation).encode_into(&mut buf), None);
+            buf[..LOCK_REQUEST_LEN].copy_from_slice(&[OP_LOCK, 7, 0, 0, 0, operation]);
+            assert_eq!(Request::decode(&buf[..LOCK_REQUEST_LEN]), None);
+        }
         let chmod = Request::chmod(b"/WORK/OUT.BIN", 0o640);
         let n = chmod.encode_into(&mut buf).unwrap();
         assert_eq!(Request::decode(&buf[..n]), Some(chmod));

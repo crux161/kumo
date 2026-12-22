@@ -1,6 +1,7 @@
 //j928
 //j929
 //J944_r10_001
+//J988_r55_001
 //! Host proofs for redoxfsd's VFS handler, over the drv-blk protocol and a driver with a
 //! volatile write cache (KESTREL's j926 model: only CMD_FLUSH makes bytes stable).
 use super::*;
@@ -581,6 +582,77 @@ fn a_closed_session_releases_its_handles_and_locks() {
     let mut a = Client::on(b.server, 0);
     a.server.set_access(0, SESSION_READ_WRITE);
     assert_eq!(a.status(Request::Close { handle: h0 }), VFS_BAD_HANDLE);
+}
+
+/// J988_r55_001: two opens of one file in one session are two owners, as `flock` requires;
+/// closing one handle releases only the lock it held. — TEAL
+#[test]
+fn two_handles_in_one_session_contend_for_an_advisory_lock() {
+    let mut server = fresh();
+    let mut c = Client::on(&mut server, 0);
+    let first = c.create("/locked");
+    let (second, _) = c.open("/locked", OPEN_READ).unwrap();
+    assert_ne!(first, second);
+    let lock =
+        |c: &mut Client<'_>, handle, operation| c.status(Request::Lock { handle, operation });
+    assert_eq!(lock(&mut c, first, LOCK_EX), VFS_OK);
+    assert_eq!(lock(&mut c, second, LOCK_EX), VFS_WOULD_BLOCK);
+    assert_eq!(lock(&mut c, second, LOCK_SH), VFS_WOULD_BLOCK);
+    // Releasing a handle that holds nothing leaves the holder's lock alone.
+    assert_eq!(lock(&mut c, second, LOCK_UN), VFS_OK);
+    assert_eq!(lock(&mut c, second, LOCK_SH), VFS_WOULD_BLOCK);
+    assert_eq!(lock(&mut c, first, LOCK_UN), VFS_OK);
+    assert_eq!(lock(&mut c, second, LOCK_SH), VFS_OK);
+    assert_eq!(lock(&mut c, first, LOCK_EX), VFS_WOULD_BLOCK);
+    assert_eq!(lock(&mut c, first, LOCK_SH), VFS_OK);
+    assert_eq!(c.status(Request::Close { handle: first }), VFS_OK);
+    // The sibling's shared lock survived that close.
+    let (third, _) = c.open("/locked", OPEN_READ).unwrap();
+    assert_eq!(lock(&mut c, third, LOCK_EX), VFS_WOULD_BLOCK);
+    assert_eq!(c.status(Request::Close { handle: second }), VFS_OK);
+    assert_eq!(lock(&mut c, third, LOCK_EX), VFS_OK);
+}
+
+/// J988_r55_001: record locks (`fcntl`) belong to the process: its own handles never conflict
+/// over one, another session does, and any close of the file drops it. — TEAL
+#[test]
+fn a_record_lock_belongs_to_the_whole_session() {
+    let mut server = fresh();
+    let (first, second) = {
+        let mut a = Client::on(&mut server, 0);
+        let first = a.create("/locked");
+        (first, a.open("/locked", OPEN_READ).unwrap().0)
+    };
+    let other = Client::on(&mut server, 1)
+        .open("/locked", OPEN_READ)
+        .unwrap()
+        .0;
+    let mut lock = |session, handle, operation| {
+        Client::on(&mut server, session).status(Request::Lock { handle, operation })
+    };
+    let ex = LOCK_EX | LOCK_RECORD;
+    assert_eq!(lock(0, first, ex), VFS_OK);
+    assert_eq!(lock(0, second, ex), VFS_OK);
+    assert_eq!(lock(0, second, LOCK_EX), VFS_OK);
+    assert_eq!(lock(1, other, ex), VFS_WOULD_BLOCK);
+    assert_eq!(lock(0, second, LOCK_UN), VFS_OK);
+    assert_eq!(lock(1, other, LOCK_SH), VFS_WOULD_BLOCK);
+    // Taken through one handle, released through the other.
+    assert_eq!(lock(0, second, LOCK_UN | LOCK_RECORD), VFS_OK);
+    assert_eq!(lock(1, other, ex), VFS_OK);
+    assert_eq!(lock(1, other, LOCK_UN | LOCK_RECORD), VFS_OK);
+    assert_eq!(lock(0, first, ex), VFS_OK);
+    assert_eq!(
+        Client::on(&mut server, 0).status(Request::Close { handle: second }),
+        VFS_OK
+    );
+    assert_eq!(
+        Client::on(&mut server, 1).status(Request::Lock {
+            handle: other,
+            operation: ex
+        }),
+        VFS_OK
+    );
 }
 
 #[test]

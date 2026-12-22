@@ -8,6 +8,7 @@
 //J976_r43_001
 //J978_r44_001
 //J981_r48_001
+//J988_r55_001
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -402,6 +403,8 @@ const VFS_STAT_KIND_DIRECTORY: u8 = 1;
 const VFS_LOCK_SH: u8 = 1 << 0;
 const VFS_LOCK_EX: u8 = 1 << 1;
 const VFS_LOCK_UN: u8 = 1 << 2;
+/// J988_r55_001: added for `fcntl` record locks, which the process owns and not the open file.
+const VFS_LOCK_RECORD: u8 = 1 << 3;
 /// Wire length of a lock request: `op(1) + handle(4) + operation(1)`.
 const LOCK_REQUEST_LEN: usize = 6;
 const VFS_MAX_PATH: usize = 255;
@@ -4773,7 +4776,7 @@ impl Pal for Sys {
                     F_UNLCK => VFS_LOCK_UN,
                     _ => return Err(Errno(EINVAL)),
                 };
-                vfs_lock(fildes, operation)?;
+                vfs_lock(fildes, operation | VFS_LOCK_RECORD)?;
                 Ok(0)
             }
             // dup() is the trait default `fcntl(F_DUPFD, 0)`; std's try_clone lands here.

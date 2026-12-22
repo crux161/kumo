@@ -6,6 +6,7 @@
 //J957_r23_001
 //J964_r30_001
 //J973_r39_001
+//J988_r55_001
 
 //! `fatfs` — the FAT-backed vfs handler core.
 //!
@@ -31,8 +32,8 @@ use kumo_fatfs::{
 };
 use kumo_vfs::{
     encode_open_ok, encode_read_vmo_ok, encode_stat_ok, encode_status, encode_write_ok,
-    DirReplyWriter, Request, LOCK_EX, LOCK_SH, LOCK_UN, MAX_WRITE_DATA, OPEN_CREATE, OPEN_READ,
-    OPEN_WRITE, STAT_KIND_DIRECTORY, STAT_KIND_FILE, VFS_ACCESS_DENIED, VFS_BAD_HANDLE,
+    DirReplyWriter, Request, LOCK_EX, LOCK_RECORD, LOCK_SH, LOCK_UN, MAX_WRITE_DATA, OPEN_CREATE,
+    OPEN_READ, OPEN_WRITE, STAT_KIND_DIRECTORY, STAT_KIND_FILE, VFS_ACCESS_DENIED, VFS_BAD_HANDLE,
     VFS_BAD_REQUEST, VFS_EXISTS, VFS_IO_ERROR, VFS_IS_DIR, VFS_NOT_DIR, VFS_NOT_EMPTY,
     VFS_NOT_FOUND, VFS_NOT_SUPPORTED, VFS_NO_SPACE, VFS_OK, VFS_WOULD_BLOCK, WRITE_HEADER_LEN,
 };
@@ -312,7 +313,22 @@ pub const MAX_MODES: usize = 256;
 struct LockEntry {
     key: DirLocation,
     session: usize,
+    /// J988_r55_001: the open handle that owns the lock, as `flock` requires, or
+    /// [`RECORD_OWNER`] when the whole session does (`fcntl`).
+    owner: u32,
     mode: u8,
+}
+
+/// The [`LockEntry::owner`] of a session's record lock; no open handle is 0.
+const RECORD_OWNER: u32 = 0;
+
+/// Who owns the lock `operation` names, and the operation without its [`LOCK_RECORD`] bit.
+const fn lock_owner(handle: u32, operation: u8) -> (u32, u8) {
+    if operation & LOCK_RECORD != 0 {
+        (RECORD_OWNER, operation & !LOCK_RECORD)
+    } else {
+        (handle, operation)
+    }
 }
 
 /// One recorded synthetic mode (SH3-d), keyed like the locks by the entry's location.
@@ -395,17 +411,25 @@ impl LockRegistry {
         }
     }
 
-    fn conflicts(&self, key: DirLocation, session: usize, exclusive: bool) -> bool {
+    /// J988_r55_001: another session's lock conflicts, and so does another handle's in the same
+    /// session. A session's record lock never conflicts with that session's other locks.
+    fn conflicts(&self, key: DirLocation, session: usize, owner: u32, exclusive: bool) -> bool {
         self.entries.iter().flatten().any(|entry| {
-            entry.key == key && entry.session != session && (exclusive || entry.mode == LOCK_EX)
+            let other_handle =
+                owner != RECORD_OWNER && entry.owner != RECORD_OWNER && entry.owner != owner;
+            entry.key == key
+                && (entry.session != session || other_handle)
+                && (exclusive || entry.mode == LOCK_EX)
         })
     }
 
-    fn set(&mut self, key: DirLocation, session: usize, mode: u8) -> bool {
+    fn set(&mut self, key: DirLocation, session: usize, owner: u32, mode: u8) -> bool {
         let mut free = None;
         for (index, slot) in self.entries.iter_mut().enumerate() {
             match slot {
-                Some(entry) if entry.key == key && entry.session == session => {
+                Some(entry)
+                    if entry.key == key && entry.session == session && entry.owner == owner =>
+                {
                     entry.mode = mode;
                     return true;
                 }
@@ -415,7 +439,12 @@ impl LockRegistry {
             }
         }
         if let Some(index) = free {
-            self.entries[index] = Some(LockEntry { key, session, mode });
+            self.entries[index] = Some(LockEntry {
+                key,
+                session,
+                owner,
+                mode,
+            });
             return true;
         }
         false
@@ -429,9 +458,11 @@ impl LockRegistry {
         }
     }
 
-    fn clear(&mut self, key: DirLocation, session: usize) {
+    fn clear(&mut self, key: DirLocation, session: usize, owner: u32) {
         for slot in self.entries.iter_mut() {
-            if slot.is_some_and(|entry| entry.key == key && entry.session == session) {
+            if slot.is_some_and(|entry| {
+                entry.key == key && entry.session == session && entry.owner == owner
+            }) {
                 *slot = None;
             }
         }
@@ -697,17 +728,18 @@ fn lock_session(
     let Some(location) = file.entry.location else {
         return write_status(reply, VFS_BAD_HANDLE);
     };
+    let (owner, operation) = lock_owner(handle, operation);
     match operation {
         LOCK_UN => {
-            server.locks.clear(location, session);
+            server.locks.clear(location, session, owner);
             write_status(reply, VFS_OK)
         }
         LOCK_SH | LOCK_EX => {
             let exclusive = operation == LOCK_EX;
-            if server.locks.conflicts(location, session, exclusive) {
+            if server.locks.conflicts(location, session, owner, exclusive) {
                 return write_status(reply, VFS_WOULD_BLOCK);
             }
-            if !server.locks.set(location, session, operation) {
+            if !server.locks.set(location, session, owner, operation) {
                 return write_status(reply, VFS_NO_SPACE);
             }
             write_status(reply, VFS_OK)
@@ -716,15 +748,15 @@ fn lock_session(
     }
 }
 
-/// Release an open handle in one session (SH3-d2d). The session's advisory lock row for
-/// the file releases with it: the registry is per (location, session), so closing one
-/// handle releases the session's lock even when a sibling handle remains open
-/// (recorded in JOURNAL/869; per-description release needs per-handle registry rows).
+/// Release an open handle in one session (SH3-d2d). J988_r55_001: the lock this handle owns
+/// goes with it and a sibling handle keeps its own; the session's record lock on the file goes
+/// too, because POSIX drops it when the process closes any descriptor of the file.
 fn close_shared(server: &mut SharedServer, session: usize, handle: u32, reply: &mut [u8]) -> usize {
     match server.sessions[session].remove(handle) {
         Some(file) => {
             if let Some(location) = file.entry.location {
-                server.locks.clear(location, session);
+                server.locks.clear(location, session, handle);
+                server.locks.clear(location, session, RECORD_OWNER);
             }
             write_status(reply, VFS_OK)
         }
@@ -1305,6 +1337,8 @@ fn chmod_shared<R: SectorReader + SectorWriter>(
 /// handle's exclusive lock; an exclusive lock conflicts with any other holder. The
 /// holder may upgrade or downgrade its own lock while it is the only holder. Locks
 /// are per open handle and, until SH3-c's shared mount server, per process instance.
+/// J988_r55_001: this server has one client process, so its record locks (`fcntl`) have
+/// nobody to conflict with and are granted without being stored.
 fn lock(open_files: &mut OpenTable, handle: u32, operation: u8, reply: &mut [u8]) -> usize {
     let Some(index) = usize::try_from(handle)
         .ok()
@@ -1315,6 +1349,9 @@ fn lock(open_files: &mut OpenTable, handle: u32, operation: u8, reply: &mut [u8]
     };
     if open_files.slots[index].is_none() {
         return write_status(reply, VFS_BAD_HANDLE);
+    }
+    if operation & LOCK_RECORD != 0 {
+        return write_status(reply, VFS_OK);
     }
     match operation {
         LOCK_UN => {
@@ -2704,6 +2741,97 @@ mod tests {
                 Request::stat(b"/HELLO.TXT")
             ),
             alloc::vec![VFS_BAD_REQUEST]
+        );
+    }
+
+    /// J988_r55_001: two opens of one file in one session are two owners, as `flock` requires;
+    /// closing one handle releases only the lock it held. — TEAL
+    #[test]
+    fn two_handles_in_one_session_contend_for_an_advisory_lock() {
+        let (volume, mut disk) = writable();
+        let mut server = SharedServer::new();
+        let mut reply = [0u8; REPLY_BUF_BYTES];
+        let first = shared_open(&volume, &mut disk, &mut server, 0, b"/HELLO.TXT");
+        let second = shared_open(&volume, &mut disk, &mut server, 0, b"/HELLO.TXT");
+        assert_ne!(first, second);
+        let mut call = |request: Request<'_>| {
+            shared_call(&volume, &mut disk, &mut server, 0, &mut reply, request)[0]
+        };
+        assert_eq!(call(Request::lock(first, LOCK_EX)), VFS_OK);
+        assert_eq!(call(Request::lock(second, LOCK_EX)), VFS_WOULD_BLOCK);
+        assert_eq!(call(Request::lock(second, LOCK_SH)), VFS_WOULD_BLOCK);
+        // Releasing a handle that holds nothing leaves the holder's lock alone.
+        assert_eq!(call(Request::lock(second, LOCK_UN)), VFS_OK);
+        assert_eq!(call(Request::lock(second, LOCK_SH)), VFS_WOULD_BLOCK);
+        assert_eq!(call(Request::lock(first, LOCK_UN)), VFS_OK);
+        assert_eq!(call(Request::lock(second, LOCK_SH)), VFS_OK);
+        assert_eq!(call(Request::lock(first, LOCK_EX)), VFS_WOULD_BLOCK);
+        assert_eq!(call(Request::lock(first, LOCK_SH)), VFS_OK);
+        assert_eq!(call(Request::Close { handle: first }), VFS_OK);
+        // The sibling's shared lock survived that close.
+        let third = call(Request::open(b"/HELLO.TXT"));
+        assert_eq!(third, VFS_OK);
+        assert_eq!(call(Request::lock(first, LOCK_EX)), VFS_WOULD_BLOCK);
+        assert_eq!(call(Request::Close { handle: second }), VFS_OK);
+        assert_eq!(call(Request::lock(first, LOCK_EX)), VFS_OK);
+    }
+
+    /// J988_r55_001: record locks (`fcntl`) belong to the process: its own handles never
+    /// conflict over one, another session does, and any close of the file drops it. — TEAL
+    #[test]
+    fn a_record_lock_belongs_to_the_whole_session() {
+        let (volume, mut disk) = writable();
+        let mut server = SharedServer::new();
+        let mut reply = [0u8; REPLY_BUF_BYTES];
+        let first = shared_open(&volume, &mut disk, &mut server, 0, b"/HELLO.TXT");
+        let second = shared_open(&volume, &mut disk, &mut server, 0, b"/HELLO.TXT");
+        let other = shared_open(&volume, &mut disk, &mut server, 1, b"/HELLO.TXT");
+        let mut call = |session: usize, request: Request<'_>| {
+            shared_call(
+                &volume,
+                &mut disk,
+                &mut server,
+                session,
+                &mut reply,
+                request,
+            )[0]
+        };
+        let ex = LOCK_EX | LOCK_RECORD;
+        assert_eq!(call(0, Request::lock(first, ex)), VFS_OK);
+        assert_eq!(call(0, Request::lock(second, ex)), VFS_OK);
+        assert_eq!(call(0, Request::lock(second, LOCK_EX)), VFS_OK);
+        assert_eq!(call(1, Request::lock(other, ex)), VFS_WOULD_BLOCK);
+        assert_eq!(call(0, Request::lock(second, LOCK_UN)), VFS_OK);
+        assert_eq!(call(1, Request::lock(other, LOCK_SH)), VFS_WOULD_BLOCK);
+        // Taken through one handle, released through the other.
+        assert_eq!(
+            call(0, Request::lock(second, LOCK_UN | LOCK_RECORD)),
+            VFS_OK
+        );
+        assert_eq!(call(1, Request::lock(other, ex)), VFS_OK);
+        assert_eq!(call(1, Request::lock(other, LOCK_UN | LOCK_RECORD)), VFS_OK);
+        assert_eq!(call(0, Request::lock(first, ex)), VFS_OK);
+        assert_eq!(call(0, Request::Close { handle: second }), VFS_OK);
+        assert_eq!(call(1, Request::lock(other, ex)), VFS_OK);
+        assert_eq!(call(0, Request::lock(99, ex)), VFS_BAD_HANDLE);
+    }
+
+    /// J988_r55_001: the per-launch server has one client process, so record locks through two
+    /// of its handles are both granted. — TEAL
+    #[test]
+    fn per_launch_record_locks_never_conflict() {
+        let (volume, mut disk) = writable();
+        let mut table = OpenTable::new();
+        let mut reply = [0u8; REPLY_BUF_BYTES];
+        let mut call =
+            |request: Request<'_>| call(&volume, &mut disk, &mut table, &mut reply, request)[0];
+        assert_eq!(call(Request::open(b"/HELLO.TXT")), VFS_OK);
+        assert_eq!(call(Request::open(b"/HELLO.TXT")), VFS_OK);
+        assert_eq!(call(Request::lock(1, LOCK_EX | LOCK_RECORD)), VFS_OK);
+        assert_eq!(call(Request::lock(2, LOCK_EX | LOCK_RECORD)), VFS_OK);
+        assert_eq!(
+            call(Request::lock(9, LOCK_EX | LOCK_RECORD)),
+            VFS_BAD_HANDLE
         );
     }
 

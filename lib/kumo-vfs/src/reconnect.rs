@@ -1,5 +1,6 @@
 //j929
 //J944_r10_001
+//J988_r55_001
 //! A client session that survives its server's restart (SH8-c, DESIGN/002 §2, DESIGN/010 §3).
 //!
 //! A filesystem server killed mid-request takes its sessions with it, but not the mount's
@@ -242,7 +243,7 @@ impl<L: SessionLink, const N: usize> Reconnecting<L, N> {
             }
             Request::Lock { handle, operation } if code == VFS_OK => {
                 if let Some(entry) = self.entry_mut(handle) {
-                    entry.locked = operation != crate::LOCK_UN;
+                    entry.locked = operation & crate::LOCK_UN == 0;
                 }
                 len
             }
@@ -498,6 +499,7 @@ mod tests {
                         status(reply, VFS_NOT_FOUND)
                     }
                 }
+                Request::Lock { .. } => status(reply, VFS_OK),
                 _ => status(reply, crate::VFS_NOT_SUPPORTED),
             };
             // The server committed, then died before the reply reached the client.
@@ -668,6 +670,25 @@ mod tests {
             },
         );
         assert_eq!(parse_write_reply(&reply[..len]), Ok(2), "reopened as /c");
+    }
+
+    #[test]
+    fn a_released_record_lock_is_not_held() {
+        let mut c = Reconnecting::<Fake, 4>::new(Fake::new());
+        let open = Request::OpenOptions {
+            path: b"/a",
+            options: OPEN_WRITE,
+        };
+        let (reply, len) = call(&mut c, open);
+        let (handle, _) = parse_open_reply(&reply[..len]).unwrap();
+        for (operation, held) in [
+            (crate::LOCK_EX | crate::LOCK_RECORD, true),
+            (crate::LOCK_UN | crate::LOCK_RECORD, false),
+        ] {
+            let (reply, _) = call(&mut c, Request::Lock { handle, operation });
+            assert_eq!(reply[0], VFS_OK);
+            assert_eq!(c.entry(handle).unwrap().locked, held);
+        }
     }
 
     #[test]
