@@ -33,7 +33,7 @@ use kumo_netstack::smoltcp::iface::{
     Config, Interface, PollResult, SocketHandle, SocketSet, SocketStorage,
 };
 use kumo_netstack::smoltcp::phy::ChecksumCapabilities;
-use kumo_netstack::smoltcp::socket::{dhcpv4, icmp, tcp, udp};
+use kumo_netstack::smoltcp::socket::{dhcpv4, icmp, tcp, udp, Socket};
 use kumo_netstack::smoltcp::time::Instant;
 use kumo_netstack::smoltcp::wire::{
     EthernetAddress, HardwareAddress, Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, IpEndpoint,
@@ -468,6 +468,8 @@ pub struct Server {
     device: Box<Loopback>,
     sockets: SocketSet<'static>,
     wire: Option<Wire>,
+    /// Wire TCP sockets that no slot uses now, at most one for each slot.
+    spare_tcp: Vec<tcp::Socket<'static>>,
     slots: Vec<Slot>,
     sessions: Vec<Option<SessionSlot>>,
     next_generation: u32,
@@ -517,7 +519,8 @@ fn wire_icmp_socket(ident: u16) -> icmp::Socket<'static> {
     socket
 }
 
-/// One wire TCP socket, created on demand (NET10). Buffers come from the TCP budget.
+/// One wire TCP socket, created on demand (NET10). Buffers come from the TCP budget and are never
+/// freed, so a socket that is done goes to [`Server::spare_tcp`] for the next connection.
 fn wire_tcp_socket() -> tcp::Socket<'static> {
     tcp::Socket::new(
         tcp::SocketBuffer::new(leak(0u8, SOCKET_BUFFER)),
@@ -599,6 +602,7 @@ impl Server {
             device,
             sockets,
             wire: None,
+            spare_tcp: Vec::with_capacity(SOCKETS_TOTAL),
             wire_events: Vec::new(),
             resolver: None,
             dns_query: None,
@@ -1243,7 +1247,8 @@ impl Server {
         let handle = match self.slots[index].wire_tcp {
             Some(handle) => handle,
             None => {
-                let handle = wire.sockets.add(wire_tcp_socket());
+                let socket = self.spare_tcp.pop().unwrap_or_else(wire_tcp_socket);
+                let handle = wire.sockets.add(socket);
                 self.slots[index].wire_tcp = Some(handle);
                 handle
             }
@@ -1252,11 +1257,14 @@ impl Server {
         Some(handle)
     }
 
-    /// Drop the slot's wire TCP twin; a generation change takes the whole socket set with it.
+    /// Give up the slot's wire TCP twin; a generation change takes the whole socket set with it.
     fn release_wire_tcp(&mut self, index: usize) {
         if let (Some(wire), Some(handle)) = (self.wire.as_mut(), self.slots[index].wire_tcp.take())
         {
-            wire.sockets.remove(handle);
+            if let Socket::Tcp(mut socket) = wire.sockets.remove(handle) {
+                socket.abort();
+                self.spare_tcp.push(socket);
+            }
         }
         self.slots[index].tcp_on_wire = false;
     }

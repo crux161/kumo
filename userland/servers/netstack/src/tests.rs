@@ -1485,11 +1485,7 @@ impl WirePeer {
     }
 
     fn tcp(&mut self) -> SocketHandle {
-        let socket = tcp::Socket::new(
-            tcp::SocketBuffer::new(leak(0u8, SOCKET_BUFFER)),
-            tcp::SocketBuffer::new(leak(0u8, SOCKET_BUFFER)),
-        );
-        self.sockets.add(socket)
+        self.sockets.add(wire_tcp_socket())
     }
 
     fn listen(&mut self, handle: SocketHandle) {
@@ -3183,4 +3179,51 @@ fn a_dns_reply_survives_a_window_of_forged_ones() {
         resolve(&mut c, &mut server, b"reject.test").status,
         Status::Ok
     );
+}
+
+/// Counts this thread's live heap bytes, so tests can run side by side.
+struct CountingHeap;
+
+std::thread_local! {
+    static LIVE: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+// SAFETY: every call goes to the system allocator unchanged.
+unsafe impl std::alloc::GlobalAlloc for CountingHeap {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let _ = LIVE.try_with(|live| live.set(live.get() + layout.size() as isize));
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        let _ = LIVE.try_with(|live| live.set(live.get() - layout.size() as isize));
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static HEAP: CountingHeap = CountingHeap;
+
+/// Each wire connection used to leave its two 4 KiB buffers behind.
+#[test]
+fn repeated_wire_connections_leave_no_memory_behind() {
+    let mut server = Server::new(clock::now());
+    server.attach_wire(clock::now(), WIRE_MAC, WIRE_IP, 24);
+    let mut peer = WirePeer::new(clock::now());
+    let mut c = Client::open(&mut server);
+    let mut live = Vec::with_capacity(8);
+    let listening = peer.tcp();
+    for _ in 0..8 {
+        peer.sockets.get_mut::<tcp::Socket>(listening).abort();
+        run_wire(&mut server, &mut peer, 50);
+        peer.listen(listening);
+        let s = wire_connected(&mut server, &mut peer, &mut c, listening);
+        peer.sockets.get_mut::<tcp::Socket>(listening).close();
+        run_wire(&mut server, &mut peer, 50);
+        assert_eq!(c.at(&mut server, Op::Close, s, 0, &[]).status, Status::Ok);
+        run_wire(&mut server, &mut peer, 300);
+        live.push(LIVE.with(|live| live.get()));
+    }
+    assert_eq!(server.busy_slots(), 0);
+    // The first rounds may still size a table or a cache.
+    assert_eq!(live[2], live[7], "live bytes after each round: {live:?}");
 }
