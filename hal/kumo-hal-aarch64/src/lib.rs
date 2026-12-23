@@ -6,6 +6,7 @@
 //j887
 //J960_r26_001
 //J984_r51_001
+//J994_r61_001
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -21,6 +22,7 @@ pub mod display_unit;
 pub mod mali;
 pub mod pcie_unit;
 pub mod power_unit;
+pub mod psci;
 pub mod rockchip_v2;
 pub mod smmuv2;
 pub mod smmuv3;
@@ -33,6 +35,7 @@ pub use mali::{
 pub use power_unit::{
     DevicePowerError, DevicePowerReadout, DevicePowerUnitInfo, DevicePowerUpOutcome, PowerStep,
 };
+pub use psci::{psci_conduit_from_fdt, set_psci_conduit, system_off, system_reset, PsciConduit};
 pub use smmuv2::{AppsSmmuTopology, SmmuBypassReport};
 pub use smmuv3::{
     decode_smmuv3_fault_event, discover_rk3588_mmu600_pcie, iommu_create_device_context,
@@ -5992,43 +5995,6 @@ pub use traps::install_exception_vectors;
 /// is nothing to install (and EL1 system registers are not accessible).
 #[cfg(not(target_os = "none"))]
 pub fn install_exception_vectors() {}
-
-/// Reset the machine through PSCI `SYSTEM_RESET` (function id 0x8400_0009), the standard
-/// ARM firmware interface EDK2 implements on this board. Used by the shell's `reboot` so a
-/// netbooted development loop never needs the power switch. Returns only if firmware refuses,
-/// in which case the caller keeps running.
-#[cfg(target_os = "none")]
-pub fn system_reset() {
-    const PSCI_SYSTEM_RESET: u64 = 0x8400_0009;
-    unsafe {
-        core::arch::asm!(
-            "smc #0",
-            in("x0") PSCI_SYSTEM_RESET,
-            options(nostack),
-        );
-    }
-}
-
-#[cfg(not(target_os = "none"))]
-pub fn system_reset() {}
-
-/// Power the machine off through PSCI `SYSTEM_OFF` (function id 0x8400_0008). Returns only if
-/// firmware declines or does not implement it, in which case the caller should fall back to
-/// [`halt_cpu`] — a board that cannot cut its own power can still be brought to a full stop.
-#[cfg(target_os = "none")]
-pub fn system_off() {
-    const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
-    unsafe {
-        core::arch::asm!(
-            "smc #0",
-            in("x0") PSCI_SYSTEM_OFF,
-            options(nostack),
-        );
-    }
-}
-
-#[cfg(not(target_os = "none"))]
-pub fn system_off() {}
 
 /// Whether the context this exception interrupted was running at EL0.
 ///

@@ -149,7 +149,7 @@ All four are optional: KUMO boots without any and says which it did not find.
 
 KUMO's arm64 image for QEMU's `virt` machine runs the same drivers over virtio-mmio. The Devices rules
 and V1 to V5, V9 and V10 hold there too (V4's `queue_enable` is `QueueReady`). Machine, Clock, PCI and
-V6 to V8 are amd64's alone. In their place:
+V6 to V8 are amd64's alone, and so is W1. In their place:
 
 | # | Rule | Known |
 |---|---|---|
@@ -157,6 +157,8 @@ V6 to V8 are amd64's alone. In their place:
 | X2 | Transports must be modern (version 2), which QEMU gives only with `-global virtio-mmio.force-legacy=false`. Legacy ones are skipped. | QEMU |
 | X3 | KUMO takes the first usable device of each kind, from slot 0 up. QEMU fills slots from the top unless `bus=virtio-mmio-bus.N` says otherwise. | QEMU |
 | X4 | Eight transports share a 4 KiB page, and a page is the least a driver can be given. Drivers of devices in one page can therefore reach each other's registers. PCI keeps them apart. | code |
+| X5 | Power-off and reset go through PSCI. The firmware must say which instruction calls it: `method` in the device tree's `/psci`, else the FADT's Arm boot flags. QEMU's `virt` says `hvc`. If neither says, KUMO uses `smc`. `scripts/psci-smoke.py` checks both sources. | QEMU |
 
-The disk, console and network drivers run and are replaced there. The **socket** driver is in the image but
-has not met a device on arm64: QEMU needs Linux's vhost for one.
+All four drivers run and are replaced there. The **socket** driver needs Linux's vhost, so no smoke here
+runs it: it passed once on 2026-12-22 under Debian's QEMU 10.0.13 with Kimbap's Baton service, and
+again after each of two replacements. Nobody tried a connection from the host.

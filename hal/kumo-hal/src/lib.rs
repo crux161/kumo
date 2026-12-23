@@ -70,6 +70,8 @@ pub mod active {
     };
     //j887
     pub use kumo_hal_aarch64::{kernel_return_addresses, take_stale_hooks, HOOK_NAMES};
+    //J994_r61_001
+    pub use kumo_hal_aarch64::{psci_conduit_from_fdt, set_psci_conduit, PsciConduit};
 }
 
 #[cfg(feature = "arch_x86_64")]

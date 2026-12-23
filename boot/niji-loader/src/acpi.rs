@@ -3,6 +3,7 @@
 //j444
 //j445
 //J987_r54_001
+//J994_r61_001
 
 //! Allocation-free ACPI root-table parsing.
 //!
@@ -10,6 +11,7 @@
 //! every checksum and declared length before exposing fields, and returns the physical addresses that
 //! the next discovery layer may map. ACPI 6.3 §§5.2.5–5.2.8 are the governing format definitions.
 
+pub mod fadt;
 pub mod madt;
 pub mod mcfg;
 

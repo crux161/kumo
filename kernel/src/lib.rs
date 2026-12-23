@@ -7,6 +7,7 @@
 //J984_r51_001
 //J987_r54_001
 //J988_r56_001
+//J994_r61_001
 
 extern crate alloc;
 
@@ -26,6 +27,8 @@ pub mod kmsg;
 pub mod mm;
 pub mod object;
 pub mod power;
+#[cfg(feature = "arch_aarch64")]
+mod psci;
 pub mod rng;
 pub mod sched;
 pub mod shell;
@@ -422,8 +425,14 @@ pub fn stage_a(boot: &BootInfo) -> ! {
     // capability publication) see the same result. The original BootInfo stays untouched for the
     // diagnostic above; the local copy lives for the non-returning Stage-A call.
     let mut sanitized_boot = *boot;
+    #[cfg(feature = "arch_aarch64")]
+    let mut dtb_bytes = 0;
     match unsafe { validate_dtb_handoff(boot) } {
         Ok(Some((address, size))) => {
+            #[cfg(feature = "arch_aarch64")]
+            {
+                dtb_bytes = size as usize;
+            }
             klog!(
                 "DEVICE TREE       Check     {:#x}  {} bytes   OK\n",
                 address,
@@ -455,6 +464,20 @@ pub fn stage_a(boot: &BootInfo) -> ! {
         }
     }
     let boot = &sanitized_boot;
+
+    // How `poweroff` and `reboot` reach the firmware. — TEAL
+    #[cfg(feature = "arch_aarch64")]
+    match unsafe { psci::conduit(boot, dtb_bytes) } {
+        Some((conduit, source)) => {
+            kumo_hal::active::set_psci_conduit(conduit);
+            klog!(
+                "PSCI               Check     {}, says {}   OK\n",
+                conduit.name(),
+                source
+            );
+        }
+        None => klog!("PSCI               Check     firmware does not say how; smc   --\n"),
+    }
 
     // Boot banner in the idiom of the Jet Alone OS POST screen (Evangelion): green
     // phosphor, a RE-BOOT header, then a column of subsystem self-checks each ending in

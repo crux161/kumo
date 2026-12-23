@@ -6,6 +6,7 @@
 //j934
 //J947_r13_001
 //J971_r37_010
+//J994_r61_001
 
 //! Nijigumo's UEFI front-end (`BOOTAA64.EFI`).
 //!
@@ -136,7 +137,6 @@ const EFI_DTB_TABLE_GUID: EfiGuid = guid(
     [0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0],
 );
 /// `EFI_ACPI_20_TABLE_GUID` — the ACPI 2.0+ RSDP in the configuration table.
-#[cfg(target_arch = "x86_64")]
 const EFI_ACPI_20_TABLE_GUID: EfiGuid = guid(
     0x8868_e871,
     0xe4f1,
@@ -144,7 +144,6 @@ const EFI_ACPI_20_TABLE_GUID: EfiGuid = guid(
     [0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81],
 );
 /// `ACPI_TABLE_GUID` — the ACPI 1.0 RSDP, used only when no 2.0 entry exists.
-#[cfg(target_arch = "x86_64")]
 const EFI_ACPI_10_TABLE_GUID: EfiGuid = guid(
     0xeb9d_2d30,
     0x2d88,
@@ -780,11 +779,9 @@ unsafe fn boot_and_jump(
         }
     };
 
-    // The x86 kernel finds ACPI through BootInfo; UEFI machines have no legacy RSDP scan area.
-    #[cfg(target_arch = "x86_64")]
+    // The kernel finds ACPI through BootInfo. An arm64 machine without a device tree says there
+    // how its firmware wants PSCI to be called.
     let acpi_rsdp = unsafe { firmware_acpi_rsdp(system_table, con_out) };
-    #[cfg(not(target_arch = "x86_64"))]
-    let acpi_rsdp = 0;
 
     let seed = UefiHandoffSeed {
         dtb: dtb_addr,
@@ -1735,7 +1732,6 @@ unsafe fn load_dtb(
 /// memory; the caller must copy it into loader-owned storage before `ExitBootServices`.
 /// The ACPI RSDP from the EFI configuration table: the 2.0 entry if present, else 1.0. The
 /// pointer is checksum-validated before it is handed to the kernel; zero means "none".
-#[cfg(target_arch = "x86_64")]
 unsafe fn firmware_acpi_rsdp(
     system_table: *mut EfiSystemTable,
     con_out: *mut EfiSimpleTextOutputProtocol,
