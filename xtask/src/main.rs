@@ -5,6 +5,7 @@
 //J987_r54_001
 //J988_r56_001
 //J990_r58_001
+//J992_r60_001
 
 use std::env;
 use std::fmt;
@@ -1418,6 +1419,23 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
             let redoxfsd = build_native_bin(&workspace_root()?, "redoxfsd")?;
             // j930 (SH8-d): the virtio-blk disk driver (QEMU's persistent disk).
             let drv_virtio_blk = build_native_bin(&workspace_root()?, "drv-virtio-blk")?;
+            // J992_r60_001: the other virtio drivers and the Baton client, for a board that is a
+            // virtual machine; real boards do not carry them.
+            let mut virtual_machine = Vec::new();
+            if plan
+                .hardware
+                .board()
+                .is_some_and(|board| board.spec().virtio_mmio.is_some())
+            {
+                for (path, name) in [
+                    (kumo_abi::DRV_VIRTIO_CONSOLE_PATH, "drv-virtio-console"),
+                    (kumo_abi::DRV_VIRTIO_NET_PATH, "drv-virtio-net"),
+                    (kumo_abi::DRV_VIRTIO_VSOCK_PATH, "drv-virtio-vsock"),
+                    (kumo_abi::BATON_PATH, "baton"),
+                ] {
+                    virtual_machine.push((path, build_native_bin(&workspace_root()?, name)?));
+                }
+            }
             let redoxprobe = build_redoxprobe(&workspace_root()?)?;
             let identityd = build_identityd_image(&workspace_root()?)?;
             let netstack = build_native_bin(&workspace_root()?, "netstack")?;
@@ -1584,6 +1602,9 @@ fn stage_initrd(out_dir: &Path, plan: &ImagePlan) -> Result<Option<StagedSimpleA
                 (SYSCTL_CONF_PATH, sysctl_conf.as_slice()),
                 (kumo_abi::PAYLOADD_PATH, payloadd.as_slice()),
             ];
+            for (path, elf) in &virtual_machine {
+                files.push((path, elf.as_slice()));
+            }
             if let Some(probe) = &redoxprobe {
                 files.push((kumo_abi::REDOXPROBE_PATH, probe.as_slice()));
             }

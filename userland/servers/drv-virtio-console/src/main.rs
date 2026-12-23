@@ -1,11 +1,12 @@
 //J987_r54_001
 //J990_r58_001
+//J992_r60_001
 #![no_std]
 #![no_main]
-//! `drv-virtio-console`: carries bytes between a virtio PCI console and Sora.
+//! `drv-virtio-console`: carries bytes between a virtio console and Sora.
 //!
-//! The bootstrap channel first delivers one [`kumo_virtio::pci::Bootstrap`] frame with a Resource
-//! bounded to the console's register pages and one interrupt vector, then a [`DmaGrant`] with
+//! The bootstrap channel first delivers one [`Grant`] frame with a Resource
+//! bounded to the console's register pages and one interrupt line, then a [`DmaGrant`] with
 //! the memory it shares with the device. After that it is the
 //! terminal: each message to Sora is input from the host, and each message from Sora is output.
 //!
@@ -22,8 +23,7 @@ use kumo_rt::{
 use kumo_virtio::blk::acknowledge_interrupt;
 use kumo_virtio::console::{region_len, Console, BUFFER_LEN};
 use kumo_virtio::ids;
-use kumo_virtio::mapped::{Dma, DmaGrant, PciWindow};
-use kumo_virtio::pci::{Bootstrap, PciTransport};
+use kumo_virtio::mapped::{Dma, DmaGrant, Grant};
 
 kumo_rt::entry!(main);
 
@@ -66,17 +66,16 @@ fn arm_retry(port: Handle) -> Option<(Handle, u64)> {
 #[no_mangle]
 extern "C" fn main(_arg0: u64, bootstrap: u64) -> ! {
     let sora = Handle(bootstrap as u32);
-    let mut frame = [0u8; Bootstrap::LEN];
+    let mut frame = [0u8; Grant::LEN];
     let (n, raw) = channel_read_with_handle(sora, frame.as_mut_ptr(), frame.len());
-    let (Some(resource), Some(boot)) = (valid(raw), frame.get(..n).and_then(Bootstrap::decode))
-    else {
+    let (Some(resource), Some(grant)) = (valid(raw), frame.get(..n).and_then(Grant::decode)) else {
         fail(b"drv-virtio-console: bad bootstrap\n");
     };
-    let window = u64::from(boot.layout.len);
-    let Some(irq) = valid(interrupt_create(resource, boot.irq)) else {
+    let (base, window) = grant.pages();
+    let Some(irq) = valid(interrupt_create(resource, grant.irq())) else {
         fail(b"drv-virtio-console: interrupt create failed\n");
     };
-    if !valid(resource_mint_mmio(resource, boot.layout.base, window))
+    if !valid(resource_mint_mmio(resource, base, window))
         .is_some_and(|registers| map(registers, REGISTERS_VA, window, VmarFlags::DEVICE))
     {
         fail(b"drv-virtio-console: register map failed\n");
@@ -94,10 +93,13 @@ extern "C" fn main(_arg0: u64, bootstrap: u64) -> ! {
         fail(b"drv-virtio-console: no DMA memory\n");
     };
     // SAFETY: both ranges were just mapped, for this process's whole life, and are used only
-    // through these two values; `decode` checked the layout against the window.
-    let (registers, mut mem) =
-        unsafe { (PciWindow::new(REGISTERS_VA), Dma::new(DMA_VA, phys, len)) };
-    let mut io = PciTransport::new(registers, boot.layout, ids::CONSOLE);
+    // through these two values.
+    let (mut io, mut mem) = unsafe {
+        (
+            grant.registers(REGISTERS_VA, ids::CONSOLE),
+            Dma::new(DMA_VA, phys, len),
+        )
+    };
 
     let Some(port) = valid(port_create()) else {
         fail(b"drv-virtio-console: port create failed\n");

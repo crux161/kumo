@@ -6,6 +6,7 @@
 //J987_r54_001
 //J990_r58_001
 //J992_r59_001
+//J992_r60_001
 //! Pure virtio constants and helpers shared by future transport drivers.
 //! SH8-d (j930): [`blk`] adds the request engine `drv-virtio-blk` drives.
 
@@ -46,6 +47,8 @@ pub mod mmio {
     pub const QUEUE_USED_HIGH: u32 = 0x0a4;
     pub const CONFIG_GENERATION: u32 = 0x0fc;
     pub const CONFIG: u32 = 0x100;
+    /// How much of a transport KUMO uses: its registers and configuration space.
+    pub const WINDOW: u64 = 0x200;
 
     pub const INTERRUPT_VRING: u32 = 1 << 0;
     pub const INTERRUPT_CONFIG: u32 = 1 << 1;
@@ -215,6 +218,19 @@ pub fn reset(io: &mut impl RegisterIo) -> bool {
     io.write32(mmio::QUEUE_SEL, 0);
     io.write32(mmio::STATUS, 0);
     (0..RESET_POLL_LIMIT).any(|_| io.read32(mmio::STATUS) == 0) && io.read32(mmio::QUEUE_READY) == 0
+}
+
+/// The features the device offers, or `None` if it does not answer. Resets it before and after: this
+/// is for choosing a device, before any driver owns it.
+pub fn offered_features(io: &mut impl RegisterIo) -> Option<u64> {
+    reset(io).then_some(())?;
+    io.write32(mmio::STATUS, device_status::ACKNOWLEDGE);
+    io.write32(
+        mmio::STATUS,
+        device_status::ACKNOWLEDGE | device_status::DRIVER,
+    );
+    let features = read_device_features(io);
+    reset(io).then_some(features)
 }
 
 /// Reset and negotiate the minimal feature set for KUMO's first writable

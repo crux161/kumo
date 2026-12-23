@@ -1,11 +1,13 @@
 //J987_r54_001
 //J990_r58_001
+//J992_r60_001
 //! The two memory ranges a virtio driver process maps, behind the traits the engines use:
-//! a PCI function's registers and the driver's own DMA memory. Every access is volatile.
+//! its device's registers, on PCI or virtio-mmio, and the driver's own DMA memory. Every access is
+//! volatile.
 
 use crate::blk::DmaRegion;
-use crate::pci::Window;
-use crate::RegisterIo;
+use crate::pci::{Bootstrap, PciTransport, Window};
+use crate::{mmio, RegisterIo};
 
 /// The mapped registers of a virtio PCI function; the transport keeps offsets inside them.
 pub struct PciWindow(u64);
@@ -60,6 +62,117 @@ impl RegisterIo for MmioRegisters {
     fn write32(&mut self, offset: u32, value: u32) {
         // SAFETY: as the read.
         unsafe { ((self.0 + u64::from(offset)) as *mut u32).write_volatile(value) }
+    }
+}
+
+/// What Sora sends the driver of a virtio-mmio transport with its Resource: where the registers are
+/// and the interrupt line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MmioBootstrap {
+    pub address: u64,
+    pub irq: u32,
+}
+
+impl MmioBootstrap {
+    pub const TAG: u8 = b'R';
+    pub const LEN: usize = 1 + 8 + 4;
+
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let mut frame = [0; Self::LEN];
+        frame[0] = Self::TAG;
+        frame[1..9].copy_from_slice(&self.address.to_le_bytes());
+        frame[9..].copy_from_slice(&self.irq.to_le_bytes());
+        frame
+    }
+
+    /// The transport in `frame`, if its registers lie in one page.
+    pub fn decode(frame: &[u8]) -> Option<Self> {
+        let frame: &[u8; Self::LEN] = frame.try_into().ok()?;
+        let [tag, address @ .., a, b, c, d] = *frame;
+        let address = u64::from_le_bytes(address);
+        (tag == Self::TAG && address % 4 == 0 && address % PAGE + mmio::WINDOW <= PAGE).then_some(
+            Self {
+                address,
+                irq: u32::from_le_bytes([a, b, c, d]),
+            },
+        )
+    }
+}
+
+const PAGE: u64 = 0x1000;
+
+/// A driver's first message, which comes with its Resource: which registers it may map and which
+/// interrupt line is its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Grant {
+    Mmio(MmioBootstrap),
+    Pci(Bootstrap),
+}
+
+impl Grant {
+    /// The longest frame.
+    pub const LEN: usize = Bootstrap::LEN;
+
+    pub fn decode(frame: &[u8]) -> Option<Self> {
+        MmioBootstrap::decode(frame)
+            .map(Self::Mmio)
+            .or_else(|| Bootstrap::decode(frame).map(Self::Pci))
+    }
+
+    /// The pages to map: their physical address and length.
+    pub fn pages(&self) -> (u64, u64) {
+        match self {
+            Self::Mmio(boot) => (boot.address & !(PAGE - 1), PAGE),
+            Self::Pci(boot) => (boot.layout.base, boot.layout.len.into()),
+        }
+    }
+
+    pub fn irq(&self) -> u32 {
+        match self {
+            Self::Mmio(boot) => boot.irq,
+            Self::Pci(boot) => boot.irq,
+        }
+    }
+
+    /// The registers of a device of type `device_id`.
+    ///
+    /// # Safety
+    /// `va` must map [`Self::pages`], as Device memory for as long as the result lives.
+    pub unsafe fn registers(&self, va: u64, device_id: u32) -> Registers {
+        match self {
+            // SAFETY: the caller mapped the page, and `decode` keeps the registers inside it.
+            Self::Mmio(boot) => {
+                Registers::Mmio(unsafe { MmioRegisters::new(va + boot.address % PAGE) })
+            }
+            // SAFETY: the caller mapped the window, and `decode` checked the layout against it.
+            Self::Pci(boot) => Registers::Pci(PciTransport::new(
+                unsafe { PciWindow::new(va) },
+                boot.layout,
+                device_id,
+            )),
+        }
+    }
+}
+
+/// A device's mapped registers, whichever transport it is behind.
+pub enum Registers {
+    Mmio(MmioRegisters),
+    Pci(PciTransport<PciWindow>),
+}
+
+impl RegisterIo for Registers {
+    fn read32(&mut self, offset: u32) -> u32 {
+        match self {
+            Self::Mmio(io) => io.read32(offset),
+            Self::Pci(io) => io.read32(offset),
+        }
+    }
+
+    fn write32(&mut self, offset: u32, value: u32) {
+        match self {
+            Self::Mmio(io) => io.write32(offset, value),
+            Self::Pci(io) => io.write32(offset, value),
+        }
     }
 }
 
@@ -146,7 +259,28 @@ impl DmaRegion for Dma {
 
 #[cfg(test)]
 mod tests {
-    use super::DmaGrant;
+    use super::{DmaGrant, Grant, MmioBootstrap};
+
+    #[test]
+    fn an_mmio_transport_is_granted_as_its_one_page() {
+        let boot = MmioBootstrap {
+            address: 0x0a00_3e00,
+            irq: 79,
+        };
+        let frame = boot.encode();
+        let grant = Grant::decode(&frame).unwrap();
+        assert_eq!(grant, Grant::Mmio(boot));
+        assert_eq!((grant.pages(), grant.irq()), ((0x0a00_3000, 0x1000), 79));
+        assert_eq!(Grant::decode(&frame[..12]), None);
+        assert_eq!(Grant::decode(&[]), None);
+        for address in [0x0a00_3e04, 0x0a00_3001] {
+            let crossing = MmioBootstrap { address, ..boot };
+            assert_eq!(Grant::decode(&crossing.encode()), None, "{address:#x}");
+        }
+        let mut other = frame;
+        other[0] = b'D';
+        assert_eq!(Grant::decode(&other), None);
+    }
 
     #[test]
     fn a_dma_grant_is_taken_whole_or_not_at_all() {

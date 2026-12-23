@@ -7,10 +7,12 @@
 //J984_r51_001
 //J987_r54_001
 //J990_r58_001
+//J992_r60_001
 
 extern crate alloc;
 
 mod virtio_driver;
+mod virtio_mmio;
 #[cfg(target_arch = "x86_64")]
 mod virtio_pci;
 
@@ -2682,7 +2684,7 @@ const CONTROL_DHCP_TAG: u8 = b'D';
 /// flags u8 (bit 0 = TCP fallback allowed).
 const CONTROL_RESOLVER_TAG: u8 = b'R';
 /// The NET11 policy: 0 keeps the static address; nonzero selects DHCP at the next grant.
-/// Set by the `netpolicy` shell word, and on amd64 by finding a virtio network device — network
+/// Set by the `netpolicy` shell word, and by finding a virtio network device — network
 /// configuration is a launcher decision.
 static NET_POLICY_DHCP: AtomicU32 = AtomicU32::new(0);
 static NET_POLICY_PORTS: AtomicU32 = AtomicU32::new((67 << 16) | 68);
@@ -2695,7 +2697,7 @@ static NET_DNS_FLAGS: AtomicU32 = AtomicU32::new(0);
 const WIRE_ADDR: [u8; 4] = [192, 168, 0, 50];
 const WIRE_PREFIX: u8 = 24;
 
-/// Sora's end of the frame-provider admin channel (usb0's driver, or on amd64 the virtio network
+/// Sora's end of the frame-provider admin channel (usb0's driver, or the virtio network
 /// driver); 0 when absent.
 static FRAME_ADMIN: AtomicU32 = AtomicU32::new(0);
 /// Sora's end of the virtio socket driver's admin channel; 0 when absent.
@@ -6462,10 +6464,9 @@ extern "C" fn sora_main(
 
     let mut cwd = WorkingDirectory::default();
 
-    // j930 (SH8-d): a virtio-blk disk, on a board whose BSP names a virtio-mmio window, before
-    // autoexec so its `media` launches can mount it. Its control channel joins the storage
-    // controls the pump and the serve loop bind.
-    spawn_virtio_disk(initrd);
+    // j930 (SH8-d): the virtio devices, before autoexec so its `media` launches can mount the disk.
+    // The disk's control channel joins the storage controls the pump and the serve loop bind.
+    virtio_driver::start_all(initrd);
     // j932 (SH8-f): the named RedoxFS root mounts at `/` before the first shell command.
     resolve_root(initrd);
 
@@ -13503,125 +13504,6 @@ fn root_resource() -> Handle {
 fn serve_port() -> Option<Handle> {
     let port = Handle(SERVE_PORT.load(Ordering::Relaxed) as u32);
     (port.0 != 0).then_some(port)
-}
-
-/// Run `use_registers` with the page of the virtio-mmio transport at `address` mapped, on the
-/// address its registers then have. `None` without a mapping.
-fn with_transport_page<R>(
-    root: Handle,
-    address: u64,
-    use_registers: impl FnOnce(u64) -> R,
-) -> Option<R> {
-    const TRANSPORT_VA: u64 = kumo_rt::USER_WINDOW_BASE + 0x3f00_0000;
-    let page = address & !0xFFF;
-    let view = syscall_handle(resource_mint_mmio(root, page, 0x1000))?;
-    let flags = VmarFlags::READ | VmarFlags::WRITE | VmarFlags::DEVICE;
-    let mapped = vmar_map(Handle(0), view, 0, TRANSPORT_VA, 0x1000, flags.0) == 0;
-    let _ = handle_close(view);
-    let result = mapped.then(|| use_registers(TRANSPORT_VA + (address - page)));
-    if mapped {
-        let _ = kumo_rt::vmar_unmap(TRANSPORT_VA, 0x1000);
-    }
-    result
-}
-
-/// Start the drivers of the virtio devices this machine has: on amd64 those on PCI, and on a
-/// board with a virtio-mmio window (j930, SH8-d, D2) a disk there. The disk is storage slot 5.
-/// Each driver gets a Resource bounded to its device's registers and one interrupt line, and
-/// nothing else. — TEAL
-fn spawn_virtio_disk(initrd: Handle) {
-    use kumo_virtio::{ids, mmio};
-    const PROBE_VA: u64 = kumo_rt::USER_WINDOW_BASE + 0x3f00_0000;
-    let root = root_resource();
-    #[cfg(target_arch = "x86_64")]
-    {
-        use virtio_driver::Device;
-        let kinds: [(Device, &virtio_pci::Kind, &[u8]); 4] = [
-            (
-                Device::Disk,
-                &virtio_pci::DISK,
-                b"virtio: PCI block device; drv-virtio-blk serves /dev/disk5s1\n",
-            ),
-            (
-                Device::Console,
-                &virtio_pci::CONSOLE,
-                b"virtio: PCI console; drv-virtio-console carries the terminal\n",
-            ),
-            (
-                Device::Network,
-                &virtio_pci::NETWORK,
-                b"virtio: PCI network device; drv-virtio-net serves frames\n",
-            ),
-            (
-                Device::Socket,
-                &virtio_pci::SOCKET,
-                b"virtio: PCI socket device; drv-virtio-vsock reaches the host\n",
-            ),
-        ];
-        let rsdp = with_boot_info(|boot| boot.platform.acpi_rsdp).unwrap_or(0);
-        // The bus is unmapped again before any driver runs: replacing one maps its own page there.
-        let found = virtio_pci::Bus::open(root, rsdp)
-            .map(|bus| kinds.each_ref().map(|(_, kind, _)| bus.find(kind)));
-        for ((device, _, started), found) in kinds.iter().zip(found.into_iter().flatten()) {
-            let Some((place, resource, bootstrap)) = found else {
-                continue;
-            };
-            let place = virtio_driver::Place::Pci(place);
-            let grant = (resource, bootstrap.encode().to_vec());
-            if virtio_driver::start(initrd, *device, place, grant) {
-                log(started);
-            }
-        }
-    }
-    let Some(window) = board().and_then(|board| board.spec().virtio_mmio) else {
-        return;
-    };
-    let len = (u64::from(window.slots) * window.stride).next_multiple_of(0x1000);
-    let Some(view) = syscall_handle(resource_mint_mmio(root, window.base, len)) else {
-        log(b"virtio: window mint failed\n");
-        return;
-    };
-    let mapped = vmar_map(
-        Handle(0),
-        view,
-        0,
-        PROBE_VA,
-        len,
-        (VmarFlags::READ | VmarFlags::DEVICE).0,
-    );
-    let _ = handle_close(view);
-    if mapped != 0 {
-        log(b"virtio: window map failed\n");
-        return;
-    }
-    let read = |slot: u32, offset: u32| -> u32 {
-        let at = PROBE_VA + u64::from(slot) * window.stride + u64::from(offset);
-        // SAFETY: inside the read-only Device mapping made above.
-        unsafe { (at as *const u32).read_volatile() }
-    };
-    let found = (0..window.slots).find(|&slot| {
-        read(slot, mmio::MAGIC_VALUE) == mmio::MAGIC
-            && read(slot, mmio::VERSION) == mmio::VERSION_MODERN
-            && read(slot, mmio::DEVICE_ID) == ids::BLOCK
-    });
-    let _ = kumo_rt::vmar_unmap(PROBE_VA, len);
-    let Some(slot) = found else {
-        diag(b"virtio: no modern block transport\n");
-        return;
-    };
-    let place = virtio_driver::Place::Mmio {
-        address: window.base + u64::from(slot) * window.stride,
-        irq: window.first_intid + slot,
-    };
-    let Some(grant) = place.grant() else {
-        log(b"virtio: transport resource failed\n");
-        return;
-    };
-    if virtio_driver::start(initrd, virtio_driver::Device::Disk, place, grant) {
-        log(b"virtio: block transport in slot ");
-        log_dec(u64::from(slot));
-        log(b"; drv-virtio-blk serves /dev/disk5s1\n");
-    }
 }
 
 /// `device`'s driver runs and `channel` is Sora's end of its channel: use it from now on.

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 #J990_r58_001
 #J992_r59_001
-"""Kill KUMO's virtio drivers in amd64 QEMU guests and check what becomes of their devices.
+#J992_r60_001
+"""Kill KUMO's virtio drivers in QEMU guests and check what becomes of their devices.
 
 DESIGN/027 D4: when a driver dies, Sora resets its device before the memory they shared is used for
 anything else, then starts another driver. Seven guests run at once:
@@ -15,6 +16,10 @@ anything else, then starts another driver. Seven guests run at once:
   limits  a device that ignores its reset keeps its memory and gets no driver; so does one whose
           driver dies a fourth time in ten seconds, but that one is reset
   hidden  the same for devices that say they are reset while their queues still run
+
+The guests are amd64 with virtio over PCI, or with `--arch aarch64` arm64 with virtio over MMIO. There the
+boot disk is one of the virtio disks too, ahead of the data disk, and the disk shares its page of
+registers with the boot disk, the console with the network.
 
 Each is judged by its log and, from outside, by what QEMU says of its devices. QEMU on macOS has no
 virtio socket, so that driver's restart is not covered. The proof image has KUMO_REDOXPROBE=1 for the
@@ -43,7 +48,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SEED = "r58 virtio root"
 UUID = hashlib.sha256(SEED.encode()).hexdigest()[:32]
-IMAGE = ["cargo", "xtask", "image", "--arch", "x86_64", "--hardware", "generic-uefi-x86_64"]
+HARDWARE = {"x86_64": "generic-uefi-x86_64", "aarch64": "qemu-virt-aarch64"}
 
 
 def load(name):
@@ -81,9 +86,15 @@ def set_password(shadow, password):
         sys.exit("cargo xtask passwd failed")
 
 
+class Virt(profile.Qemu):
+    MACHINE = ["qemu-system-aarch64", "-machine", "virt,gic-version=3", "-cpu", "cortex-a72", "-m", "2048",
+               "-global", "virtio-mmio.force-legacy=false"]
+    CODE, VARS = "edk2-aarch64-code.fd", "edk2-arm-vars.fd"
+
+
 def build(**extra):
     env = {key: value for key, value in os.environ.items() if key not in ("KUMO_REDOXPROBE", "KUMO_SHADOW")}
-    result = subprocess.run(IMAGE, cwd=ROOT, env=dict(env, KUMO_CONSOLE_LOGLEVEL="7", **extra),
+    result = subprocess.run(["cargo", "xtask", "image", "--arch", ARCH, "--hardware", HARDWARE[ARCH]], cwd=ROOT, env=dict(env, KUMO_CONSOLE_LOGLEVEL="7", **extra),
                             capture_output=True, text=True)
     if result.returncode:
         sys.exit("KUMO image build failed:\n" + result.stderr[-3000:])
@@ -131,7 +142,21 @@ def stage(work, script, manifest=""):
         initrd.write_bytes(b"KUMORD01" + struct.pack("<II", 1, len(files)) + table + data)
 
 
+def mmio_devices(work, disk, console):
+    """Eight transports share a page of registers: 0 to 7, 8 to 15 and so on."""
+    return ["-drive", f"if=none,id=esp-image,format=raw,file=fat:{work / 'esp'},readonly=on",
+            "-device", "virtio-blk-device,id=esp,drive=esp-image,bootindex=1,bus=virtio-mmio-bus.0",
+            "-drive", f"if=none,id=disk-image,format=raw,file={work / 'disk.img'}{disk}",
+            "-device", "virtio-blk-device,id=disk,drive=disk-image,bus=virtio-mmio-bus.1",
+            "-device", "virtio-serial-device,id=console,max_ports=1,bus=virtio-mmio-bus.8",
+            "-chardev", console, "-device", "virtconsole,chardev=terminal,bus=console.0",
+            "-netdev", "user,id=net-net,restrict=on",
+            "-device", "virtio-net-device,id=net,netdev=net-net,mac=52:54:00:4b:4d:02,bus=virtio-mmio-bus.9"]
+
+
 def devices(work, disk="", console="null,id=terminal"):
+    if ARCH == "aarch64":
+        return mmio_devices(work, disk, console)
     return [*profile.disk("esp", work / "esp", "disable-legacy=on,bootindex=1", readonly=True),
             *(word + disk if "disk.img" in word else word for word in profile.disk("disk", work / "disk.img")),
             *profile.virtio_pci("virtio-serial-pci", "console", "max_ports=1,disable-legacy=on"),
@@ -208,7 +233,13 @@ class Checks:
         return False
 
 
+ONLINE = {"drv-virtio-blk": "drv-virtio-blk: disk offered", "drv-virtio-console": "drv-virtio-console: online",
+          "drv-virtio-net": "drv-virtio-net: online"}
+
+
 def replaced(checks, driver, times=1):
+    # Sora says so once the new driver runs; its device works a moment later.
+    checks.wait(ONLINE[driver], 30, times + 1)
     checks.says(f"virtio: {driver} died; its device is reset", times)
     checks.says(f"virtio: {driver} replaced", times)
     checks.says(f"virtio-kill: {driver} runs again", times)
@@ -223,7 +254,7 @@ def driven(checks, facts, *names):
 
 
 def judge_media(checks, _):
-    if not checks.wait("autoexec: done", 60) or not checks.wait(profile.LIVE, 30):
+    if not checks.wait("autoexec: done", PATIENCE) or not checks.wait(LIVE, 30):
         return
     replaced(checks, "drv-virtio-blk")
     replaced(checks, "drv-virtio-net")
@@ -237,7 +268,7 @@ def judge_media(checks, _):
 
 
 def judge_root(checks, _):
-    if not checks.wait("autoexec: done", 60):
+    if not checks.wait("autoexec: done", PATIENCE):
         return
     checks.says(f"root: redoxfs uuid:{UUID} mounted at /")
     replaced(checks, "drv-virtio-blk")
@@ -249,7 +280,7 @@ def judge_root(checks, _):
 
 
 def judge_fat(checks, _):
-    if not checks.wait("autoexec: done", 60) or not checks.wait(profile.LIVE, 30):
+    if not checks.wait("autoexec: done", PATIENCE) or not checks.wait(LIVE, 30):
         return
     parts = re.split(r"after (?:one death|two deaths|four deaths)\s", checks.guest.log())
     mounted = "/dev/disk5s1 on /media/DISK type fat32 (rw)"
@@ -332,9 +363,9 @@ def judge_serve(checks, out):
         start = terminal.type("mount")
         step("the volume is still mounted", b"/dev/disk5s1 on /media/DISK type redoxfs (rw)", 10, start)
         terminal.type("media redoxprobe write")
-        checks.wait("REDOXPROBE WRITE PASS", 20)
+        checks.wait("REDOXPROBE WRITE PASS", PATIENCE)
         terminal.type("media redoxprobe verify")
-        checks.wait("REDOXPROBE VERIFY PASS", 20)
+        checks.wait("REDOXPROBE VERIFY PASS", PATIENCE)
         for time_ in ("first", "second"):
             terminal.type("virtio-kill console")
             checks.wait("virtio-kill: drv-virtio-console runs again", 15, 1 if time_ == "first" else 2)
@@ -366,8 +397,13 @@ def judge_busy(checks, _):
     driven(checks, profile.collect(checks.guest), "disk")
 
 
+def mastering(device):
+    """Whether the device may use memory by itself. Only PCI has a say in that."""
+    return not device["mmio"] and device["pci"]["command"] & profile.BUS_MASTER
+
+
 def judge_limits(checks, _):
-    if not checks.wait("autoexec: done", 60) or not checks.wait(profile.LIVE, 30):
+    if not checks.wait("autoexec: done", PATIENCE) or not checks.wait(LIVE, 30):
         return
     checks.says("virtio: drv-virtio-console died and its device does not confirm a reset; "
                 "its memory is kept and it gets no new driver")
@@ -380,7 +416,7 @@ def judge_limits(checks, _):
     found = profile.collect(checks.guest)["devices"]
     net = found["net"]
     checks.that("the network device is reset, with no queue and no bus mastering",
-                not net["status"] and not net["queues"] and not net["pci"]["command"] & profile.BUS_MASTER)
+                not net["status"] and not net["queues"] and not mastering(net))
     # The "wedged" device was never really told to reset, so it still runs on its old memory.
     kept = [queue["address"] for queue in found["console"]["queues"]]
     checks.that("the other device still has its queues", len(kept) == 2)
@@ -389,7 +425,7 @@ def judge_limits(checks, _):
 
 
 def judge_hidden(checks, _):
-    if not checks.wait("autoexec: done", 60) or not checks.wait(profile.LIVE, 30):
+    if not checks.wait("autoexec: done", PATIENCE) or not checks.wait(LIVE, 30):
         return
     for driver in ("drv-virtio-blk", "drv-virtio-console"):
         checks.says(f"virtio: {driver} died and its device does not confirm a reset; "
@@ -404,7 +440,7 @@ def judge_hidden(checks, _):
               for name, size in (("disk", 76), ("console", 24), ("net", 112))}
     checks.that("their queues are still on", [len(found[name]["queues"]) for name in ("disk", "console")] == [1, 2])
     checks.that("they lost bus mastering",
-                not any(found[name]["pci"]["command"] & profile.BUS_MASTER for name in ("disk", "console")))
+                not any(mastering(found[name]) for name in ("disk", "console")))
     # The network's new driver got its memory after both deaths.
     start, size = memory.pop("net")
     checks.that("the next owner of memory did not get theirs",
@@ -413,7 +449,7 @@ def judge_hidden(checks, _):
 
 
 def run(name, out):
-    guest = profile.Qemu(name, out)
+    guest = (Virt if ARCH == "aarch64" else profile.Qemu)(name, out)
     checks = Checks(guest)
     try:
         globals()[f"judge_{name}"](checks, out)
@@ -421,6 +457,12 @@ def run(name, out):
         checks.that("no crash and no failed proof", not any(line in text for line in profile.CRASHES)
                     and "MICROSERVICE CONTAINED" not in text and " FAIL" not in "\n".join(
                         line for line in text.splitlines() if "REDOXPROBE" in line or "virtio-kill" in line))
+        if ARCH == "aarch64":
+            checks.says("virtio: mmio slot 0x0 skipped: read-only disk")
+            if not hasattr(guest, "file"):
+                guest.connect()
+            esp = profile.collect(guest)["devices"]["esp"]
+            checks.that("the boot disk is left reset", not esp["status"] and not esp["queues"])
         checks.that("QEMU still runs", guest.process.poll() is None)
     except (RuntimeError, OSError) as error:
         checks.that(str(error), False)
@@ -430,19 +472,25 @@ def run(name, out):
 
 
 def main():
-    global VOLUME, PASSWORD, EXPECTED
+    global VOLUME, PASSWORD, EXPECTED, ARCH, LIVE, PATIENCE
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--arch", choices=HARDWARE, default="x86_64")
     parser.add_argument("--output", type=Path, default=ROOT / "build/verification/virtio-restart-smoke")
     parser.add_argument("--only", choices=GUESTS, action="append", help="run just this guest")
     parser.add_argument("--keep-proof-image", action="store_true", help="do not build the default image again")
     args = parser.parse_args()
-    out = args.output.resolve()
+    ARCH, out = args.arch, args.output.resolve()
+    LIVE = "INDRA login:" if ARCH == "aarch64" else profile.LIVE
+    # arm64's RedoxFS probe takes a minute by itself and longer beside other guests.
+    PATIENCE = 240 if ARCH == "aarch64" else 60
+    profile.ESP = ROOT / "build/images" / HARDWARE[ARCH]
     out.mkdir(parents=True, exist_ok=True)
     EXPECTED, PASSWORD = profile.device_table(profile.PROFILE.read_text()), secrets.token_hex(12)
     with tempfile.TemporaryDirectory(prefix="kumo-r58-", dir="/tmp") as scratch:
         VOLUME = Path(scratch)
         set_password(VOLUME / "shadow", PASSWORD)
-        build(KUMO_REDOXPROBE="1", KUMO_SHADOW=str(VOLUME / "shadow"))
+        # Without brush, a login on arm64 gets Sora's own shell, which has `virtio-kill`.
+        build(KUMO_REDOXPROBE="1", KUMO_SHADOW=str(VOLUME / "shadow"), KUMO_BRUSH_ELF="none")
         shutil.copytree(profile.ESP, VOLUME / "esp")
         profile.ESP = VOLUME / "esp"
         subprocess.run(["cargo", "xtask", "redoxfs-image", str(VOLUME / "volume.img"), "--size", "64", "--uuid", SEED],

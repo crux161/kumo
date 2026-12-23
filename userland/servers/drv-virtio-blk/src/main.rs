@@ -3,14 +3,13 @@
 //j930
 //J987_r54_001
 //J990_r58_001
+//J992_r60_001
 //! `drv-virtio-blk`: a virtio-blk disk over modern virtio-mmio (SH8-d, PLAN/008 S3) or virtio
 //! PCI, served like any offered volume.
 //!
-//! Bootstrap: on the bootstrap channel, `[b'R'][page: u64][offset: u32][irq: u32]` (LE) carries
-//! a Resource bounded to the transport's MMIO page and its one interrupt line. The driver mints
-//! both itself (the slot sits at `offset` inside the page). For a PCI function the frame is
-//! [`kumo_virtio::pci::Bootstrap`]: the register pages Sora located and the MSI-X vector it
-//! programmed. A [`DmaGrant`] follows with the memory the driver shares with the disk. The channel
+//! Bootstrap: the bootstrap channel first delivers one [`Grant`] frame, with a Resource bounded to the
+//! device's register pages and its one interrupt line; the driver mints both itself. A [`DmaGrant`]
+//! follows with the memory the driver shares with the disk. The channel
 //! then becomes the storage control channel. The driver announces the disk (`MediaReady`, label
 //! `DISK`) and serves every client Sora connects, with the access Sora fixed for it.
 //!
@@ -27,11 +26,8 @@ use kumo_rt::{
 use kumo_virtio::blk::{
     acknowledge_interrupt, read_capacity, BlockQueue, Op, Outcome, RegionLayout, QUEUE_SIZE,
 };
-use kumo_virtio::mapped::{Dma, DmaGrant, MmioRegisters, PciWindow};
-use kumo_virtio::pci::{Bootstrap, PciTransport};
-use kumo_virtio::{
-    activate_block_queue, ids, negotiate_writable_block, RegisterIo, SplitQueueMemory,
-};
+use kumo_virtio::mapped::{Dma, DmaGrant, Grant, Registers};
+use kumo_virtio::{activate_block_queue, ids, negotiate_writable_block, SplitQueueMemory};
 
 kumo_rt::entry!(main);
 
@@ -51,29 +47,8 @@ const MAX_CLIENTS: usize = 4;
 const SERIAL: u32 = u32::from_le_bytes(*b"VIRT");
 const LABEL: [u8; 11] = *b"DISK       ";
 
-enum Transport {
-    Mmio(MmioRegisters),
-    Pci(PciTransport<PciWindow>),
-}
-
-impl RegisterIo for Transport {
-    fn read32(&mut self, offset: u32) -> u32 {
-        match self {
-            Self::Mmio(io) => io.read32(offset),
-            Self::Pci(io) => io.read32(offset),
-        }
-    }
-
-    fn write32(&mut self, offset: u32, value: u32) {
-        match self {
-            Self::Mmio(io) => io.write32(offset, value),
-            Self::Pci(io) => io.write32(offset, value),
-        }
-    }
-}
-
 struct Disk {
-    io: Transport,
+    io: Registers,
     mem: Dma,
     queue: BlockQueue,
     irq: Handle,
@@ -312,53 +287,31 @@ extern "C" fn main(
 ) -> ! {
     log_info(b"drv-virtio-blk starting\n");
     let control = Handle(bootstrap as u32);
-    let mut msg = [0u8; Bootstrap::LEN];
+    let mut msg = [0u8; Grant::LEN];
     let (n, raw) = channel_read_with_handle(control, msg.as_mut_ptr(), msg.len());
-    let frame = msg.get(..n as usize).unwrap_or(&[]);
-    let pci = Bootstrap::decode(frame);
-    let (Some(resource), true) = (
-        valid(raw),
-        pci.is_some() || (frame.len() == 17 && frame[0] == b'R'),
-    ) else {
+    let (Some(resource), Some(grant)) = (valid(raw), msg.get(..n).and_then(Grant::decode)) else {
         fail(b"drv-virtio-blk: bootstrap carried no transport resource\n");
     };
-    let (page, map_len, offset, irq_line) = match pci {
-        Some(boot) => (boot.layout.base, u64::from(boot.layout.len), 0, boot.irq),
-        None => (
-            u64::from_le_bytes(frame[1..9].try_into().unwrap()),
-            0x1000,
-            u32::from_le_bytes(frame[9..13].try_into().unwrap()),
-            u32::from_le_bytes(frame[13..17].try_into().unwrap()),
-        ),
-    };
-    let Some(mmio) = valid(resource_mint_mmio(resource, page, map_len)) else {
+    let (base, window) = grant.pages();
+    let Some(mmio) = valid(resource_mint_mmio(resource, base, window)) else {
         fail(b"drv-virtio-blk: MMIO mint failed\n");
     };
-    let Some(irq) = valid(interrupt_create(resource, irq_line)) else {
+    let Some(irq) = valid(interrupt_create(resource, grant.irq())) else {
         fail(b"drv-virtio-blk: interrupt create failed\n");
     };
-    if offset >= 0x1000
-        || vmar_map(
-            Handle(0),
-            mmio,
-            0,
-            MMIO_VA,
-            map_len,
-            (VmarFlags::READ | VmarFlags::WRITE | VmarFlags::DEVICE).0,
-        ) != 0
+    if vmar_map(
+        Handle(0),
+        mmio,
+        0,
+        MMIO_VA,
+        window,
+        (VmarFlags::READ | VmarFlags::WRITE | VmarFlags::DEVICE).0,
+    ) != 0
     {
         fail(b"drv-virtio-blk: MMIO map failed\n");
     }
-    let mut io = match pci {
-        Some(boot) => Transport::Pci(PciTransport::new(
-            // SAFETY: the whole window was just mapped here, and `decode` checked the layout.
-            unsafe { PciWindow::new(MMIO_VA) },
-            boot.layout,
-            ids::BLOCK,
-        )),
-        // SAFETY: the transport's page was just mapped here, and `offset` lies in it.
-        None => Transport::Mmio(unsafe { MmioRegisters::new(MMIO_VA + u64::from(offset)) }),
-    };
+    // SAFETY: the pages were just mapped here, for this process's whole life.
+    let mut io = unsafe { grant.registers(MMIO_VA, ids::BLOCK) };
     let negotiated = match negotiate_writable_block(&mut io) {
         Ok(negotiated) => negotiated,
         Err(_) => fail(b"drv-virtio-blk: not a writable modern virtio-blk device\n"),

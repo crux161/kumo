@@ -1,11 +1,12 @@
 //J987_r54_001
 //J990_r58_001
+//J992_r60_001
 #![no_std]
 #![no_main]
-//! `drv-virtio-net`: a KNF1 frame provider (DESIGN/026 section 3) over a virtio PCI network device.
+//! `drv-virtio-net`: a KNF1 frame provider (DESIGN/026 section 3) over a virtio network device.
 //!
-//! The bootstrap channel first delivers one [`kumo_virtio::pci::Bootstrap`] frame with a Resource
-//! bounded to the device's register pages and one interrupt vector, then a [`DmaGrant`] with
+//! The bootstrap channel first delivers one [`Grant`] frame with a Resource
+//! bounded to the device's register pages and one interrupt line, then a [`DmaGrant`] with
 //! the memory it shares with the device. After that it is Sora's admin
 //! channel: each `F` message carries the provider end of a frame channel to one netstack instance,
 //! and replaces the one before it.
@@ -24,9 +25,8 @@ use kumo_rt::{
 };
 use kumo_virtio::blk::acknowledge_interrupt;
 use kumo_virtio::ids;
-use kumo_virtio::mapped::{Dma, DmaGrant, PciWindow};
+use kumo_virtio::mapped::{Dma, DmaGrant, Grant};
 use kumo_virtio::net::{region_len, Net, Received, FRAME_MAX, TRANSMIT_BUFFERS};
-use kumo_virtio::pci::{Bootstrap, PciTransport};
 
 kumo_rt::entry!(main);
 
@@ -129,17 +129,16 @@ fn take_grant(admin: Handle) -> (Option<Handle>, bool) {
 #[no_mangle]
 extern "C" fn main(_arg0: u64, bootstrap: u64) -> ! {
     let admin = Handle(bootstrap as u32);
-    let mut frame = [0u8; Bootstrap::LEN];
+    let mut frame = [0u8; Grant::LEN];
     let (n, raw) = channel_read_with_handle(admin, frame.as_mut_ptr(), frame.len());
-    let (Some(resource), Some(boot)) = (valid(raw), frame.get(..n).and_then(Bootstrap::decode))
-    else {
+    let (Some(resource), Some(grant)) = (valid(raw), frame.get(..n).and_then(Grant::decode)) else {
         fail(b"drv-virtio-net: bad bootstrap\n");
     };
-    let window = u64::from(boot.layout.len);
-    let Some(irq) = valid(interrupt_create(resource, boot.irq)) else {
+    let (base, window) = grant.pages();
+    let Some(irq) = valid(interrupt_create(resource, grant.irq())) else {
         fail(b"drv-virtio-net: interrupt create failed\n");
     };
-    if !valid(resource_mint_mmio(resource, boot.layout.base, window))
+    if !valid(resource_mint_mmio(resource, base, window))
         .is_some_and(|registers| map(registers, REGISTERS_VA, window, VmarFlags::DEVICE))
     {
         fail(b"drv-virtio-net: register map failed\n");
@@ -157,10 +156,13 @@ extern "C" fn main(_arg0: u64, bootstrap: u64) -> ! {
         fail(b"drv-virtio-net: no DMA memory\n");
     };
     // SAFETY: both ranges were just mapped, for this process's whole life, and are used only
-    // through these two values; `decode` checked the layout against the window.
-    let (registers, mut mem) =
-        unsafe { (PciWindow::new(REGISTERS_VA), Dma::new(DMA_VA, phys, len)) };
-    let mut io = PciTransport::new(registers, boot.layout, ids::NETWORK);
+    // through these two values.
+    let (mut io, mut mem) = unsafe {
+        (
+            grant.registers(REGISTERS_VA, ids::NETWORK),
+            Dma::new(DMA_VA, phys, len),
+        )
+    };
 
     let Some(port) = valid(port_create()) else {
         fail(b"drv-virtio-net: port create failed\n");

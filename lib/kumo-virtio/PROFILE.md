@@ -24,7 +24,7 @@ rules from outside the guest: features, queue sizes, status, ACPI tables, PCI la
 takes the features and queue sizes from the table under Devices, so change that table and the drivers
 together. It does not cover the socket device, power, timekeeping beyond the first tick, or what a
 driver does with its data; Kimbap's lanes run most of that. `scripts/virtio-restart-smoke.py` kills the
-drivers and checks V10.
+drivers and checks V10; with `--arch aarch64` it does so on arm64.
 
 ## Machine and firmware
 
@@ -144,3 +144,19 @@ All four are optional: KUMO boots without any and says which it did not find.
 | W2 | Before either write KUMO stops the server of every mounted volume. A server flushes what it acknowledges, so nothing is left to write. | NUC |
 | W3 | When Baton offers it, KUMO agrees the transition with the host first, and stays up if the host refuses. | NUC |
 | W4 | The host should tell the two apart by Baton, not by the VMM's exit status: crosvm returns 0 for both. | NUC |
+
+## arm64 over virtio-mmio
+
+KUMO's arm64 image for QEMU's `virt` machine runs the same drivers over virtio-mmio. The Devices rules
+and V1 to V5, V9 and V10 hold there too (V4's `queue_enable` is `QueueReady`). Machine, Clock, PCI and
+V6 to V8 are amd64's alone. In their place:
+
+| # | Rule | Known |
+|---|---|---|
+| X1 | Transports lie `0x200` apart from `0x0A000000`, 32 of them, and slot *n* interrupts on GIC INTID 48 + *n*. This is QEMU's fixed layout; KUMO does not look for another. | QEMU |
+| X2 | Transports must be modern (version 2), which QEMU gives only with `-global virtio-mmio.force-legacy=false`. Legacy ones are skipped. | QEMU |
+| X3 | KUMO takes the first usable device of each kind, from slot 0 up. QEMU fills slots from the top unless `bus=virtio-mmio-bus.N` says otherwise. | QEMU |
+| X4 | Eight transports share a 4 KiB page, and a page is the least a driver can be given. Drivers of devices in one page can therefore reach each other's registers. PCI keeps them apart. | code |
+
+The disk, console and network drivers run and are replaced there. The **socket** driver is in the image but
+has not met a device on arm64: QEMU needs Linux's vhost for one.

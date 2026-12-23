@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #J990_r57_001
+#J992_r60_001
 """Check a running amd64 KUMO against lib/kumo-virtio/PROFILE.md, from outside the guest, on QEMU.
 
 Two guests boot at once. `plain` has the devices KUMO's lanes use, all modern. `mixed` makes KUMO
@@ -112,6 +113,9 @@ def device_table(text):
 
 
 class Qemu:
+    MACHINE = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", str(RAM_MIB)]
+    CODE, VARS = "edk2-x86_64-code.fd", "edk2-i386-vars.fd"
+
     def __init__(self, name, out):
         self.name, self.serial = name, out / f"{name}.log"
         self.work = Path(tempfile.mkdtemp(prefix=f"kumo-{name}-", dir="/tmp"))  # short, for the sockets
@@ -122,20 +126,22 @@ class Qemu:
         for image in ("disk", "spare", "legacy"):
             with open(self.work / f"{image}.img", "wb") as file:
                 file.truncate(64 << 20)
-        share = next(path for path in OVMF if (path / "edk2-x86_64-code.fd").is_file())
-        shutil.copyfile(share / "edk2-i386-vars.fd", self.work / "vars.fd")
         self.serial.unlink(missing_ok=True)
         monitor = self.work / "qmp"
         self.stderr = open(self.work / "stderr", "w+")
         self.process = subprocess.Popen(
-            ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-m", str(RAM_MIB), "-smp", "1",
-             "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none",
-             "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={share / 'edk2-x86_64-code.fd'}",
-             "-drive", f"if=pflash,format=raw,unit=1,file={self.work / 'vars.fd'}",
+            [*self.MACHINE, "-smp", "1",
+             "-display", "none", "-no-reboot", "-monitor", "none", "-nic", "none", *self.firmware(),
              *GUESTS[name][0](self.work),
              "-serial", f"file:{self.serial}", "-qmp", f"unix:{monitor},server=on,wait=off"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self.stderr)
         self.monitor = monitor
+
+    def firmware(self):
+        share = next(path for path in OVMF if (path / self.CODE).is_file())
+        shutil.copyfile(share / self.VARS, self.work / "vars.fd")
+        return ["-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={share / self.CODE}",
+                "-drive", f"if=pflash,format=raw,unit=1,file={self.work / 'vars.fd'}"]
 
     def log(self):
         return self.serial.read_text(errors="replace").replace("\r", "") if self.serial.exists() else ""
@@ -275,7 +281,7 @@ def collect(guest):
                                "address": queue["vring-desc"]})
         accepted = status["guest-features"]
         devices[name] = {
-            "kind": entry["name"], "pci": functions.get(name),
+            "kind": entry["name"], "pci": functions.get(name), "mmio": not entry["path"].endswith("/virtio-backend"),
             "offered": sorted(short(status["host-features"]["dev-features"] + status["host-features"]["transports"])),
             "accepted": sorted(short(accepted["dev-features"] + accepted["transports"])),
             "accepted unknown": {key: value for key, value in accepted.items() if key.startswith("unknown")},
@@ -362,6 +368,8 @@ def judge_driven(v, name, device, expected, sizes):
     v.rule("V3", got == want and [queue["index"] for queue in device["queues"]] == list(range(len(want))),
            f"{name}: queue sizes {got}, profile says {want}")
     v.rule("M4", all(0 < queue["address"] < 512 << 30 for queue in device["queues"]), f"{name}: queues in RAM")
+    if device["mmio"]:
+        return
     pci = device["pci"]
     v.rule("P1", pci, f"{name}: on bus 0")
     if not pci:

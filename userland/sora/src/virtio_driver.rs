@@ -1,5 +1,6 @@
 //J990_r58_001
 //J992_r59_001
+//J992_r60_001
 //! Sora's hold on the virtio drivers (DESIGN/027 D4): it makes the memory each one shares with its
 //! device, notices when one dies, resets the device before that memory is used for anything else,
 //! and starts a new driver.
@@ -20,7 +21,7 @@ use crate::{
 use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
 use kumo_abi::{Errno, Handle, ProcessRunFlags, Rights};
-use kumo_virtio::{mapped::DmaGrant, RegisterIo};
+use kumo_virtio::{block, device_features, ids, mapped::DmaGrant, net, RegisterIo};
 
 /// How long a dead driver's process may take to be reaped, and a disk driver to offer its disk.
 const PATIENCE_NS: u64 = 5_000_000_000;
@@ -50,6 +51,48 @@ impl Device {
         }
     }
 
+    /// The virtio device type.
+    pub fn id(self) -> u32 {
+        match self {
+            Self::Disk => ids::BLOCK,
+            Self::Console => ids::CONSOLE,
+            Self::Network => ids::NETWORK,
+            Self::Socket => ids::SOCKET,
+        }
+    }
+
+    pub fn noun(self) -> &'static [u8] {
+        match self {
+            Self::Disk => b"block device",
+            Self::Console => b"console",
+            Self::Network => b"network device",
+            Self::Socket => b"socket device",
+        }
+    }
+
+    fn purpose(self) -> &'static [u8] {
+        match self {
+            Self::Disk => b" serves /dev/disk5s1\n",
+            Self::Console => b" carries the terminal\n",
+            Self::Network => b" serves frames\n",
+            Self::Socket => b" reaches the host\n",
+        }
+    }
+
+    /// Why a device offering these features, or not answering, will not do. A boot disk is a
+    /// read-only virtio disk too; it is reset and otherwise left alone.
+    pub fn refuse(self, offered: Option<u64>) -> Option<&'static [u8]> {
+        let Some(features) = offered else {
+            return Some(b"registers do not answer");
+        };
+        match self {
+            _ if features & device_features::VERSION_1 == 0 => Some(b"legacy only"),
+            Self::Disk if features & block::FEATURE_RO != 0 => Some(b"read-only disk"),
+            Self::Network if features & net::FEATURE_MAC == 0 => Some(b"no address of its own"),
+            _ => None,
+        }
+    }
+
     fn dma_len(self) -> Option<u64> {
         let len = match self {
             Self::Disk => kumo_virtio::blk::RegionLayout::new().map(|layout| layout.total_len),
@@ -66,8 +109,7 @@ impl Device {
 pub enum Place {
     #[cfg(target_arch = "x86_64")]
     Pci(crate::virtio_pci::Place),
-    /// A virtio-mmio transport's registers and its interrupt line.
-    Mmio { address: u64, irq: u32 },
+    Mmio(crate::virtio_mmio::Place),
 }
 
 /// What a driver is started with: its Resource, and the frame that says what is in it.
@@ -80,11 +122,7 @@ impl Place {
         match *self {
             #[cfg(target_arch = "x86_64")]
             Self::Pci(place) => place.stop(root),
-            Self::Mmio { address, .. } => crate::with_transport_page(root, address, |va| {
-                // SAFETY: the closure's `va` maps the transport's registers while it runs.
-                reset(&mut unsafe { kumo_virtio::mapped::MmioRegisters::new(va) })
-            })
-            .unwrap_or(false),
+            Self::Mmio(place) => place.stop(root),
         }
     }
 
@@ -95,18 +133,9 @@ impl Place {
             Self::Pci(place) => place
                 .prepare(root)
                 .map(|(resource, bootstrap)| (resource, bootstrap.encode().to_vec())),
-            Self::Mmio { address, irq } => {
-                let page = address & !0xFFF;
-                // The driver's whole authority: this transport's MMIO page and its one line.
-                let resource =
-                    syscall_handle(kumo_rt::resource_create_child(root, page, 0x1000, irq, 1))?;
-                let mut frame = Vec::with_capacity(17);
-                frame.push(b'R');
-                frame.extend_from_slice(&page.to_le_bytes());
-                frame.extend_from_slice(&((address - page) as u32).to_le_bytes());
-                frame.extend_from_slice(&irq.to_le_bytes());
-                Some((resource, frame))
-            }
+            Self::Mmio(place) => place
+                .prepare(root)
+                .map(|(resource, bootstrap)| (resource, bootstrap.encode().to_vec())),
         }
     }
 }
@@ -142,11 +171,41 @@ fn cell(device: Device) -> &'static Shared<Option<Driver>> {
     &DRIVERS[device as usize]
 }
 
+/// Start the drivers of the virtio devices this machine has: the first usable one of each kind, on
+/// PCI on amd64, and in the virtio-mmio window of a board that has one. Each driver gets a Resource
+/// bounded to its device's registers and one interrupt line, and nothing else. The disk is storage
+/// slot 5.
+pub fn start_all(initrd: Handle) {
+    let root = crate::root_resource();
+    #[cfg(target_arch = "x86_64")]
+    {
+        let rsdp = crate::with_boot_info(|boot| boot.platform.acpi_rsdp).unwrap_or(0);
+        // The bus is unmapped again before any driver runs: replacing one maps its own page there.
+        let found = crate::virtio_pci::Bus::open(root, rsdp)
+            .map(|bus| DEVICES.map(|device| bus.find(device)));
+        for (device, found) in DEVICES.into_iter().zip(found.into_iter().flatten()) {
+            if let Some((place, resource, bootstrap)) = found {
+                let grant = (resource, bootstrap.encode().to_vec());
+                start(initrd, device, Place::Pci(place), grant, b"PCI ");
+            }
+        }
+    }
+    if let Some(window) = crate::board().and_then(|board| board.spec().virtio_mmio) {
+        let found = crate::virtio_mmio::find(root, window, DEVICES);
+        for (device, place) in DEVICES.into_iter().zip(found) {
+            let place = place.map(Place::Mmio);
+            if let Some((place, grant)) = place.and_then(|place| Some((place, place.grant()?))) {
+                start(initrd, device, place, grant, b"mmio ");
+            }
+        }
+    }
+}
+
 /// Start the first driver of the device at `place` with `grant`, and connect it.
-pub fn start(initrd: Handle, device: Device, place: Place, grant: Grant) -> bool {
+fn start(initrd: Handle, device: Device, place: Place, grant: Grant, bus: &[u8]) {
     let Some(port) = syscall_handle(port_create()) else {
         let _ = handle_close(grant.0);
-        return false;
+        return;
     };
     let mut driver = Driver {
         place,
@@ -159,11 +218,19 @@ pub fn start(initrd: Handle, device: Device, place: Place, grant: Grant) -> bool
     driver.running = launch(&driver, device, grant);
     let Some(instance) = driver.running else {
         let _ = handle_close(port);
-        return false;
+        return;
     };
     cell(device).set(Some(driver));
     crate::virtio_connected(device, instance.channel);
-    true
+    log(&[
+        b"virtio: ",
+        bus,
+        device.noun(),
+        b"; ",
+        device.driver().1,
+        device.purpose(),
+    ]
+    .concat());
 }
 
 /// Run a driver process with its Resource and new memory, and watch it.
