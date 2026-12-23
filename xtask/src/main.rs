@@ -6,6 +6,7 @@
 //J988_r56_001
 //J990_r58_001
 //J992_r60_001
+//J995_r62_001
 
 use std::env;
 use std::fmt;
@@ -1325,6 +1326,8 @@ fn build_fat32_image(smoke: &[u8], extra: &[(&str, &[u8])]) -> Vec<u8> {
     root.insert("/HELLO.TXT", FatNode::File(b"hello!"));
     root.insert("/EFI/BOOT/BOOTAA64.EFI", FatNode::File(b"esp-ok"));
     root.insert("/SMOKE.ELF", FatNode::File(smoke));
+    // Without a disk root this image is `/`, and programs expect a `/tmp`. (J995_r62_001)
+    root.insert("/tmp", FatNode::Dir(Vec::new()));
     for (path, bytes) in extra {
         root.insert(path, FatNode::File(bytes));
     }
@@ -2694,7 +2697,8 @@ const PERSONA_RUSTC: [(&str, &str, &str); 9] = [
 /// executable, packed only when `KUMO_PERSONA_LINK=1` (with `KUMO_PERSONA_RUSTC=1`): the
 /// pinned rustc component's own `rust-lld` (fetched by `scripts/persona-rustc.sh`) at
 /// `/tools/rust-lld`, and the KUMO SDK's target spec, link script, core and compiler_builtins
-/// under `/sdk` (`cargo xtask sdk` builds build/sysroot; its manifest.json pins the same hashes).
+/// under `/sdk`. They are SH7-g's own SDK, kept in build/persona-rustc/sh7g-sdk, because a rebuilt
+/// build/sysroot has other hashes and the proof compares objects with Linux's. (J995_r62_001)
 const PERSONA_LINK: [(&str, &str, &str); 7] = [
     (
         "build/persona-rustc/tree/opt/rust/lib/rustlib/aarch64-unknown-linux-musl/bin/rust-lld",
@@ -2702,32 +2706,32 @@ const PERSONA_LINK: [(&str, &str, &str); 7] = [
         "236909a842ad8970e3f7ab01a9077d254a003cfb047221e5219f211a18919520",
     ),
     (
-        "build/sysroot/aarch64-unknown-kumo/share/kumo/aarch64-unknown-kumo.json",
+        "build/persona-rustc/sh7g-sdk/share/kumo/aarch64-unknown-kumo.json",
         "/sdk/share/kumo/aarch64-unknown-kumo.json",
         "f428c94824d5cc122e9267be9a8e02d6bfdae28a07ce8bd891fc1319217f2a1c",
     ),
     (
-        "build/sysroot/aarch64-unknown-kumo/share/kumo/link.ld",
+        "build/persona-rustc/sh7g-sdk/share/kumo/link.ld",
         "/sdk/share/kumo/link.ld",
         "1e8facfd30c28139c1b7d5f8d487cf7ae20ef18d4a464a35259dbb9cca9be35f",
     ),
     (
-        "build/sysroot/aarch64-unknown-kumo/lib/rustlib/aarch64-unknown-kumo/lib/libcore-28cd1bfd6d024663.rlib",
+        "build/persona-rustc/sh7g-sdk/lib/rustlib/aarch64-unknown-kumo/lib/libcore-28cd1bfd6d024663.rlib",
         "/sdk/lib/rustlib/aarch64-unknown-kumo/lib/libcore-28cd1bfd6d024663.rlib",
         "14996fe68c735583a4e69088c06cb5a1c9728b34220d280f66ff40259020379e",
     ),
     (
-        "build/sysroot/aarch64-unknown-kumo/lib/rustlib/aarch64-unknown-kumo/lib/libcore-28cd1bfd6d024663.rmeta",
+        "build/persona-rustc/sh7g-sdk/lib/rustlib/aarch64-unknown-kumo/lib/libcore-28cd1bfd6d024663.rmeta",
         "/sdk/lib/rustlib/aarch64-unknown-kumo/lib/libcore-28cd1bfd6d024663.rmeta",
         "837810e6af3393da2eb421e29ed14a183931a9330b531868f1ac0ad01fa97164",
     ),
     (
-        "build/sysroot/aarch64-unknown-kumo/lib/rustlib/aarch64-unknown-kumo/lib/libcompiler_builtins-27c7035795673418.rlib",
+        "build/persona-rustc/sh7g-sdk/lib/rustlib/aarch64-unknown-kumo/lib/libcompiler_builtins-27c7035795673418.rlib",
         "/sdk/lib/rustlib/aarch64-unknown-kumo/lib/libcompiler_builtins-27c7035795673418.rlib",
         "6b00dd313a2e425278a788b1fd8cfbb92361a92ca46935a7bdfcc011933d6d9c",
     ),
     (
-        "build/sysroot/aarch64-unknown-kumo/lib/rustlib/aarch64-unknown-kumo/lib/libcompiler_builtins-27c7035795673418.rmeta",
+        "build/persona-rustc/sh7g-sdk/lib/rustlib/aarch64-unknown-kumo/lib/libcompiler_builtins-27c7035795673418.rmeta",
         "/sdk/lib/rustlib/aarch64-unknown-kumo/lib/libcompiler_builtins-27c7035795673418.rmeta",
         "cefacb61bbb3b788f26bdd7745cca415618db5050361520f896054452cc80175",
     ),
@@ -4847,6 +4851,10 @@ mod fat32_image_tests {
     fn generated_image_resolves_root_and_esp_paths() {
         let mut disk = ImageDisk(build_fat32_image(&[], &[]));
         let vol = FatVolume::mount(&mut disk).expect("mount generated fat32.img");
+        let tmp = vol
+            .resolve_path(&mut disk, b"/tmp")
+            .expect("the image has a /tmp");
+        assert!(tmp.is_dir());
 
         // The existing root file still resolves (regression guard).
         let hello = vol

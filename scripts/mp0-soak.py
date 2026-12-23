@@ -4,6 +4,7 @@
 #J966_r33_004
 #J966_r33_005
 #J966_r33_006
+#J995_r62_001
 """PLAN/014 MP0-a: run the counted one-core baseline workload on QEMU or the Orange Pi 5 Plus.
 
 One boot of a frozen, hashed payload. The staged `etc/autoexec` runs N segments of
@@ -50,7 +51,7 @@ PROBE_BYTES = {"help": b"\x1c?", "tasks": b"\x1ct"}
 RECORD_GAP_S = 30.0       # no new `std: mp0` record for this long fails
 GROWTH_FRAMES = 256       # in-use frames may not climb more than 1 MiB after warm-up...
 GROWTH_HEAP_KIB = 256     # ...nor the kernel heap more than 256 KiB
-EPILOGUE = ("run hello", "wc etc/autoexec", "relibc i-a3", "ls")
+EPILOGUE = ("run hello", "wc initrd/etc/autoexec", "relibc i-a3", "ls")
 # tio's board capture stamps every line "[hh:mm:ss.mmm] " (J966_r33_005).
 POST_CHECK = re.compile(r"^(?:\[[\d:.]+\]\s*)?([A-Z][A-Z0-9 ]+?)\s+Check\s+(.*?)\s+(OK|FAIL)\s*$", re.M)
 LEAK = re.compile(r"std: mp0 leak kind=(\w+) cycles=(\d+) failures=(\d+) threads=(\d+) mappings (\d+)->(\d+)")

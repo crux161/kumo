@@ -4,7 +4,8 @@
 # Interrupted continuation and proof repair — KESTREL 2026-12-05
 #J985_r52_001
 #J986_r53_001
-"""PLAN/032 Q0/Q1/Q2/Q3: what an ordinary login session puts on the console besides its own output.
+#J995_r62_001
+"""PLAN/032 Q0/Q1/Q2/Q3/N1: what an ordinary login session puts on the console besides its own output.
 
 CRUX, 2026-12-05: `ls`, `cat` and friends must print only their output; the low-level chatter
 belongs in `dmesg`. This proof boots one image, logs in as the shelltest fixture, and runs a fixed
@@ -35,6 +36,12 @@ Modes:
                      shelltest's `dmesg` is refused (EPERM, exit 1); then crux's `dmesg | tail -n 5`
                      prints five kernel-log lines; then shelltest is refused again, so nothing of
                      crux's session outlives its logout.
+  --gate n1          one namespace, no root (N1), instead of the Q0 session: `ls /` shows the mount
+                     points `initrd` and `media` once each, beside the RAM image's own directories,
+                     in brush, in a child of it and in kumoza; paths cross them; a file brush
+                     writes at `/` is the file kumoza reads there; nothing is created beside the
+                     mounts; and the initrd's shadow file stays refused. `--no-media` (QEMU) boots
+                     without a volume: `/media` is there and empty.
   --gate none        record only: the Q0 baseline.
 
     python3 scripts/shell-normalcy-smoke.py --out <new dir> [--target opi5] [--serial-level 6]
@@ -420,6 +427,84 @@ def gate_q3(report):
     return bad
 
 
+# J995_r62_001 (N1): (name, command). Each command succeeds only when every check in it holds.
+# `$M` is the volume's directory.
+N1_BRUSH = [
+    ("root lists its mounts once",
+     'ls / > /n1.ls; l=" $(tr "\\n" " " < /n1.ls)"; for n in bin tmp initrd media; do '
+     'r=${l#* $n }; [ "$r" != "$l" ] && [ "${r#* $n }" = "$r" ] && [ "${r#$n }" = "$r" ] || exit 1; done'),
+    ("a glob sees them", '[[ " $(echo /*) " == *" /initrd "* && " $(echo /*) " == *" /media "* ]]'),
+    ("cd / and pwd", '[ "$(cd / && pwd)" = / ] && [ "$(cd /media/.. && pwd)" = / ]'),
+    ("/bin/ls runs", '[ "$(/bin/ls /initrd)" = bin ] && [ "$(/bin/ls /initrd/bin/ls)" = /initrd/bin/ls ]'),
+    ("mount points are directories",
+     '[ -d / ] && [ -d /initrd ] && [ -d /initrd/bin ] && [ -d /media ] && [ ! -e /initrd/nope ] '
+     '&& [ ! -e /media/nope ] && cd /initrd && [ "$(ls)" = bin ] && cd bin && [ -f ls ] && cd /'),
+    ("nothing is made beside a mount",
+     '! mkdir /initrd/n1 2>/dev/null && ! mkdir /media/n1 2>/dev/null && ! touch /media/n1 2>/dev/null '
+     '&& ! rmdir /media 2>/dev/null && ! touch /initrd/bin/n1 2>/dev/null && [ -d /media ]'),
+    ("similar names are the root's own",
+     'mkdir /mediafoo && echo x > /mediafoo/a && [ "$(cat /mediafoo/a)" = x ] && rm -r /mediafoo'),
+    ("files on two mounts are two files",
+     '[ "$(stat -c %d /n1.ls)" != "$(stat -c %d /initrd/bin/ls)" ]'),
+    ("a child sees the same", '[ "$(brush -c "ls /")" = "$(cat /n1.ls)" ]'),
+]
+N1_MEDIA = [
+    ("the volume is in /media", '[ "$(ls /media)" = "${M#/media/}" ] && [ -d $M ] && cd $M && [ "$(pwd)" = $M ] && cd /'),
+    ("and is another device", '[ "$(stat -c %d /n1.ls)" != "$(stat -c %d $M)" ]'),
+]
+N1_NO_MEDIA = [("/media is there and empty", '[ -d /media ] && [ -z "$(ls /media)" ] && cd /media && cd /')]
+
+
+def run_n1(console, metal, label, has_media):
+    """N1's checks in the login brush, then in kumoza. Returns their record."""
+    record, m = {"brush": {}, "kumoza": {}}, ""
+    if has_media:
+        shown = visible(console, 'for d in /media/*; do echo N1VOL=$d; done', "N1_LABEL", metal)
+        names = re.findall(r"^N1VOL=/media/([A-Za-z0-9._-]+)$", shown, re.M)
+        m = f"/media/{names[0] if names else 'DISK'}"  # a missing volume fails its checks below
+        visible(console, f"M={m}", "N1_M", metal)
+    checks = N1_BRUSH[:1] + (N1_MEDIA if has_media else N1_NO_MEDIA) + N1_BRUSH[1:]
+    for n, (name, command) in enumerate(checks):
+        body, rc = measured(console, f"( {command} )", f"N1_{n}", metal)
+        record["brush"][name] = rc == 0
+        print(f"  [{'ok ' if rc == 0 else 'BAD'}] {name}", flush=True)
+        if rc != 0:
+            record.setdefault("output", {})[name] = body
+    record["ls_root"] = sorted(visible(console, "cat /n1.ls", "N1_LS", metal).split())
+    visible(console, "echo n1 from brush > /n1.txt", "N1_FILE", metal)
+    qcp.to_recovery(console)
+    def told(command):
+        """What `command` printed: not its own echo, nor kumoza's two-line prompt."""
+        lines = [l.strip() for l in kumoza(console, command).split("\n")[1:]]
+        return "\n".join(l for l in lines if l and l[0] not in "┌└")
+
+    # kumoza draws a directory as `name/`, and shows the file made after /n1.ls.
+    listed = sorted(name.rstrip("/") for name in told("ls /").split("\n"))
+    record["kumoza_ls_root"] = listed
+    shadow = told("cat /initrd/etc/shadow")
+    k = {
+        "ls / is brush's": listed == sorted(record["ls_root"] + ["n1.txt"]),
+        "ls /media": told("ls /media") == (m.rpartition("/")[2] + "/" if has_media else ""),
+        "brush's file is at /": told("cat /n1.txt") == "n1 from brush",
+        "wc reads it": told("wc /n1.txt") == "1 3 14 /n1.txt",
+        "cd /bin": told("cd /bin") + told("pwd") == "/bin",
+        "a relative path crosses into the initrd": "shelltest:" in told("cat ../initrd/etc/passwd"),
+        "the initrd is at /initrd": "etc/" in told("ls /initrd").split("\n"),
+        "a program runs by its initrd path": "hello from" in told("run /initrd/bin/hello"),
+        "the shadow file is refused": (shadow == "cat: /initrd/etc/shadow: permission denied"
+                                       and "denied" in told("wc /initrd/../initrd/etc/shadow")),
+    }
+    for name, good in k.items():
+        print(f"  [{'ok ' if good else 'BAD'}] kumoza: {name}", flush=True)
+    record["kumoza"] = k
+    return record
+
+
+def gate_n1(report):
+    n1 = report["n1"]
+    return [f"{shell}: {name}" for shell in ("brush", "kumoza") for name, good in n1[shell].items() if not good]
+
+
 def built_autoexec(esp):
     """The built image's etc/autoexec, read from its initrd before `patch_ns4_esp` empties it for
     the session (the proof logs in as its fixture and must run nothing at boot itself)."""
@@ -459,7 +544,8 @@ def main():
     p.add_argument("--options", default="", help="KUMO_BOOT_OPTIONS for the image's manifest")
     p.add_argument("--label", default="auto", help="the /media name to use (default: the first listed)")
     p.add_argument("--idle", type=float, default=30.0, help="seconds the session sits idle at the end")
-    p.add_argument("--gate", choices=["none", "q1", "q2", "q3"], default="none")
+    p.add_argument("--gate", choices=["none", "q1", "q2", "q3", "n1"], default="none")
+    p.add_argument("--no-media", action="store_true", help="QEMU: boot without a volume (--gate n1)")
     p.add_argument("--image", type=Path, help="boot this image directory (from --build-only) instead of building")
     p.add_argument("--build-only", action="store_true",
                    help="build the image into --out (a new directory) and stop; boot it later with --image")
@@ -504,8 +590,9 @@ def main():
         if metal:
             console = ns3.Opi5Console(esp, out, a.pxehost)
         else:
-            disk = out / "media.img"
-            media.make_fat_image(disk, "DISK")
+            disk = None if a.no_media else out / "media.img"
+            if disk:
+                media.make_fat_image(disk, "DISK")
             console = ns3.QemuConsole(esp, out / "serial.log", disk=disk)
         if metal:
             text = metal_login(console, timeout=240.0)
@@ -522,6 +609,12 @@ def main():
             report["levels_before"] = report["levels_after"] = None
             report["noise_total"], report["noise_by_source"] = 0, {}
             report["failures"] = gate_q3(report)
+            report["passed"] = not report["failures"]
+        elif a.gate == "n1":
+            report["n1"] = run_n1(console, metal, a.label, not a.no_media)
+            report["levels_before"] = report["levels_after"] = None
+            report["noise_total"], report["noise_by_source"] = 0, {}
+            report["failures"] = gate_n1(report)
             report["passed"] = not report["failures"]
         else:
             # Leave the login brush for kumoza, read the levels, then start the measured session.

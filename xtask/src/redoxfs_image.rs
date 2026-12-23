@@ -3,6 +3,7 @@
 //j932
 //j933
 //j934
+//J995_r62_001
 //! `cargo xtask redoxfs-image <path> --size <MiB> [--uuid <text>] [--force] [--persona-cargo] [--sdk-source <path>] [--root] [--sparse]` (SH8-d, D-c/D4;
 //! j933: `--sparse` writes the SH8-g extent file instead of a dense image).
 //!
@@ -261,7 +262,7 @@ fn root_files(
             .map(|(source, target, hash)| {
                 let source = match (
                     sdk_source,
-                    source.strip_prefix("build/sysroot/aarch64-unknown-kumo/"),
+                    source.strip_prefix("build/persona-rustc/sh7g-sdk/"),
                 ) {
                     (Some(sdk), Some(relative)) => sdk.join(relative),
                     _ => workspace.join(source),

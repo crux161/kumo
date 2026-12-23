@@ -9,6 +9,7 @@
 //J978_r44_001
 //J981_r48_001
 //J988_r55_001
+//J995_r62_001
 // Generated from relibc's Pal traits at the revision pinned by KUMO. I-a1 made
 // startup-channel intake, fd 1/2 write, process exit, and retained anonymous maps live;
 // I-a2 lays KUMO's capabilities out as the SysV startup view relibc's own start path
@@ -18,7 +19,7 @@
 
 use core::{
     num::NonZeroU64,
-    sync::atomic::{AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering},
+    sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
 use super::{
@@ -56,6 +57,7 @@ pub struct Sys;
 // instance; kumo-target kumo-rt clients resolve these same versioned runtime symbols.
 #[path = "kumo-runtime/process_state.rs"]
 mod runtime_process;
+use runtime_process::mounts::{MountTable, MOUNT_PATH_MAX, STARTUP_TAG_BIND, Source};
 use runtime_process::normalize_path;
 use runtime_process::{child::ChildView, signal::SignalAction};
 
@@ -513,12 +515,12 @@ static FS_MOUNT_HANDLE: AtomicU32 = AtomicU32::new(0);
 /// J972_r38_002 (PLAN/028 NS4): read-only `/initrd/bin` session and mount-control channels.
 static BIN_FS_HANDLE: AtomicU32 = AtomicU32::new(0);
 static BIN_FS_MOUNT_HANDLE: AtomicU32 = AtomicU32::new(0);
-/// J981_r48_001: the `/media/<label>` session and mount-control channels, and the label. The
-/// label is written once, by the single-threaded startup intake, before any reader.
+/// J981_r48_001: the `/media/<label>` session and mount-control channels. `MOUNTS` has the label.
 static MEDIA_FS_HANDLE: AtomicU32 = AtomicU32::new(0);
 static MEDIA_FS_MOUNT_HANDLE: AtomicU32 = AtomicU32::new(0);
-static MEDIA_LABEL_LEN: AtomicUsize = AtomicUsize::new(0);
-static MEDIA_LABEL: [AtomicU8; MEDIA_LABEL_MAX] = [const { AtomicU8::new(0) }; MEDIA_LABEL_MAX];
+/// J995_r62_001 (PLAN/032 N1): which session serves which path. Written only while this process
+/// takes its startup grants, before any other thread runs.
+static mut MOUNTS: MountTable = MountTable::new();
 /// The explicitly granted client end of this process's `ttyd` control channel.
 static TTY_HANDLE: AtomicU32 = AtomicU32::new(0);
 /// J986_r53_001: this process's end of its admin login's kernel-log channel (0 = none, so
@@ -1957,10 +1959,24 @@ fn spawn_image(
             // root's session is. Best-effort: a volume gone since login leaves the child
             // without `/media`, never without its spawn.
             let media_control = MEDIA_FS_MOUNT_HANDLE.load(Ordering::Relaxed);
-            let mut media_buf = [0u8; MEDIA_LABEL_MAX];
             if !is_linux_elf && media_control != 0 {
-                if let Some(label) = media_label(&mut media_buf) {
+                if let Some(label) = media_label() {
                     spawn_media_grant(sender, media_control, label, access);
+                }
+            }
+            // J995_r62_001: and the second paths of those sessions, after the sessions.
+            if !is_linux_elf {
+                for (path, source) in mounts().binds() {
+                    let mut message = [0u8; 2 + MOUNT_PATH_MAX];
+                    message[0] = STARTUP_TAG_BIND;
+                    message[1] = match source {
+                        Source::Image => STARTUP_TAG_BIN_FS,
+                        _ => continue,
+                    };
+                    message[2..2 + path.len()].copy_from_slice(path);
+                    if channel_write_bytes(sender, &message[..2 + path.len()]) != 0 {
+                        return Err(Errno(EIO));
+                    }
                 }
             }
         }
@@ -2314,105 +2330,126 @@ fn vfs_call_on(channel: u32, request: &[u8], reply: &mut [u8]) -> Result<usize> 
     Ok(n as usize)
 }
 
-/// J972_r38_002 (PLAN/028 NS4): map `/initrd/bin` and `/initrd/bin/...` onto the optional
-/// read-only `BIN_FS_HANDLE` (`/bin` and `/bin/...`). Returns `(channel, remote_path, is_bin_fs)`.
-fn bin_fs_subpath(path: &[u8]) -> Option<&[u8]> {
-    if path == b"/initrd/bin" {
-        Some(b"/bin")
-    } else if path.starts_with(b"/initrd/bin/") {
-        Some(&path[7..])
-    } else {
-        None
-    }
+/// J995_r62_001: this process's mount table; see `MOUNTS` for why a shared reference is sound.
+fn mounts() -> &'static MountTable {
+    unsafe { &*(&raw const MOUNTS) }
 }
 
-/// J981_r48_001: the granted `/media/<label>` label, copied out; `None` without a media grant.
-fn media_label(buf: &mut [u8; MEDIA_LABEL_MAX]) -> Option<&[u8]> {
-    if MEDIA_FS_HANDLE.load(Ordering::Relaxed) == 0 {
-        return None;
-    }
-    let len = MEDIA_LABEL_LEN.load(Ordering::Acquire).min(MEDIA_LABEL_MAX);
-    if len == 0 {
-        return None;
-    }
-    for (byte, cell) in buf.iter_mut().zip(MEDIA_LABEL.iter()).take(len) {
-        *byte = cell.load(Ordering::Relaxed);
-    }
-    Some(&buf[..len])
+/// J981_r48_001: the granted `/media/<label>` label.
+fn media_label() -> Option<&'static [u8]> {
+    mounts().children(b"/media").next()
 }
 
-/// J981_r48_001: record the label of a `'M'` startup message. Labels are Sora's media names
-/// (letters, digits, `-`, `_`, `.`); anything else is refused, and so is the grant with it.
-fn set_media_label(label: &[u8]) -> bool {
+/// J981_r48_001: labels are Sora's media names (letters, digits, `-`, `_`, `.`). Anything else
+/// is refused, and so is the grant with it.
+fn is_media_label(label: &[u8]) -> bool {
     let plain = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.');
-    if label.is_empty() || label.len() > MEDIA_LABEL_MAX || label[0] == b'.' || !label.iter().all(plain) {
-        return false;
-    }
-    for (cell, byte) in MEDIA_LABEL.iter().zip(label) {
-        cell.store(*byte, Ordering::Relaxed);
-    }
-    MEDIA_LABEL_LEN.store(label.len(), Ordering::Release);
-    true
+    !label.is_empty() && label.len() <= MEDIA_LABEL_MAX && label[0] != b'.' && label.iter().all(plain)
 }
 
-/// J981_r48_001: map `/media/<label>` and `/media/<label>/...` onto the media session's
-/// `/` and `/...`.
-fn media_subpath(path: &[u8]) -> Option<&[u8]> {
-    let mut buf = [0u8; MEDIA_LABEL_MAX];
-    let label = media_label(&mut buf)?;
-    let rest = path.strip_prefix(b"/media/")?.strip_prefix(label)?;
-    if rest.is_empty() {
-        Some(b"/")
-    } else if rest[0] == b'/' {
-        Some(&path[7 + label.len()..])
-    } else {
-        None
+/// J995_r62_001: lay the sessions out as one namespace. `/initrd` and `/media` hold mounts
+/// only, and a process that has the boot image's programs has both, so a login shell sees
+/// `/media` before any volume is there.
+fn mount_grants(media: &[u8]) {
+    let table = unsafe { &mut *(&raw mut MOUNTS) };
+    let image = BIN_FS_HANDLE.load(Ordering::Relaxed) != 0;
+    table.mount(b"/", Source::Root, b"/");
+    if image {
+        table.mount(b"/initrd", Source::Directory, b"/");
+        table.mount(b"/initrd/bin", Source::Image, b"/bin");
+    }
+    if image || !media.is_empty() {
+        table.mount(b"/media", Source::Directory, b"/");
+    }
+    if !media.is_empty() {
+        let mut path = [0u8; MOUNT_PATH_MAX];
+        path[..7].copy_from_slice(b"/media/");
+        path[7..7 + media.len()].copy_from_slice(media);
+        table.mount(&path[..7 + media.len()], Source::Media, b"/");
     }
 }
 
-/// The synthetic directories the granted views hang from: `/initrd` holds `bin` (NS4) and
-/// `/media` holds the media label (J981_r48_001). Returns the one entry's name.
-fn synthetic_dir<'a>(path: &[u8], buf: &'a mut [u8; MEDIA_LABEL_MAX]) -> Option<&'a [u8]> {
-    if path == b"/initrd" && BIN_FS_HANDLE.load(Ordering::Relaxed) != 0 {
-        buf[..3].copy_from_slice(b"bin");
-        return Some(&buf[..3]);
-    }
-    if path == b"/media" {
-        return media_label(buf);
-    }
-    None
-}
-
-fn is_bin_fs_root(path: &[u8]) -> bool {
-    synthetic_dir(path, &mut [0u8; MEDIA_LABEL_MAX]).is_some()
-}
-
-/// Paths inside a synthetic directory that no granted view serves: nothing may be created,
-/// changed or removed there (`/initrd/...` beside `bin`, `/media/...` beside the label).
-fn is_bin_fs_protected(path: &[u8]) -> bool {
-    if BIN_FS_HANDLE.load(Ordering::Relaxed) != 0
-        && (path == b"/initrd" || path.starts_with(b"/initrd/"))
-    {
-        return true;
-    }
-    MEDIA_FS_HANDLE.load(Ordering::Relaxed) != 0
-        && (path == b"/media" || path.starts_with(b"/media/"))
-        && media_subpath(path).is_none()
+/// J995_r62_001: whether nothing may be created, changed or removed at `path`: it is in the
+/// boot image, or in a directory that only holds mounts.
+fn is_read_only_mount(path: &[u8]) -> bool {
+    matches!(mounts().route(path).0, Source::Directory | Source::Image)
 }
 
 /// Which session serves `path`, the path that session knows it by, and the `FD_FILE_*` mount
-/// bit a descriptor opened through it keeps (0 for the root grant).
-fn vfs_route<'a>(path: &'a [u8]) -> (u32, &'a [u8], u8) {
-    let bin = BIN_FS_HANDLE.load(Ordering::Relaxed);
-    if bin != 0 {
-        if let Some(sub) = bin_fs_subpath(path) {
-            return (bin, sub, FD_FILE_BIN_FS);
+/// bit a descriptor opened through it keeps (0 for the root grant). ENOENT for a name in a
+/// directory that only holds mounts.
+fn vfs_route(path: &[u8]) -> Result<(u32, &[u8], u8)> {
+    let (source, served) = mounts().route(path);
+    let mount = match source {
+        Source::Directory => return Err(Errno(crate::header::errno::ENOENT)),
+        Source::Root => 0,
+        Source::Image => FD_FILE_BIN_FS,
+        Source::Media => FD_FILE_MEDIA_FS,
+    };
+    Ok((vfs_channel_for_flags(mount), served, mount))
+}
+
+/// J995_r62_001: `st_dev` for a mount bit: each session numbers its own files, so equal file
+/// ids on two of them are two files.
+fn mount_dev(mount: u8) -> u64 {
+    VFS_DEV + u64::from(mount & FD_FILE_MOUNT_MASK)
+}
+
+/// What `stat` needs to know about a path.
+struct PathStat {
+    kind: u8,
+    mode: u16,
+    size: u64,
+    ino: u64,
+    dev: u64,
+}
+
+/// J995_r62_001: one directory that exists only in the mount table.
+const MOUNT_DIRECTORY: PathStat = PathStat {
+    kind: VFS_STAT_KIND_DIRECTORY,
+    mode: 0o555,
+    size: 0,
+    ino: 0,
+    dev: MOUNT_DIRECTORY_DEV,
+};
+const MOUNT_DIRECTORY_DEV: u64 = VFS_DEV + 1; // no `mount_dev` value: bit 0 is O_APPEND
+
+/// Stat a canonical absolute path through the session that serves it.
+fn path_stat(path: &[u8]) -> Result<PathStat> {
+    use crate::header::errno::EIO;
+
+    if let Some(ino) = mounts().directory(path) {
+        return Ok(PathStat { ino, ..MOUNT_DIRECTORY });
+    }
+    let (channel, served, mount) = vfs_route(path)?;
+    let mut request = [0u8; 3 + VFS_MAX_PATH];
+    request[0] = VFS_OP_STAT;
+    request[1..3].copy_from_slice(&(served.len() as u16).to_le_bytes());
+    request[3..3 + served.len()].copy_from_slice(served);
+    let mut reply = [0u8; VFS_STAT_REPLY_LEN];
+    let n = vfs_call_on(channel, &request[..3 + served.len()], &mut reply)?;
+    if reply[0] != VFS_OK {
+        // The parent of a mount point exists even where its filesystem has no such directory.
+        if reply[0] == VFS_NOT_FOUND && mounts().children(path).next().is_some() {
+            return Ok(MOUNT_DIRECTORY);
         }
+        return Err(vfs_errno(reply[0]));
     }
-    if let Some(sub) = media_subpath(path) {
-        return (MEDIA_FS_HANDLE.load(Ordering::Relaxed), sub, FD_FILE_MEDIA_FS);
+    if n < VFS_STAT_REPLY_LEN_V1 {
+        return Err(Errno(EIO));
     }
-    (FS_HANDLE.load(Ordering::Relaxed), path, 0)
+    let kind = reply[1];
+    Ok(PathStat {
+        kind,
+        mode: if mount == FD_FILE_BIN_FS {
+            0o555
+        } else {
+            u16::from_le_bytes(reply[2..4].try_into().unwrap())
+        },
+        size: u64::from_le_bytes(reply[4..12].try_into().unwrap()),
+        ino: reply_id(&reply, n, VFS_STAT_REPLY_LEN_V1),
+        dev: mount_dev(mount),
+    })
 }
 
 fn vfs_channel_for_flags(flags: u8) -> u32 {
@@ -2543,25 +2580,9 @@ fn take_proc_record(vmo: u32) {
 
 /// A directory check for chdir: VFS_OP_STAT on an already resolved absolute path.
 fn require_directory(path: &[u8]) -> Result<()> {
-    use crate::header::errno::{EIO, ENOTDIR};
+    use crate::header::errno::ENOTDIR;
 
-    if path == b"/" || is_bin_fs_root(path) {
-        return Ok(());
-    }
-    let (channel, remote, _) = vfs_route(path);
-    let mut request = [0u8; 3 + VFS_MAX_PATH];
-    request[0] = VFS_OP_STAT;
-    request[1..3].copy_from_slice(&(remote.len() as u16).to_le_bytes());
-    request[3..3 + remote.len()].copy_from_slice(remote);
-    let mut reply = [0u8; VFS_STAT_REPLY_LEN];
-    let n = vfs_call_on(channel, &request[..3 + remote.len()], &mut reply)?;
-    if reply[0] != VFS_OK {
-        return Err(vfs_errno(reply[0]));
-    }
-    if n < VFS_STAT_REPLY_LEN_V1 {
-        return Err(Errno(EIO));
-    }
-    if reply[1] != VFS_STAT_KIND_DIRECTORY {
+    if path != b"/" && path_stat(path)?.kind != VFS_STAT_KIND_DIRECTORY {
         return Err(Errno(ENOTDIR));
     }
     Ok(())
@@ -2670,32 +2691,76 @@ fn vfs_lock(fildes: c_int, operation: u8) -> Result<()> {
 /// never straddle the returned length, cookies are entry indexes (record i's cookie is
 /// the index of the record after it), and a record that cannot fit is EINVAL for the
 /// caller to grow the buffer and retry from the same cookie. — TIMBERDOODLE
+///
+/// J995_r62_001: after the server's last entry come the mount points in this directory that
+/// the server does not list itself, with cookies from `MOUNT_COOKIE`.
 fn dir_read_page(path: &[u8], start: u32, buf: &mut [u8]) -> Result<usize> {
-    use crate::header::{
-        dirent::{DT_DIR, DT_REG},
-        errno::{EINVAL, EIO},
-    };
+    use crate::header::errno::{EINVAL, ENOENT};
 
-    let mut synthetic = [0u8; MEDIA_LABEL_MAX];
-    if let Some(name) = synthetic_dir(path, &mut synthetic) {
-        if start > 0 {
-            return Ok(0);
+    let mounts = mounts();
+    let listed = mounts.directory(path).is_none();
+    if listed && start < MOUNT_COOKIE {
+        match dir_read_served(path, start, buf) {
+            Ok(0) => {}
+            Err(Errno(ENOENT)) if mounts.children(path).next().is_some() => {}
+            page => return page,
         }
-        let reclen = (19 + name.len() + 1 + 7) & !7;
-        if reclen > buf.len() {
-            return Err(Errno(EINVAL));
-        }
-        let rec = &mut buf[..reclen];
-        rec.fill(0);
-        rec[0..8].copy_from_slice(&1u64.to_le_bytes());
-        rec[8..16].copy_from_slice(&1u64.to_le_bytes());
-        rec[16..18].copy_from_slice(&(reclen as u16).to_le_bytes());
-        rec[18] = DT_DIR as u8;
-        rec[19..19 + name.len()].copy_from_slice(name);
-        return Ok(reclen);
     }
+    let first = start.saturating_sub(MOUNT_COOKIE);
+    let mut written = 0usize;
+    for (index, name) in (0u32..).zip(mounts.children(path)).skip(first as usize) {
+        if listed && is_served(path, name) {
+            continue;
+        }
+        match dir_record(&mut buf[written..], MOUNT_COOKIE + index + 1, true, name) {
+            Some(len) => written += len,
+            None if written == 0 => return Err(Errno(EINVAL)),
+            None => break,
+        }
+    }
+    Ok(written)
+}
 
-    let (channel, remote, _) = vfs_route(path);
+/// J995_r62_001: the cookie of the first mount point in a listing; servers count from 0.
+const MOUNT_COOKIE: u32 = 1 << 31;
+
+/// Whether the session that serves directory `dir` has `name` in it, whatever is mounted there.
+fn is_served(dir: &[u8], name: &[u8]) -> bool {
+    let Ok((channel, served, _)) = vfs_route(dir) else {
+        return false;
+    };
+    let mut path = [0u8; VFS_MAX_PATH];
+    let Some(len) = normalize_path(served, name, &mut path) else {
+        return false;
+    };
+    let mut request = [0u8; 3 + VFS_MAX_PATH];
+    request[0] = VFS_OP_STAT;
+    request[1..3].copy_from_slice(&(len as u16).to_le_bytes());
+    request[3..3 + len].copy_from_slice(&path[..len]);
+    let mut reply = [0u8; VFS_STAT_REPLY_LEN];
+    vfs_call_on(channel, &request[..3 + len], &mut reply).is_ok() && reply[0] == VFS_OK
+}
+
+/// Lay one `dirent` record at the start of `buf`; `None` when it does not fit.
+fn dir_record(buf: &mut [u8], cookie: u32, directory: bool, name: &[u8]) -> Option<usize> {
+    use crate::header::dirent::{DT_DIR, DT_REG};
+
+    let reclen = (19 + name.len() + 1 + 7) & !7;
+    let rec = buf.get_mut(..reclen)?;
+    rec.fill(0);
+    rec[0..8].copy_from_slice(&u64::from(cookie).to_le_bytes()); // d_ino: synthetic
+    rec[8..16].copy_from_slice(&u64::from(cookie).to_le_bytes()); // d_off: resume cookie
+    rec[16..18].copy_from_slice(&(reclen as u16).to_le_bytes());
+    rec[18] = if directory { DT_DIR } else { DT_REG } as u8;
+    rec[19..19 + name.len()].copy_from_slice(name);
+    Some(reclen)
+}
+
+/// One page of the entries the server lists.
+fn dir_read_served(path: &[u8], start: u32, buf: &mut [u8]) -> Result<usize> {
+    use crate::header::errno::{EINVAL, EIO};
+
+    let (channel, remote, _) = vfs_route(path)?;
     let mut request = [0u8; 7 + VFS_MAX_PATH];
     request[0] = VFS_OP_READ_DIR;
     request[1..5].copy_from_slice(&start.to_le_bytes());
@@ -2714,35 +2779,17 @@ fn dir_read_page(path: &[u8], start: u32, buf: &mut [u8]) -> Result<usize> {
     let mut written = 0usize;
     for i in 0..u32::from(count) {
         let header = reply.get(at..at + VFS_DIR_RECORD_HEADER).ok_or(Errno(EIO))?;
-        let flags = header[0];
+        let directory = header[0] & VFS_DIR_RECORD_DIRECTORY != 0;
         let name_len = usize::from(header[9]);
-        if name_len > 255 {
-            return Err(Errno(EIO));
-        }
         let name = reply
             .get(at + VFS_DIR_RECORD_HEADER..at + VFS_DIR_RECORD_HEADER + name_len)
             .ok_or(Errno(EIO))?;
         at += VFS_DIR_RECORD_HEADER + name_len;
-        let reclen = (19 + name_len + 1 + 7) & !7;
-        if written + reclen > buf.len() {
-            if written == 0 {
-                return Err(Errno(EINVAL));
-            }
-            break;
+        match dir_record(&mut buf[written..], start + i + 1, directory, name) {
+            Some(len) => written += len,
+            None if written == 0 => return Err(Errno(EINVAL)),
+            None => break,
         }
-        let rec = &mut buf[written..written + reclen];
-        rec.fill(0);
-        let cookie = u64::from(start) + u64::from(i) + 1;
-        rec[0..8].copy_from_slice(&cookie.to_le_bytes()); // d_ino: synthetic
-        rec[8..16].copy_from_slice(&cookie.to_le_bytes()); // d_off: resume cookie
-        rec[16..18].copy_from_slice(&(reclen as u16).to_le_bytes());
-        rec[18] = if flags & VFS_DIR_RECORD_DIRECTORY != 0 {
-            DT_DIR as u8
-        } else {
-            DT_REG as u8
-        };
-        rec[19..19 + name_len].copy_from_slice(name);
-        written += reclen;
     }
     Ok(written)
 }
@@ -2751,13 +2798,13 @@ fn dir_read_page(path: &[u8], start: u32, buf: &mut [u8]) -> Result<usize> {
 fn vfs_path_status(op: u8, path: &[u8]) -> Result<()> {
     use crate::header::errno::{ENAMETOOLONG, EROFS};
 
-    if is_bin_fs_protected(path) {
+    if is_read_only_mount(path) {
         return Err(Errno(EROFS));
     }
     if path.len() > VFS_MAX_PATH {
         return Err(Errno(ENAMETOOLONG));
     }
-    let (channel, path, _) = vfs_route(path);
+    let (channel, path, _) = vfs_route(path)?;
     let mut request = [0u8; 3 + VFS_MAX_PATH];
     request[0] = op;
     request[1..3].copy_from_slice(&(path.len() as u16).to_le_bytes());
@@ -2769,7 +2816,7 @@ fn vfs_path_status(op: u8, path: &[u8]) -> Result<()> {
 fn vfs_two_path_status(op: u8, from: &[u8], to: &[u8]) -> Result<()> {
     use crate::header::errno::{ENAMETOOLONG, EROFS, EXDEV};
 
-    if is_bin_fs_protected(from) || is_bin_fs_protected(to) {
+    if is_read_only_mount(from) || is_read_only_mount(to) {
         return Err(Errno(EROFS));
     }
     if from.len() > VFS_MAX_PATH || to.len() > VFS_MAX_PATH {
@@ -2777,8 +2824,8 @@ fn vfs_two_path_status(op: u8, from: &[u8], to: &[u8]) -> Result<()> {
     }
     // J981_r48_001: both names must live on one session; across views it is EXDEV, as a
     // rename between two Linux mounts is, and `mv` falls back to copy-and-delete.
-    let (channel, from, from_mount) = vfs_route(from);
-    let (_, to, to_mount) = vfs_route(to);
+    let (channel, from, from_mount) = vfs_route(from)?;
+    let (_, to, to_mount) = vfs_route(to)?;
     if from_mount != to_mount {
         return Err(Errno(EXDEV));
     }
@@ -2802,7 +2849,7 @@ fn vfs_chmod(path: &[u8], mode: mode_t) -> Result<()> {
     if path.len() > VFS_MAX_PATH {
         return Err(Errno(ENAMETOOLONG));
     }
-    let (channel, path, _) = vfs_route(path);
+    let (channel, path, _) = vfs_route(path)?;
     let mut request = [0u8; 5 + VFS_MAX_PATH];
     request[0] = VFS_OP_CHMOD;
     request[1..3].copy_from_slice(&((mode & 0o7777) as u16).to_le_bytes());
@@ -2819,10 +2866,10 @@ fn vfs_chmod(path: &[u8], mode: mode_t) -> Result<()> {
 /// J944_r10_001: the reply now carries the server's file id. A nonzero id becomes st_ino on
 /// device VFS_DEV, so st_dev/st_ino name one file, as POSIX requires and libc++'s
 /// `equivalent`/`copy_file` rely on; with all zeros every file was "the same file". — TEAL
-fn fill_stat(mut buf: Out<'_, stat>, file_type: mode_t, mode: u16, nlink: u64, size: u64, ino: u64) {
+fn fill_stat(mut buf: Out<'_, stat>, file_type: mode_t, mode: u16, nlink: u64, size: u64, dev: u64, ino: u64) {
     let mut st = stat::default();
     if ino != 0 {
-        st.st_dev = VFS_DEV as _;
+        st.st_dev = dev as _;
         st.st_ino = ino as _;
     }
     st.st_mode = file_type | mode_t::from(mode & 0o7777);
@@ -3807,9 +3854,13 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
     let mut env_vmo = 0_u32;
     let mut redirect_vmos = [0_u32; REDIRECT_MAX];
     let mut redirect_count = 0usize;
-    // J981_r48_001: room for `[b'M'][label]` (1 + MEDIA_LABEL_MAX); every other message is
-    // one or four bytes.
-    let mut bytes = [0u8; 1 + MEDIA_LABEL_MAX];
+    // Room for `[STARTUP_TAG_BIND][tag][path]`, the longest message. `[b'M'][label]`
+    // (J981_r48_001) is at most 1 + MEDIA_LABEL_MAX; every other one is one or four bytes.
+    let mut bytes = [0u8; 2 + MOUNT_PATH_MAX];
+    let mut media = [0u8; MEDIA_LABEL_MAX];
+    let mut media_len = 0usize;
+    let mut binds = [[0u8; MOUNT_PATH_MAX]; 2];
+    let mut bind_lens = [0usize; 2];
     let mut extra: [Option<(u8, u32, u8)>; FD_SLOTS] = [None; FD_SLOTS];
     let mut aliases: [Option<(u8, u8)>; FD_SLOTS] = [None; FD_SLOTS];
     loop {
@@ -3828,6 +3879,18 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
             }
             continue;
         }
+        // J995_r62_001: a second path for the boot image's programs. There is no other bind.
+        if bytes[0] == STARTUP_TAG_BIND {
+            let path = &bytes[2..(count as usize).clamp(2, 2 + MOUNT_PATH_MAX)];
+            if let Some(slot) = bind_lens.iter().position(|len| *len == 0) {
+                if bytes[1] == STARTUP_TAG_BIN_FS {
+                    binds[slot][..path.len()].copy_from_slice(path);
+                    bind_lens[slot] = path.len();
+                }
+            }
+            close_handle(handle);
+            continue;
+        }
         if handle == 0 { continue; }
         // J981_r48_001: the `/media/<label>` session arrives with its label. A message that
         // does not fit, or whose label is not a media name, grants nothing.
@@ -3835,8 +3898,10 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
             let len = count as usize;
             if (2..=bytes.len()).contains(&len)
                 && MEDIA_FS_HANDLE.load(Ordering::Relaxed) == 0
-                && set_media_label(&bytes[1..len])
+                && is_media_label(&bytes[1..len])
             {
+                media_len = len - 1;
+                media[..media_len].copy_from_slice(&bytes[1..len]);
                 install_startup_handle(&MEDIA_FS_HANDLE, handle);
             } else {
                 close_handle(handle);
@@ -3871,6 +3936,11 @@ fn take_bootstrap_capabilities(bootstrap: u32) -> (u32, u32) {
         }
     }
     close_handle(bootstrap);
+    mount_grants(&media[..media_len]);
+    for (path, len) in binds.iter().zip(bind_lens).filter(|(_, len)| *len != 0) {
+        // A path the table refuses is not mounted, and what was there stays visible.
+        unsafe { &mut *(&raw mut MOUNTS) }.bind(&path[..len], Source::Image, b"/bin");
+    }
 
     // Today's launcher grants one output channel. Treat it as both POSIX output
     // streams until distinct stderr authority is supplied. — KESTREL
@@ -4360,7 +4430,7 @@ impl Pal for Sys {
         if amode & W_OK != 0 {
             let mut resolved = [0u8; VFS_MAX_PATH];
             if let Ok(abs) = at_path(fd, path.to_bytes(), &mut resolved) {
-                if is_bin_fs_protected(abs) {
+                if is_read_only_mount(abs) {
                     return Err(Errno(EROFS));
                 }
             }
@@ -4584,7 +4654,7 @@ impl Pal for Sys {
     /// until the fd→path table arrives with SH3-d2c. — TIMBERDOODLE
     fn fstatat(fildes: c_int, path: Option<CStr>, buf: Out<stat>, flags: c_int) -> Result<()> {
         use crate::header::{
-            errno::{EBADF, EINVAL, EIO, ENOENT},
+            errno::{EBADF, EINVAL, ENOENT},
             fcntl::{AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW},
         };
 
@@ -4600,75 +4670,54 @@ impl Pal for Sys {
             let slot = fd_slot(fildes).ok_or(Errno(EBADF))?;
             match *slot {
                 FdSlot::Closed => return Err(Errno(EBADF)),
-                FdSlot::File { size, ino, .. } => {
-                    fill_stat(buf, 0o100000, 0o644, 1, size, ino); // S_IFREG
+                FdSlot::File { size, ino, flags, .. } => {
+                    fill_stat(buf, 0o100000, 0o644, 1, size, mount_dev(flags), ino); // S_IFREG
                     return Ok(());
                 }
                 FdSlot::Input(_) | FdSlot::Output(_) => {
                     // Tokio validates S_IFIFO before accepting an async pipe. Tty
                     // grants remain character devices; a pipe retains its own type.
                     let kind = if fd_pipe(fildes) { 0o010000 } else { 0o020000 };
-                    fill_stat(buf, kind, 0o666, 1, 0, 0);
+                    fill_stat(buf, kind, 0o666, 1, 0, 0, 0);
                     return Ok(());
                 }
                 FdSlot::Socket { .. } | FdSlot::LocalSocket(_) => {
-                    fill_stat(buf, 0o140000, 0o666, 1, 0, 0); // S_IFSOCK
+                    fill_stat(buf, 0o140000, 0o666, 1, 0, 0, 0); // S_IFSOCK
                     return Ok(());
                 }
                 FdSlot::Null => {
                     // j897: Linux's /dev/null is character device 1:3, mode 0666.
-                    fill_stat(buf, 0o020000, 0o666, 1, 0, 0); // S_IFCHR
+                    fill_stat(buf, 0o020000, 0o666, 1, 0, 0, 0); // S_IFCHR
                     return Ok(());
                 }
                 FdSlot::Epoll { .. } => {
                     // An epoll instance is an anonymous inode, as on Linux.
-                    fill_stat(buf, 0o020000, 0o600, 1, 0, 0); // S_IFCHR
+                    fill_stat(buf, 0o020000, 0o600, 1, 0, 0, 0); // S_IFCHR
                     return Ok(());
                 }
-                FdSlot::Dir { ino, .. } => {
+                FdSlot::Dir { path, path_len, ino, .. } => {
+                    let dev = vfs_route(&path[..usize::from(path_len)])
+                        .map_or(MOUNT_DIRECTORY_DEV, |(_, _, mount)| mount_dev(mount));
                     // The same synthetic directory shape the path branch reports
                     // (SH3-d2c): fdopendir's S_IFDIR gate and stat's nlink ride on it.
-                    fill_stat(buf, 0o040000, 0o755, 2, 0, ino); // S_IFDIR
+                    fill_stat(buf, 0o040000, 0o755, 2, 0, dev, ino); // S_IFDIR
                     return Ok(());
                 }
             }
         };
         if path == DEV_NULL {
-            fill_stat(buf, 0o020000, 0o666, 1, 0, 0); // S_IFCHR (j897)
+            fill_stat(buf, 0o020000, 0o666, 1, 0, 0, 0); // S_IFCHR (j897)
             return Ok(());
         }
         let mut resolved = [0u8; VFS_MAX_PATH];
         let path = at_path(fildes, path, &mut resolved)?;
-        if is_bin_fs_root(path) {
-            fill_stat(buf, 0o040000, 0o555, 2, 0, 1);
-            return Ok(());
-        }
-        let (channel, remote, mount) = vfs_route(path);
-        let is_bin_fs = mount == FD_FILE_BIN_FS;
-        let mut request = [0u8; 3 + VFS_MAX_PATH];
-        request[0] = VFS_OP_STAT;
-        request[1..3].copy_from_slice(&(remote.len() as u16).to_le_bytes());
-        request[3..3 + remote.len()].copy_from_slice(remote);
-        let mut reply = [0u8; VFS_STAT_REPLY_LEN];
-        let n = vfs_call_on(channel, &request[..3 + remote.len()], &mut reply)?;
-        if reply[0] != VFS_OK {
-            return Err(vfs_errno(reply[0]));
-        }
-        if n < VFS_STAT_REPLY_LEN_V1 {
-            return Err(Errno(EIO));
-        }
-        let kind = reply[1];
-        let mut mode = u16::from_le_bytes(reply[2..4].try_into().unwrap());
-        if is_bin_fs {
-            mode = if kind == VFS_STAT_KIND_DIRECTORY { 0o555 } else { 0o555 };
-        }
-        let size = u64::from_le_bytes(reply[4..12].try_into().unwrap());
-        let (file_type, nlink): (mode_t, u64) = match kind {
+        let st = path_stat(path)?;
+        let (file_type, nlink): (mode_t, u64) = match st.kind {
             VFS_STAT_KIND_DIRECTORY => (0o040000, 2), // S_IFDIR
             VFS_STAT_KIND_FILE => (0o100000, 1),      // S_IFREG
             _ => (0, 0),
         };
-        fill_stat(buf, file_type, mode, nlink, size, reply_id(&reply, n, VFS_STAT_REPLY_LEN_V1));
+        fill_stat(buf, file_type, st.mode, nlink, st.size, st.dev, st.ino);
         Ok(())
     }
 
@@ -5392,7 +5441,7 @@ impl Pal for Sys {
     /// integer fd.
     fn openat(dirfd: c_int, path: CStr, oflag: c_int, mode: mode_t) -> Result<c_int> {
         use crate::header::{
-            errno::{EINVAL, EIO, EISDIR, EMFILE, ENAMETOOLONG, ENOTDIR, EROFS},
+            errno::{EINVAL, EISDIR, EMFILE, ENAMETOOLONG, ENOTDIR, EROFS},
             fcntl::{
                 O_ACCMODE, O_APPEND, O_CREAT, O_DIRECTORY, O_RDONLY, O_RDWR, O_TRUNC, O_WRONLY,
             },
@@ -5432,7 +5481,7 @@ impl Pal for Sys {
         }
         let mut resolved = [0u8; VFS_MAX_PATH];
         let path = at_path(dirfd, path, &mut resolved)?;
-        if is_bin_fs_protected(path)
+        if is_read_only_mount(path)
             && (access & VFS_OPEN_WRITE != 0 || oflag & (O_CREAT | O_TRUNC) != 0)
         {
             return Err(Errno(EROFS));
@@ -5453,7 +5502,8 @@ impl Pal for Sys {
             if options != VFS_OPEN_READ {
                 return Err(Errno(EINVAL));
             }
-            if is_bin_fs_root(path) {
+            let st = path_stat(path)?;
+            if st.kind == VFS_STAT_KIND_DIRECTORY {
                 let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
                 let mut dir_path = [0u8; VFS_MAX_PATH];
                 dir_path[..path.len()].copy_from_slice(path);
@@ -5461,32 +5511,7 @@ impl Pal for Sys {
                     path: dir_path,
                     path_len: path.len() as u16,
                     cursor: 0,
-                    ino: 1,
-                };
-                return Ok(fildes.install(dir, fd_flags(false, oflag & 0x80000 != 0, false)));
-            }
-            let (channel, remote, _) = vfs_route(path);
-            let mut stat_request = [0u8; 3 + VFS_MAX_PATH];
-            stat_request[0] = VFS_OP_STAT;
-            stat_request[1..3].copy_from_slice(&(remote.len() as u16).to_le_bytes());
-            stat_request[3..3 + remote.len()].copy_from_slice(remote);
-            let mut stat_reply = [0u8; VFS_STAT_REPLY_LEN];
-            let n = vfs_call_on(channel, &stat_request[..3 + remote.len()], &mut stat_reply)?;
-            if stat_reply[0] != VFS_OK {
-                return Err(vfs_errno(stat_reply[0]));
-            }
-            if n < VFS_STAT_REPLY_LEN_V1 {
-                return Err(Errno(EIO));
-            }
-            if stat_reply[1] == VFS_STAT_KIND_DIRECTORY {
-                let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
-                let mut dir_path = [0u8; VFS_MAX_PATH];
-                dir_path[..path.len()].copy_from_slice(path);
-                let dir = FdSlot::Dir {
-                    path: dir_path,
-                    path_len: path.len() as u16,
-                    cursor: 0,
-                    ino: reply_id(&stat_reply, n, VFS_STAT_REPLY_LEN_V1),
+                    ino: st.ino,
                 };
                 return Ok(fildes.install(dir, fd_flags(false, oflag & 0x80000 != 0, false)));
             }
@@ -5494,12 +5519,12 @@ impl Pal for Sys {
                 return Err(Errno(ENOTDIR));
             }
         }
-        if is_bin_fs_root(path) {
+        if mounts().directory(path).is_some() {
             return Err(Errno(EISDIR));
         }
         let fildes = fd_alloc().ok_or(Errno(EMFILE))?;
 
-        let (channel, remote, mount) = vfs_route(path);
+        let (channel, remote, mount) = vfs_route(path)?;
         let mut request = [0u8; 4 + VFS_MAX_PATH];
         request[0] = VFS_OP_OPEN_OPTIONS;
         request[1] = options;
@@ -5586,15 +5611,15 @@ impl Pal for Sys {
             return Err(Errno(EBADF));
         };
         let n = dir_read_page(&path[..usize::from(path_len)], cursor, buf)?;
+        // The last record's cookie is where the next page starts.
         let mut at = 0usize;
-        let mut emitted = 0u32;
+        let mut next = cursor;
         while at < n {
-            let reclen = u16::from_le_bytes([buf[at + 16], buf[at + 17]]);
-            at += usize::from(reclen);
-            emitted += 1;
+            next = u32::from_le_bytes(buf[at + 8..at + 12].try_into().unwrap());
+            at += usize::from(u16::from_le_bytes([buf[at + 16], buf[at + 17]]));
         }
         if let Some(FdSlot::Dir { cursor, .. }) = fd_slot(fildes) {
-            *cursor += emitted;
+            *cursor = next;
         }
         Ok(n)
     }

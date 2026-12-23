@@ -20,6 +20,8 @@ doctest = false
 [target.'cfg(any(target_arch = "aarch64", target_os = "none"))'.dependencies]
 kumo-rt = { path = "../kumo-rt" }
 kumo-abi.workspace = true
+# J995_r62_001: the filesystem protocol, for a path outside the initrd.
+kumo-vfs = { path = "../../lib/kumo-vfs" }
 
 [[bin]]
 name = "wc"

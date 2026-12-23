@@ -1,23 +1,24 @@
 <!-- j648 -->
 <!-- j649 -->
 <!-- j661 -->
+<!-- J995_r62_001 -->
 # bmp-view
 
 Run `bmp-view [path]` in KUMO. With no path it displays the built-in sample.
 For example:
 
 ```text
-bmp-view /share/images/sample.bmp
-cd /share/images
+bmp-view /initrd/share/images/sample.bmp
+cd /initrd/share/images
 bmp-view sample.bmp
-bmp-view /tmp/IMAGE.BMP
+bmp-view /IMAGE.BMP
 bmp-view /media/<volume>/IMAGE.BMP
 ```
 
 Paths name files in KUMO's initrd, scratch filesystem, or a mounted removable volume.
 Relative paths use the shell's current directory. A path on the host computer must
 first be included in the initrd or copied onto media mounted by KUMO. Every AArch64
-image includes `/share/images/sample.bmp` as a file for the first example.
+image includes `/initrd/share/images/sample.bmp` as a file for the first example.
 
 The launcher copies just the selected file into a read-only VMO before taking a view;
 the viewer receives no initrd or filesystem authority. Files must be nonempty and at
@@ -45,7 +46,7 @@ Build with `cargo xtask image --arch aarch64 --hardware qemu-virt-aarch64`
 cargo test --offline -p bmp-view
 python3 scripts/graphics-smoke.py --bitmap
 python3 scripts/graphics-smoke.py --bitmap-path
-python3 scripts/graphics-smoke.py --bitmap-path /tmp/INPUT.BMP
+python3 scripts/graphics-smoke.py --bitmap-path /INPUT.BMP
 python3 scripts/graphics-smoke.py --bitmap-file /host/path/image.bmp
 ```
 

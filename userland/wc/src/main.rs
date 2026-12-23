@@ -1,20 +1,25 @@
 #![no_std]
 #![no_main]
 //j563
+//J995_r62_001
 
-//! `wc` — line/word/byte counts of one initrd file, via explicit capabilities.
+//! `wc` — line/word/byte counts of one file, via explicit capabilities.
 //!
 //! Like `cat`, Sora transfers one bootstrap channel in `x0`. Its finite startup message
 //! grants stdout, a read-only argv VMO, and a read-only initrd VMO as explicit capabilities.
 //! `wc` locates the named entry, streams it through the host-tested `wc` core in 256-byte
-//! chunks, and writes `<lines> <words> <bytes> <path>` to stdout. It has no ambient
+//! chunks, and writes `<lines> <words> <bytes> <path>` to stdout. When Sora grants a
+//! filesystem instead of the initrd, it reads the file there, as `cat` does. It has no ambient
 //! filesystem authority. (Reading standard input — the `… | wc` form — waits for the shell
 //! stdio model, DESIGN/013.)
 
 use kumo_abi::{
     entry_table_bytes, find_entry, unpack_argv, Handle, INITRD_HEADER_LEN, INITRD_TABLE_MAX,
 };
-use kumo_rt::{channel_write, debug_write, process_exit, startup, vmo_read};
+use kumo_rt::{channel_read, channel_write, debug_write, process_exit, startup, vmo_read};
+use kumo_vfs::{
+    parse_open_reply, read_payload, Request, VfsError, MAX_PATH, VFS_IS_DIR, VFS_NOT_FOUND,
+};
 use wc::Counter;
 
 kumo_rt::entry!(main);
@@ -61,6 +66,67 @@ fn push_dec(buf: &mut [u8], pos: &mut usize, mut value: usize) {
     }
 }
 
+/// One `kumo-vfs` request and its reply over `fs`.
+fn vfs_call<'a>(fs: Handle, request: &[u8], reply: &'a mut [u8]) -> &'a [u8] {
+    if channel_write(fs, request.as_ptr(), request.len()) != 0 {
+        fail(b"wc: filesystem gone\n");
+    }
+    let n = channel_read(fs, reply.as_mut_ptr(), reply.len());
+    if n == 0 || n == u64::MAX {
+        fail(b"wc: filesystem gone\n");
+    }
+    &reply[..n as usize]
+}
+
+/// Feed the file `path` on the filesystem behind `fs` to `counter`.
+fn count_volume(fs: Handle, path: &[u8], counter: &mut Counter) {
+    const CHUNK: usize = 256;
+    let mut request = [0u8; 4 + MAX_PATH];
+    let mut reply = [0u8; 1 + CHUNK];
+    let Some(len) = Request::open(path).encode_into(&mut request) else {
+        fail(b"wc: path too long\n");
+    };
+    let (handle, size) = match parse_open_reply(vfs_call(fs, &request[..len], &mut reply)) {
+        Ok(open) => open,
+        Err(VfsError::Status(VFS_NOT_FOUND)) => fail(b"wc: not found\n"),
+        Err(VfsError::Status(VFS_IS_DIR)) => fail(b"wc: is a directory\n"),
+        Err(_) => fail(b"wc: open failed\n"),
+    };
+    let mut offset = 0u64;
+    while offset < size {
+        let len = Request::read(handle, offset, CHUNK as u32)
+            .encode_into(&mut request)
+            .unwrap_or_else(|| fail(b"wc: read request\n"));
+        match read_payload(vfs_call(fs, &request[..len], &mut reply)) {
+            Ok(data) if !data.is_empty() => {
+                counter.feed(data);
+                offset += data.len() as u64;
+            }
+            _ => fail(b"wc: read failed\n"),
+        }
+    }
+}
+
+/// Write the counts and exit.
+fn report(stdout: Handle, counter: Counter, path_bytes: &[u8]) -> ! {
+    let counts = counter.counts();
+    let mut line = [0u8; 160];
+    let mut pos = 0;
+    push_dec(&mut line, &mut pos, counts.lines);
+    push_byte(&mut line, &mut pos, b' ');
+    push_dec(&mut line, &mut pos, counts.words);
+    push_byte(&mut line, &mut pos, b' ');
+    push_dec(&mut line, &mut pos, counts.bytes);
+    push_byte(&mut line, &mut pos, b' ');
+    for &byte in path_bytes {
+        push_byte(&mut line, &mut pos, byte);
+    }
+    push_byte(&mut line, &mut pos, b'\n');
+    emit(stdout, &line[..pos]);
+
+    process_exit(0)
+}
+
 #[no_mangle]
 extern "C" fn main(
     bootstrap_handle: u64,
@@ -73,9 +139,6 @@ extern "C" fn main(
     _a8: u64,
 ) -> ! {
     let startup = startup(Handle(bootstrap_handle as u32));
-    let initrd = startup
-        .cap0
-        .unwrap_or_else(|| fail(b"wc: no initrd handle\n"));
     let argv_handle = startup
         .argv
         .unwrap_or_else(|| fail(b"wc: no argv handle\n"));
@@ -91,6 +154,14 @@ extern "C" fn main(
         (Some(path), None) => path,
         _ => fail(b"usage: wc <path>\n"),
     };
+    if let Some(fs) = startup.fs {
+        let mut counter = Counter::new();
+        count_volume(fs, path_bytes, &mut counter);
+        report(stdout, counter, path_bytes);
+    }
+    let initrd = startup
+        .cap0
+        .unwrap_or_else(|| fail(b"wc: no initrd handle\n"));
     let path = match core::str::from_utf8(path_bytes) {
         Ok(path) => path,
         Err(_) => fail(b"wc: bad path\n"),
@@ -136,20 +207,5 @@ extern "C" fn main(
         remaining -= chunk as u64;
     }
 
-    let counts = counter.counts();
-    let mut line = [0u8; 160];
-    let mut pos = 0;
-    push_dec(&mut line, &mut pos, counts.lines);
-    push_byte(&mut line, &mut pos, b' ');
-    push_dec(&mut line, &mut pos, counts.words);
-    push_byte(&mut line, &mut pos, b' ');
-    push_dec(&mut line, &mut pos, counts.bytes);
-    push_byte(&mut line, &mut pos, b' ');
-    for &byte in path_bytes {
-        push_byte(&mut line, &mut pos, byte);
-    }
-    push_byte(&mut line, &mut pos, b'\n');
-    emit(stdout, &line[..pos]);
-
-    process_exit(0)
+    report(stdout, counter, path_bytes)
 }

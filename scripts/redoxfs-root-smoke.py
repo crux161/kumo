@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #j932
+#J995_r62_001
 """SH8-f (j932): RedoxFS is the root under QEMU (DESIGN/010 §7 items 1 and 3, PLAN/008 M16).
 
 One host disk file, `cargo xtask redoxfs-image --root`: the FHS skeleton plus the pinned Linux
@@ -100,8 +101,8 @@ CASES = (
         b"mount\nls /\nruststd mediasuite\n",
         (
             f"media: /dev/disk5s1 redoxfs uuid:{UUID} is not the named root; `mount /dev/disk5s1` to use",
-            f"root: uuid:{WRONG} not found, staying on initrd",
-            "fatfs: scratch image server started (RAM FAT /tmp)",
+            f"root: uuid:{WRONG} not found; no root mounted",
+            "fatfs: scratch image server started (RAM FAT /)",
         ),
         WRONG,
     ),
@@ -163,7 +164,6 @@ def main():
 
     smoke = load("redoxfs_smoke", ROOT / "scripts/redoxfs-smoke.py")
     axh = smoke.load_axh()
-    smoke.subset_post_validate(axh)
     qemu = shutil.which("qemu-system-aarch64")
     if qemu is None:
         sys.exit("qemu-system-aarch64 missing")

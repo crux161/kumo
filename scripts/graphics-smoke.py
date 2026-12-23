@@ -5,6 +5,7 @@
 #j676
 #j677
 #j709
+#J995_r62_001
 """Boot a disposable copy of the full UEFI image and verify F1a two-view pixels via QMP.
 
 No login credentials or changes to the built image are needed. By default only the copy's
@@ -101,16 +102,16 @@ def replace_autoexec(path, bitmap=False, bitmap_path=None, bitmap_file=None, two
                 command = b"bmp-view"
                 if bitmap_path:
                     # Refusals must leave the grant available for the successful launch. — SAKER
-                    command = (b"bmp-view /x\nbmp-view /etc/../etc/shadow\n"
+                    command = (b"bmp-view /x\nbmp-view /initrd/etc/shadow\n"
                                b"bmp-view x y\nbmp-view /media/x/i\n"
-                               b"bmp-view /share/images/empty.bmp\n"
-                               b"cd /share/images\nbmp-view " + bitmap_path.encode())
+                               b"bmp-view /initrd/share/images/empty.bmp\n"
+                               b"cd /initrd/share/images\nbmp-view " + bitmap_path.encode())
                 data = data.replace(b"gfx-client", command)
                 if bitmap_path:
                     data = data.replace(b"graphics-smoke-after-present", b"g-ok")
             assert len(data) <= 256, "autoexec exceeds its finite startup buffer"
             found = True
-        if name == b"bin/fat32.img" and bitmap_path == "/tmp/INPUT.BMP":
+        if name == b"bin/fat32.img" and bitmap_path == "/INPUT.BMP":
             # Put a 3x2 RGB fixture into one unused cluster of the disposable FAT image.
             data = bytearray(data)
             fixture = bytearray(78)
@@ -387,7 +388,7 @@ def main():
     parser.add_argument("--log", action="store_true", help="prove the kernel log presented as a client surface through the damage path")
     parser.add_argument("--term", action="store_true", help="prove the terminal view owns the keyboard while focused")
     parser.add_argument("--gpu-session-kill", action="store_true", help="prove G8d-a containment: kill a GPU session and require exact release/retain records")
-    parser.add_argument("--bitmap-path", nargs="?", const="sample.bmp", help="exercise a target file path, relative to /share/images")
+    parser.add_argument("--bitmap-path", nargs="?", const="sample.bmp", help="exercise a target file path, relative to /initrd/share/images")
     parser.add_argument("--bitmap-file", type=Path, help="inject a host BMP at /share/images/input.bmp and verify it")
     args = parser.parse_args()
     if args.bitmap_file:
@@ -760,7 +761,7 @@ def main():
             command("qmp_capabilities")
             command("screendump", {"filename": str(work / "screen.ppm")})
             check_pixels(work / "screen.ppm", args.bitmap, args.bitmap_file,
-                         args.bitmap_path == "/tmp/INPUT.BMP", args.two_clients, args.damage,
+                         args.bitmap_path == "/INPUT.BMP", args.two_clients, args.damage,
                          args.regrant, args.async_regrant, args.recover, args.acceptance,
                          args.titles, args.log, args.term)
             if args.bitmap:

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 #j931
+#J995_r62_001
 """SH8-e: SH7-g's Cargo workspace builds on RedoxFS and survives redoxfsd mid-build.
 
 All Linux files, including the toolchain, inputs, Cargo home, TMPDIR and outputs, are on
@@ -36,14 +37,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "build/verification/sh8/sh8e")
     parser.add_argument("--timeout", type=float, default=2400)
-    parser.add_argument("--sdk-source", type=Path, default=ROOT / "build/sysroot/aarch64-unknown-kumo",
+    parser.add_argument("--sdk-source", type=Path, default=ROOT / "build/persona-rustc/sh7g-sdk",
                         help="SH7-g's exact SDK input; every byte is checked against its pins")
     args = parser.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
     redox = load_redox()
     axh = redox.load_axh()
-    redox.subset_post_validate(axh)
     qemu = shutil.which("qemu-system-aarch64")
     if not qemu:
         raise RuntimeError("qemu-system-aarch64 missing")

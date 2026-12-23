@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 #j933
 #j934
+#J995_r62_001
 """SH8-g (j933): the RedoxFS root on the Orange Pi 5 Plus's NVMe (DESIGN/010 §7 item 4).
 
 --prepare: one PXE boot of the image built with KUMO_NVME_PREPARE_ROOT=1 (and
@@ -89,7 +90,7 @@ R2_EXPECTED = (
 )
 R3 = b"echo SH8G R3 begins\nmount\nls /\nfsd-header-proof /dev/disk3s2\necho SH8G R3 ends\n"
 R3_BOOT_EXPECTED = (
-    f"root: uuid:{WRONG} not found, staying on initrd",
+    f"root: uuid:{WRONG} not found; no root mounted",
     f"media: /dev/disk3s2 redoxfs uuid:{UUID} is not the named root; `mount /dev/disk3s2` to use",
 )
 

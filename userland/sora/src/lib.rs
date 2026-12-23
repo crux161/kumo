@@ -578,8 +578,9 @@ pub fn media_route(path: &[u8]) -> MediaRoute<'_> {
 /// hashes, and `cat`/`wc` receive the whole read-only initrd to read it from, so Sora refuses
 /// that one path itself until the identity service is the only holder of the shadow file
 /// (PLAN/012). `path` is canonical and absolute, as the shell's working directory resolves it.
+/// J995_r62_001: the initrd's own copy is at `/initrd/etc/shadow`.
 pub fn shell_may_read(path: &[u8]) -> bool {
-    path != b"/etc/shadow"
+    !matches!(path, b"/etc/shadow" | b"/initrd/etc/shadow")
 }
 
 /// `id`'s line for an account, as coreutils prints it: `uid=1000(crux) gid=1000(crux)
@@ -855,34 +856,27 @@ pub fn gpu_lane(file: &[u8]) -> Option<GpuLane> {
     }
 }
 
-/// The boot-local writable FAT scratch volume is visible at `/tmp`, separate from the
-/// read-only initrd root. Only a whole mount component selects its capability. — KESTREL
-pub fn scratch_path(path: &[u8]) -> Option<&[u8]> {
-    match path.strip_prefix(b"/tmp")? {
-        b"" => Some(b"/"),
-        rest if rest.starts_with(b"/") => Some(rest),
-        _ => None,
-    }
-}
-
-/// j932 (SH8-f): whether `/` is a RedoxFS root this boot.
+/// j932 (SH8-f): what `/` is this boot. J995_r62_001 (PLAN/032 N1): the same in both shells.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RootState {
-    /// No root was named or found: `/` is the read-only initrd, `/tmp` the RAM FAT image.
+    /// No root was named or found: `/` is the writable RAM FAT image.
+    Ram,
+    /// The same, in an image that carries no RAM FAT image: `/` is the read-only initrd.
     Initrd,
     /// The named RedoxFS volume is mounted at `/`.
     Mounted,
-    /// It was mounted and its server was given up (D5): `/` is the initrd again, and nothing
-    /// falls back to the FAT image, whose writes would land somewhere the user does not expect.
+    /// It was mounted and its server was given up (D5): `/` is the initrd until reboot, and
+    /// nothing falls back to the FAT image, whose writes would land somewhere the user does not
+    /// expect.
     Lost,
 }
 
 /// j932: where a canonical absolute shell path lands, given the root's state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShellRoute<'a> {
-    /// The read-only initrd, as before SH8-f.
-    Initrd,
-    /// The RAM FAT scratch image at `/tmp` (no root), at this path from its root.
+    /// The read-only initrd, at this absolute path in it.
+    Initrd(&'a [u8]),
+    /// The RAM FAT image (no root), at this unchanged path.
     Scratch(&'a [u8]),
     /// `/media` itself.
     MediaRoot,
@@ -894,19 +888,23 @@ pub enum ShellRoute<'a> {
     RootLost,
 }
 
-/// Route `path`. `/media` stays Sora's own namespace in every state; with a root mounted every
-/// other path, `/tmp` included, is the root's.
+/// Route `path`. `/media` and `/initrd` are mounts in every state; everything else is `/`'s.
 pub fn shell_route(path: &[u8], root: RootState) -> ShellRoute<'_> {
     match media_route(path) {
         MediaRoute::Root => return ShellRoute::MediaRoot,
         MediaRoute::Volume { name, path } => return ShellRoute::Media { name, path },
         MediaRoute::Elsewhere => {}
     }
-    match (root, scratch_path(path)) {
-        (RootState::Mounted, _) => ShellRoute::Root(path),
-        (RootState::Initrd, Some(scratch)) => ShellRoute::Scratch(scratch),
-        (RootState::Lost, Some(_)) => ShellRoute::RootLost,
-        (_, None) => ShellRoute::Initrd,
+    match path.strip_prefix(b"/initrd") {
+        Some(b"") => return ShellRoute::Initrd(b"/"),
+        Some(rest) if rest[0] == b'/' => return ShellRoute::Initrd(rest),
+        _ => {}
+    }
+    match root {
+        RootState::Mounted => ShellRoute::Root(path),
+        RootState::Ram => ShellRoute::Scratch(path),
+        RootState::Lost if path == b"/tmp" || path.starts_with(b"/tmp/") => ShellRoute::RootLost,
+        RootState::Lost | RootState::Initrd => ShellRoute::Initrd(path),
     }
 }
 
@@ -1329,18 +1327,22 @@ mod tests {
     #[test]
     fn shell_routes_follow_the_root() {
         use ShellRoute::*;
-        let none = RootState::Initrd;
-        assert_eq!(shell_route(b"/", none), Initrd);
-        assert_eq!(shell_route(b"/etc/passwd", none), Initrd);
-        assert_eq!(shell_route(b"/tmp", none), Scratch(b"/"));
-        assert_eq!(shell_route(b"/tmp/a", none), Scratch(b"/a"));
-        assert_eq!(shell_route(b"/tmpfoo", none), Initrd);
+        let none = RootState::Ram;
+        assert_eq!(shell_route(b"/", none), Scratch(b"/"));
+        assert_eq!(shell_route(b"/etc/passwd", none), Scratch(b"/etc/passwd"));
+        assert_eq!(shell_route(b"/tmp/a", none), Scratch(b"/tmp/a"));
+        assert_eq!(shell_route(b"/initrdfoo", none), Scratch(b"/initrdfoo"));
+        let bare = RootState::Initrd;
+        assert_eq!(shell_route(b"/", bare), Initrd(b"/"));
+        assert_eq!(shell_route(b"/tmp/a", bare), Initrd(b"/tmp/a"));
         let root = RootState::Mounted;
         assert_eq!(shell_route(b"/", root), Root(b"/"));
         assert_eq!(shell_route(b"/tmp/a", root), Root(b"/tmp/a"));
         assert_eq!(shell_route(b"/home/crux", root), Root(b"/home/crux"));
         assert_eq!(shell_route(b"/mediafoo", root), Root(b"/mediafoo"));
-        for state in [none, root, RootState::Lost] {
+        for state in [none, bare, root, RootState::Lost] {
+            assert_eq!(shell_route(b"/initrd", state), Initrd(b"/"));
+            assert_eq!(shell_route(b"/initrd/etc/a", state), Initrd(b"/etc/a"));
             assert_eq!(shell_route(b"/media", state), MediaRoot);
             assert_eq!(
                 shell_route(b"/media/KUMO/x", state),
@@ -1351,7 +1353,7 @@ mod tests {
             );
         }
         let lost = RootState::Lost;
-        assert_eq!(shell_route(b"/", lost), Initrd);
+        assert_eq!(shell_route(b"/", lost), Initrd(b"/"));
         assert_eq!(
             shell_route(b"/tmp/a", lost),
             RootLost,
@@ -1882,14 +1884,7 @@ mod tests {
     }
 
     #[test]
-    fn scratch_mount_and_relative_paths_stay_in_the_canonical_namespace() {
-        assert_eq!(scratch_path(b"/tmp"), Some(b"/".as_slice()));
-        assert_eq!(
-            scratch_path(b"/tmp/HELLO.TXT"),
-            Some(b"/HELLO.TXT".as_slice())
-        );
-        assert_eq!(scratch_path(b"/tmp-other"), None);
-        assert_eq!(scratch_path(b"tmp"), None);
+    fn relative_paths_stay_in_the_canonical_namespace() {
         let mut cwd = kumoza::WorkingDirectory::default();
         cwd.change("/media/KUMO", |_| Ok(())).unwrap();
         let path = cwd.resolve("LOREM_JP.TXT").unwrap();
@@ -1900,12 +1895,11 @@ mod tests {
                 path: b"/LOREM_JP.TXT",
             }
         );
-        let scratch = cwd.resolve("../../tmp/HELLO.TXT").unwrap();
+        let scratch = cwd.resolve("../../HELLO.TXT").unwrap();
         assert_eq!(
-            scratch_path(scratch.as_bytes()),
-            Some(b"/HELLO.TXT".as_slice())
+            shell_route(scratch.as_bytes(), RootState::Ram),
+            ShellRoute::Scratch(b"/HELLO.TXT")
         );
-        assert_eq!(media_route(scratch.as_bytes()), MediaRoute::Elsewhere);
     }
 
     #[test]

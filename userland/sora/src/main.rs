@@ -8,6 +8,7 @@
 //J987_r54_001
 //J990_r58_001
 //J992_r60_001
+//J995_r62_001
 
 extern crate alloc;
 
@@ -925,21 +926,24 @@ fn bitmap_file(initrd: Handle, path: &[u8]) -> Result<(Handle, u64), &'static [u
     if !sora::shell_may_read(path) {
         return Err(b"bmp-view: permission denied\n");
     }
-    if let Some(path) = sora::scratch_path(path) {
-        let fs = spawn_fatfs(initrd).ok_or(b"bmp-view: filesystem unavailable\n".as_slice())?;
-        return bitmap_volume_file(fs, path);
-    }
-    match sora::media_route(path) {
-        sora::MediaRoute::Root => return Err(b"bmp-view: is a directory\n"),
-        sora::MediaRoute::Volume { name, path } => {
+    let (fs, path) = match sora::shell_route(path, root_state()) {
+        sora::ShellRoute::Initrd(path) => (None, path),
+        sora::ShellRoute::Scratch(path) => (Some(spawn_fatfs(initrd)), path),
+        sora::ShellRoute::Root(path) => {
+            (Some(mount_session(Slot::Root, BlockAccess::ReadOnly)), path)
+        }
+        sora::ShellRoute::RootLost => (Some(None), path),
+        sora::ShellRoute::MediaRoot => return Err(b"bmp-view: is a directory\n"),
+        sora::ShellRoute::Media { name, path } => {
             if !media().is_some_and(|media| media.name.as_bytes() == name) {
                 return Err(b"bmp-view: no such volume\n");
             }
-            let fs = media_session(BlockAccess::ReadOnly)
-                .ok_or(b"bmp-view: filesystem unavailable\n".as_slice())?;
-            return bitmap_volume_file(fs, path);
+            (Some(media_session(BlockAccess::ReadOnly)), path)
         }
-        sora::MediaRoute::Elsewhere => {}
+    };
+    if let Some(fs) = fs {
+        let fs = fs.ok_or(b"bmp-view: filesystem unavailable\n".as_slice())?;
+        return bitmap_volume_file(fs, path);
     }
     let path = path.strip_prefix(b"/").unwrap_or(path);
     let (base, len) = initrd_find(initrd, path).ok_or(b"bmp-view: not found\n".as_slice())?;
@@ -2955,15 +2959,24 @@ fn set_media(media: Option<Media>) {
 static ROOT_WANTED: Shared<Option<[u8; 16]>> = Shared(core::cell::UnsafeCell::new(None));
 /// j932 (D5): the root was mounted and its server given up; `/` is the initrd until reboot.
 static ROOT_LOST: AtomicBool = AtomicBool::new(false);
+/// J995_r62_001: this image carries the RAM FAT image, which is `/` until a root mounts.
+static RAM_ROOT: AtomicBool = AtomicBool::new(false);
 
 fn root_state() -> sora::RootState {
     if mounted(Slot::Root).is_some() {
         sora::RootState::Mounted
     } else if ROOT_LOST.load(Ordering::Relaxed) {
         sora::RootState::Lost
+    } else if RAM_ROOT.load(Ordering::Relaxed) {
+        sora::RootState::Ram
     } else {
         sora::RootState::Initrd
     }
+}
+
+/// Whether no root was mounted this boot, so a named one may still take `/`.
+fn root_pending() -> bool {
+    matches!(root_state(), sora::RootState::Ram | sora::RootState::Initrd)
 }
 
 /// Whether storage slot `index` serves the root (and so never mounts at `/media`).
@@ -5339,6 +5352,10 @@ extern "C" fn sora_main(
     // handed to drv-fb below, after which Sora can no longer read it (found on the opi5; QEMU,
     // headless, never transfers it).
     ROOT_WANTED.set(boot_root_uuid());
+    RAM_ROOT.store(
+        initrd_find(initrd, FAT32_IMG_PATH.as_bytes()).is_some(),
+        Ordering::Relaxed,
+    );
     let dtb_vmo: u64 = DTB_VMO_HANDLE.load(Ordering::Relaxed);
     // J978_r46_001: before any service starts talking, as systemd-sysctl runs early.
     apply_sysctl_conf(initrd, res);
@@ -7963,31 +7980,31 @@ fn eval_command(
         // remains authority-free.
         if cmd.args.len() != 1 {
             usage(b"usage: cat <path>\n");
-        } else if run_on_filesystem(initrd, b"cat", CAT_PATH, &[], cmd.args[0].as_bytes()) {
-            // The selected scratch or removable volume supplies the file.
-        } else if prog_initrd == 0 || prog_initrd == u64::MAX {
-            debug_write(b"cat: no initrd handle\n".as_ptr(), 22);
-        } else {
-            let slots = [
-                b"cat".as_slice(),
-                cmd.args[0].trim_start_matches('/').as_bytes(),
-            ];
-            run_with_startup(initrd, CAT_PATH.as_bytes(), b"cat", Some(&slots), true);
+        } else if let Some(path) =
+            run_on_filesystem(initrd, b"cat", CAT_PATH, &[], cmd.args[0].as_bytes())
+        {
+            if prog_initrd == 0 || prog_initrd == u64::MAX {
+                debug_write(b"cat: no initrd handle\n".as_ptr(), 22);
+            } else {
+                let slots = [b"cat".as_slice(), path.strip_prefix(b"/").unwrap_or(path)];
+                run_with_startup(initrd, CAT_PATH.as_bytes(), b"cat", Some(&slots), true);
+            }
         }
     } else if cmd.name == "wc" {
-        // wc: like cat, granted stdout, its argv VMO, and the read-only initrd capability in
-        // one finite bootstrap startup message; it counts the named file. Only this explicit
-        // launcher grants the initrd — plain `run wc ...` stays authority-free.
+        // wc: like cat, granted stdout, its argv VMO, and the filesystem or read-only initrd
+        // that holds the file. Only this explicit launcher grants either — plain
+        // `run wc ...` stays authority-free.
         if cmd.args.len() != 1 {
             usage(b"usage: wc <path>\n");
-        } else if prog_initrd == 0 || prog_initrd == u64::MAX {
-            debug_write(b"wc: no initrd handle\n".as_ptr(), 21);
-        } else {
-            let slots = [
-                b"wc".as_slice(),
-                cmd.args[0].trim_start_matches('/').as_bytes(),
-            ];
-            run_with_startup(initrd, WC_PATH.as_bytes(), b"wc", Some(&slots), true);
+        } else if let Some(path) =
+            run_on_filesystem(initrd, b"wc", WC_PATH, &[], cmd.args[0].as_bytes())
+        {
+            if prog_initrd == 0 || prog_initrd == u64::MAX {
+                debug_write(b"wc: no initrd handle\n".as_ptr(), 21);
+            } else {
+                let slots = [b"wc".as_slice(), path.strip_prefix(b"/").unwrap_or(path)];
+                run_with_startup(initrd, WC_PATH.as_bytes(), b"wc", Some(&slots), true);
+            }
         }
     } else if cmd.name == "ls" {
         // ls: one bootstrap channel is moved into x0. Its finite startup message carries
@@ -8014,20 +8031,18 @@ fn eval_command(
             (false, true) => &[b"-l"],
             (false, false) => &[],
         };
-        if run_on_filesystem(initrd, b"ls", LS_PATH, flags, path.as_bytes()) {
-            // The selected scratch or removable volume supplies the listing.
-        } else if prog_initrd == 0 || prog_initrd == u64::MAX {
-            debug_write(b"ls: no initrd handle\n".as_ptr(), 20);
-        } else {
-            let mut slots = alloc::vec![b"ls".as_slice()];
-            slots.extend_from_slice(flags);
-            slots.push(path.as_bytes());
-            run_with_startup(initrd, LS_PATH.as_bytes(), b"ls", Some(&slots), true);
-            if path == "/" {
-                for name in [b"media".as_slice(), b"tmp"] {
-                    ls::write_entry(options, name, ls::NodeKind::Directory, log);
-                }
+        if let Some(path) = run_on_filesystem(initrd, b"ls", LS_PATH, flags, path.as_bytes()) {
+            if prog_initrd == 0 || prog_initrd == u64::MAX {
+                debug_write(b"ls: no initrd handle\n".as_ptr(), 20);
+            } else {
+                let mut slots = alloc::vec![b"ls".as_slice()];
+                slots.extend_from_slice(flags);
+                slots.push(path);
+                run_with_startup(initrd, LS_PATH.as_bytes(), b"ls", Some(&slots), true);
             }
+        }
+        if path == "/" {
+            list_root_mounts(options);
         }
     } else if cmd.name == "env" {
         // env NAME=VALUE ... <program> [args...]: launch with exactly the granted
@@ -8278,7 +8293,7 @@ fn run_with_startup(
 fn announce_fat_scratch() {
     static ANNOUNCED: AtomicBool = AtomicBool::new(false);
     if !ANNOUNCED.swap(true, Ordering::Relaxed) {
-        notice(&[b"fatfs: scratch image server started (RAM FAT /tmp)\n"]);
+        notice(&[b"fatfs: scratch image server started (RAM FAT /)\n"]);
     }
 }
 
@@ -8544,10 +8559,7 @@ fn media_ready(initrd: Handle, index: usize, control: Handle, ready: drv_blk::Me
     set_device(index, Some(device));
     // j932 (SH8-f, D2): while a named root is still unmounted, every offer is checked against
     // it first. The match mounts at `/`; another RedoxFS volume waits for an explicit `mount`.
-    if let Some(want) = ROOT_WANTED
-        .get()
-        .filter(|_| root_state() == sora::RootState::Initrd)
-    {
+    if let Some(want) = ROOT_WANTED.get().filter(|_| root_pending()) {
         if let Some(sector) = read_first_block(device) {
             match sora::redoxfs_uuid(&sector) {
                 Some(uuid) if uuid == want => {
@@ -8622,21 +8634,21 @@ fn media_ready(initrd: Handle, index: usize, control: Handle, ready: drv_blk::Me
     true
 }
 
-/// Grant the selected scratch or USB filesystem and a volume-relative path. Return false
-/// outside those mounts, where the caller instead grants the read-only initrd. — KESTREL
-fn run_on_filesystem(
+/// Grant the selected scratch or USB filesystem and a volume-relative path. For a path in the
+/// initrd, return its path there: the caller grants the read-only initrd instead. — KESTREL
+fn run_on_filesystem<'a>(
     initrd: Handle,
     program: &[u8],
     image: &str,
     flags: &[&[u8]],
-    path: &[u8],
-) -> bool {
+    path: &'a [u8],
+) -> Option<&'a [u8]> {
     // j932 (SH8-f): with a RedoxFS root, every path outside `/media` is the root's.
     let (name, path) = match sora::shell_route(path, root_state()) {
-        sora::ShellRoute::Initrd => return false,
+        sora::ShellRoute::Initrd(path) => return Some(path),
         sora::ShellRoute::Scratch(path) => {
             run_on_volume(initrd, program, image, flags, path, FsGrant::Image);
-            return true;
+            return None;
         }
         sora::ShellRoute::Root(path) => {
             run_on_volume(
@@ -8647,12 +8659,12 @@ fn run_on_filesystem(
                 path,
                 FsGrant::Root(BlockAccess::ReadOnly),
             );
-            return true;
+            return None;
         }
         sora::ShellRoute::RootLost => {
             log(program);
             log(b": /tmp: unavailable; the root was lost\n");
-            return true;
+            return None;
         }
         sora::ShellRoute::MediaRoot => {
             // `/media` is Sora's own namespace: the volumes it has mounted.
@@ -8667,7 +8679,7 @@ fn run_on_filesystem(
                     log(b": /media: is a directory\n");
                 }
             }
-            return true;
+            return None;
         }
         sora::ShellRoute::Media { name, path } => (name, path),
     };
@@ -8676,7 +8688,7 @@ fn run_on_filesystem(
         log(b": /media/");
         log(name);
         log(b": no such volume\n");
-        return true;
+        return None;
     }
     run_on_volume(
         initrd,
@@ -8686,7 +8698,23 @@ fn run_on_filesystem(
         path,
         FsGrant::Media(BlockAccess::ReadOnly),
     );
-    true
+    None
+}
+
+/// J995_r62_001: the mounts in `/`, which `/`'s own filesystem lists only if it has a
+/// directory to mount on (a RedoxFS root's `/media`).
+fn list_root_mounts(options: ls::Options<'_>) {
+    for name in [b"initrd".as_slice(), b"media"] {
+        let on_root = root_state() == sora::RootState::Mounted && {
+            let mut path = [b'/'; 8];
+            path[1..1 + name.len()].copy_from_slice(name);
+            let fs = mount_session(Slot::Root, BlockAccess::ReadOnly);
+            check_volume_directory(fs, &path[..1 + name.len()]).is_ok()
+        };
+        if !on_root {
+            ls::write_entry(options, name, ls::NodeKind::Directory, log);
+        }
+    }
 }
 
 fn run_on_volume(
@@ -9366,20 +9394,19 @@ fn payload_status() {
 
 /// A program's archive and entry: the boot set first, then the payload layer.
 fn find_program(initrd: Handle, path: &[u8]) -> Option<(Handle, u64, u64)> {
-    match sora::media_route(path) {
-        sora::MediaRoute::Root => return None,
-        sora::MediaRoute::Volume { name, path } => {
-            media().filter(|m| m.name.as_bytes() == name)?;
-            return volume_program(Slot::Media, path);
-        }
-        sora::MediaRoute::Elsewhere => {}
-    }
-    // j932: an absolute path names a program on the RedoxFS root when there is one.
-    if path.first() == Some(&b'/') && root_state() == sora::RootState::Mounted {
-        return volume_program(Slot::Root, path);
-    }
     if path.first() == Some(&b'/') {
-        return fat_program(initrd, path);
+        return match sora::shell_route(path, root_state()) {
+            sora::ShellRoute::Initrd(path) => {
+                find_initrd_file(initrd, &path[1..]).map(|(off, len)| (initrd, off, len))
+            }
+            sora::ShellRoute::Scratch(path) => fat_program(initrd, path),
+            sora::ShellRoute::Root(path) => volume_program(Slot::Root, path),
+            sora::ShellRoute::Media { name, path } => {
+                media().filter(|m| m.name.as_bytes() == name)?;
+                volume_program(Slot::Media, path)
+            }
+            sora::ShellRoute::MediaRoot | sora::ShellRoute::RootLost => None,
+        };
     }
     if let Some((off, len)) = find_initrd_file(initrd, path) {
         return Some((initrd, off, len));
@@ -13863,7 +13890,7 @@ fn log_directory_error(command: &[u8], error: DirectoryError) {
 /// leaves the shell's directory untouched, and closing its channel disposes the server.
 /// No directory state or pathname authority moves into the kernel. — KESTREL
 fn check_directory(initrd: Handle, path: &str) -> Result<(), DirectoryError> {
-    match sora::shell_route(path.as_bytes(), root_state()) {
+    let path = match sora::shell_route(path.as_bytes(), root_state()) {
         sora::ShellRoute::Scratch(path) => {
             return check_volume_directory(spawn_fatfs(initrd), path)
         }
@@ -13878,8 +13905,9 @@ fn check_directory(initrd: Handle, path: &str) -> Result<(), DirectoryError> {
             }
             return check_volume_directory(media_session(BlockAccess::ReadOnly), path);
         }
-        sora::ShellRoute::Initrd => {}
-    }
+        sora::ShellRoute::Initrd(path) => path,
+    };
+    let path = core::str::from_utf8(path).map_err(|_| DirectoryError::InvalidPath)?;
     let mut table = [0u8; kumo_abi::INITRD_TABLE_MAX];
     if vmo_read(initrd, 0, table.as_mut_ptr(), kumo_abi::INITRD_HEADER_LEN) != 0 {
         return Err(DirectoryError::Unavailable);
@@ -14110,7 +14138,7 @@ fn mount_root(initrd: Handle, index: usize, device: Device, uuid: [u8; 16]) {
         notice(&[
             b"root: ",
             &sora::disk_path(index),
-            b" is read-only; staying on initrd\n",
+            b" is read-only; no root mounted\n",
         ]);
         return;
     }
@@ -14159,7 +14187,7 @@ fn resolve_root(initrd: Handle) {
     let deadline = syscall_handle(timer_create(ROOT_WAIT_NS));
     let deadline_koid = deadline.map_or(u64::MAX, handle_koid);
     if deadline.is_some_and(|timer| port_bind(port, timer) == 0) {
-        while root_state() == sora::RootState::Initrd {
+        while root_pending() {
             let source = port_wait(port);
             if source == deadline_koid || source == u64::MAX {
                 break;
@@ -14183,11 +14211,11 @@ fn resolve_root(initrd: Handle) {
         let _ = handle_close(timer);
     }
     let _ = handle_close(port);
-    if root_state() == sora::RootState::Initrd {
+    if root_pending() {
         notice(&[
             b"root: uuid:",
             &sora::uuid_hex(&want),
-            b" not found, staying on initrd\n",
+            b" not found; no root mounted\n",
         ]);
     }
 }
@@ -16012,48 +16040,39 @@ fn start_kilo_session(initrd: Handle, cmd: &kumoza::Command) -> bool {
     let count = command_argv_slots(cmd, &mut slots);
     let mut fs = FsGrant::Image;
     if let Some(path) = cmd.args.first() {
-        let scratch = sora::scratch_path(path.as_bytes());
-        if scratch.is_some() && root_state() == sora::RootState::Lost {
-            log(b"kilo: /tmp: unavailable; the root was lost\n");
-            return true;
-        }
-        if let Some(path) = scratch.filter(|_| root_state() == sora::RootState::Initrd) {
-            if path == b"/" {
-                log(b"kilo: is a directory\n");
+        let (granted, path) = match sora::shell_route(path.as_bytes(), root_state()) {
+            sora::ShellRoute::RootLost => {
+                log(b"kilo: /tmp: unavailable; the root was lost\n");
                 return true;
             }
-            slots[1] = path;
-        } else {
-            match sora::media_route(path.as_bytes()) {
-                // j932: on a RedoxFS root, kilo edits the root's file at its own path.
-                sora::MediaRoute::Elsewhere if root_state() == sora::RootState::Mounted => {
-                    fs = FsGrant::Root(BlockAccess::ReadWrite);
-                }
-                sora::MediaRoute::Elsewhere => {
-                    log(b"kilo: root filesystem is read-only; use /tmp or /media/<volume>\n");
-                    return true;
-                }
-                sora::MediaRoute::Root | sora::MediaRoute::Volume { path: b"/", .. } => {
-                    log(b"kilo: is a directory\n");
-                    return true;
-                }
-                sora::MediaRoute::Volume { name, path } => {
-                    let Some(volume) = media().filter(|volume| volume.name.as_bytes() == name)
-                    else {
-                        log(b"kilo: no such volume\n");
-                        return true;
-                    };
-                    if volume.ready.read_only {
-                        log(b"kilo: volume is read-only\n");
-                        return true;
-                    }
-                    // The editor sees only its granted volume and a path from that volume's root.
-                    // — KESTREL
-                    slots[1] = path;
-                    fs = FsGrant::Media(BlockAccess::ReadWrite);
-                }
+            sora::ShellRoute::Initrd(_) => {
+                log(b"kilo: the initrd is read-only\n");
+                return true;
             }
+            sora::ShellRoute::Scratch(path) => (FsGrant::Image, path),
+            // j932: on a RedoxFS root, kilo edits the root's file at its own path.
+            sora::ShellRoute::Root(path) => (FsGrant::Root(BlockAccess::ReadWrite), path),
+            sora::ShellRoute::MediaRoot => (FsGrant::None, b"/".as_slice()),
+            sora::ShellRoute::Media { name, path } => {
+                let Some(volume) = media().filter(|volume| volume.name.as_bytes() == name) else {
+                    log(b"kilo: no such volume\n");
+                    return true;
+                };
+                if volume.ready.read_only {
+                    log(b"kilo: volume is read-only\n");
+                    return true;
+                }
+                // The editor sees only its granted volume and a path from that volume's root.
+                // — KESTREL
+                (FsGrant::Media(BlockAccess::ReadWrite), path)
+            }
+        };
+        if path == b"/" {
+            log(b"kilo: is a directory\n");
+            return true;
         }
+        slots[1] = path;
+        fs = granted;
     }
     let Some(child) = run_with_startup_input(
         initrd,

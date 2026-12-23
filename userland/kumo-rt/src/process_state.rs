@@ -3,10 +3,11 @@
 //J976_r43_001
 //J980_r45_001
 //J980_r45_002
+//J995_r62_001
 //! The process context owner. Compiled into native libc, or directly into bare runtime apps.
 //!
-//! This file, process_path.rs, process_record.rs, process_signal.rs, process_child.rs and
-//! process_fd.rs are
+//! This file, process_path.rs, process_record.rs, process_signal.rs, process_child.rs,
+//! process_fd.rs and process_mounts.rs are
 //! staged verbatim by relibc-check.sh. A kumo-target kumo-rt consumer imports the versioned C
 //! entry points instead of compiling a second owner.
 
@@ -31,6 +32,11 @@ pub use record::{
 #[path = "process_fd.rs"]
 #[allow(dead_code)]
 pub mod fd;
+
+/// PLAN/032 N1: which session serves which path.
+#[path = "process_mounts.rs"]
+#[allow(dead_code)]
+pub mod mounts;
 
 /// NR1c: the child registry and wait-status encoding.
 #[path = "process_child.rs"]
