@@ -5,6 +5,7 @@
 #j932
 #J966_r33_001
 #J990_r58_001
+#J995_r62_001
 """SH8-b: one QEMU boot proving RedoxFS through the VFS (PLAN/008 S5, PLAN/022 SH8).
 
 The autoexec makes the RAM work volume (`workvol`), which Sora mounts at /media/WORK with
@@ -187,9 +188,11 @@ def zero_header_ring(image):
     image.write_bytes(bytes(data))
 
 
-def boot_with_disk(axh, case, work, qemu, firmware, timeout, disk, memory_mib=2048, manifest_extra=None):
+def boot_with_disk(axh, case, work, qemu, firmware, timeout, disk, memory_mib=2048, manifest_extra=None,
+                   qemu_args=()):
     """axh.boot with a modern virtio-mmio block device on `disk`. `manifest_extra` (j932, SH8-f)
-    is appended to this boot's copy of the ESP manifest, e.g. `root = uuid:<hex>`."""
+    is appended to this boot's copy of the ESP manifest, e.g. `root = uuid:<hex>`; `qemu_args`
+    (r62) adds devices."""
     import time
     source = ROOT / "build/images/qemu-virt-aarch64"
     work.mkdir()
@@ -209,7 +212,7 @@ def boot_with_disk(axh, case, work, qemu, firmware, timeout, disk, memory_mib=20
                "-drive", f"{axh.esp_drive(work)},format=raw,if=virtio", "-net", "none",
                "-global", "virtio-mmio.force-legacy=false",
                "-drive", f"if=none,id=work,format=raw,file={disk}",
-               "-device", "virtio-blk-device,drive=work"]
+               "-device", "virtio-blk-device,drive=work", *qemu_args]
     (work / "command.json").write_text(json.dumps(command, indent=2) + "\n")
     started = time.monotonic()
     with (work / "qemu.log").open("wb") as log:

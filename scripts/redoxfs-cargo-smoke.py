@@ -92,7 +92,10 @@ def main():
             case_work = work / name
             if case_work.exists():
                 raise RuntimeError(f"evidence already exists: {case_work}; choose a fresh --output")
-            result, text = redox.boot_with_disk(axh, case, case_work, qemu, firmware, args.timeout, disk, 6144)
+            # Cargo's OpenSSL needs a seeded kernel: since J948 getrandom refuses without one, and
+            # only an entropy device makes edk2 offer Nijigumo the seed.
+            result, text = redox.boot_with_disk(axh, case, case_work, qemu, firmware, args.timeout, disk, 6144,
+                                                qemu_args=("-device", "virtio-rng-device"))
             if "formatted the blank" in text or "fsd-crash-proof: FAIL" in text or "giving up" in text:
                 raise RuntimeError(f"{name}: format, crash proof failure or give-up")
             restarts = text.count("redoxfsd: terminated; sessions invalidated")
