@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 #J990_r58_001
+#J992_r59_001
 """Kill KUMO's virtio drivers in amd64 QEMU guests and check what becomes of their devices.
 
 DESIGN/027 D4: when a driver dies, Sora resets its device before the memory they shared is used for
-anything else, then starts another driver. Six guests run at once:
+anything else, then starts another driver. Seven guests run at once:
 
   media   the disk's driver dies under a RedoxFS volume in use, then the network's and the console's,
           all before Sora serves
@@ -13,6 +14,7 @@ anything else, then starts another driver. Six guests run at once:
   busy    the disk's driver dies with a slow read in flight, and the next owner of its memory watches it
   limits  a device that ignores its reset keeps its memory and gets no driver; so does one whose
           driver dies a fourth time in ten seconds, but that one is reset
+  hidden  the same for devices that say they are reset while their queues still run
 
 Each is judged by its log and, from outside, by what QEMU says of its devices. QEMU on macOS has no
 virtio socket, so that driver's restart is not covered. The proof image has KUMO_REDOXPROBE=1 for the
@@ -177,7 +179,12 @@ def limits(work):
     return devices(work)
 
 
-GUESTS = {guest.__name__: guest for guest in (media, root, fat, serve, busy, limits)}
+def hidden(work):
+    stage(work, "virtio-kill disk hidden\nvirtio-kill console hidden\nvirtio-kill net\n")
+    return devices(work)
+
+
+GUESTS = {guest.__name__: guest for guest in (media, root, fat, serve, busy, limits, hidden)}
 
 
 class Checks:
@@ -379,6 +386,30 @@ def judge_limits(checks, _):
     checks.that("the other device still has its queues", len(kept) == 2)
     disk = found["disk"]["queues"][0]["address"]
     checks.that("nobody else was given that memory", all(abs(disk - at) >= 24 << 10 for at in kept))
+
+
+def judge_hidden(checks, _):
+    if not checks.wait("autoexec: done", 60) or not checks.wait(profile.LIVE, 30):
+        return
+    for driver in ("drv-virtio-blk", "drv-virtio-console"):
+        checks.says(f"virtio: {driver} died and its device does not confirm a reset; "
+                    "its memory is kept and it gets no new driver")
+        checks.says(f"virtio-kill: {driver} has no replacement")
+        checks.says(f"virtio: {driver} died; its device is reset", 0)
+    replaced(checks, "drv-virtio-net")
+    checks.guest.connect()
+    found = profile.collect(checks.guest)["devices"]
+    # Where each one's memory starts, and how long PROFILE.md says it is.
+    memory = {name: (min((queue["address"] for queue in found[name]["queues"]), default=0), size << 10)
+              for name, size in (("disk", 76), ("console", 24), ("net", 112))}
+    checks.that("their queues are still on", [len(found[name]["queues"]) for name in ("disk", "console")] == [1, 2])
+    checks.that("they lost bus mastering",
+                not any(found[name]["pci"]["command"] & profile.BUS_MASTER for name in ("disk", "console")))
+    # The network's new driver got its memory after both deaths.
+    start, size = memory.pop("net")
+    checks.that("the next owner of memory did not get theirs",
+                start and all(start + size <= at or at + length <= start for at, length in memory.values()))
+    driven(checks, profile.collect(checks.guest), "net")
 
 
 def run(name, out):

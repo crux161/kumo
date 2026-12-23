@@ -84,13 +84,20 @@ How the two hosts lay it out, both allowed by P3 and P4:
 | V1 | Split virtqueues. The host may offer packed queues, `EVENT_IDX`, `INDIRECT_DESC`, `RING_RESET` or `SUSPEND`; KUMO accepts none of them. | QEMU (queried), NUC |
 | V2 | The host must not require `VIRTIO_F_ACCESS_PLATFORM`. KUMO gives devices guest-physical addresses, and there is no IOMMU, so protected VMs are out. A device that insists gets no driver. | QEMU |
 | V3 | KUMO picks the largest power of two up to its own size (see Devices) that the device allows. | QEMU |
-| V4 | Reset must finish within 1024 reads of the status register, and a device that reports it must no longer touch guest memory. | QEMU |
+| V4 | Reset must finish within 1024 reads of the status register, and a device that reports it must no longer touch guest memory. A reset that failed must leave `queue_enable` set, or the status not 0: KUMO reads both, for queue 0, and writes nothing in between. | QEMU; a failed one: test, and played by the proof image on QEMU |
 | V5 | KUMO resets a device it is only looking at, and leaves a refused one reset with its PCI command register restored. | QEMU |
 | V6 | MSI-X is required; there is no INTx fallback. Every queue uses table entry 0, and all other entries stay masked. | NUC, QEMU |
 | V7 | KUMO writes the message control register 16 bits wide, and unmasks entry 0 last, with the function already enabled. crosvm needs exactly this; QEMU takes anything. | NUC; test |
 | V8 | Messages go to `0xFEE00000` (local APIC 0) with vector `0x32` disk, `0x33` console, `0x34` network, `0x35` socket. `0x36`–`0x3E` are reserved for later devices. The numbers are KUMO's own; the host must only deliver them. | NUC, QEMU |
 | V9 | KUMO asks for no configuration-change interrupt. The host must not resize a disk or change a MAC or MTU while the VM runs. | code |
-| V10 | When a driver dies, KUMO resets its device before the memory they shared is used for anything else, then starts another: at most three in ten seconds, after which the device stays reset. A device that does not confirm the reset keeps that memory and gets no other driver. | QEMU, not the socket |
+| V10 | When a driver dies, KUMO resets its device before the memory they shared is used for anything else, then starts another: at most three in ten seconds, after which the device stays reset. A device that does not confirm the reset keeps that memory and gets no other driver. | NUC, QEMU without the socket |
+
+V4's second half is there for crosvm. At Kimbap's pin (`c3078afcdee8`) a guest that writes 0 to the
+status reads 0 back even when the VMM could not stop the device; only crosvm's own log says `failed to
+reset`. `queue_enable` then still reads 1, because crosvm clears it only after a reset that worked. The
+next write to any register makes crosvm try again, and that try reports success without stopping
+anything. So KUMO selects queue 0 before the reset, reads `queue_enable` before it writes again, and never
+asks a device a second time. All of this is **code**: no host has been seen to fail a reset.
 
 ## Devices
 

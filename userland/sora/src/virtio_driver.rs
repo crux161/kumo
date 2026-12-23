@@ -1,4 +1,5 @@
 //J990_r58_001
+//J992_r59_001
 //! Sora's hold on the virtio drivers (DESIGN/027 D4): it makes the memory each one shares with its
 //! device, notices when one dies, resets the device before that memory is used for anything else,
 //! and starts a new driver.
@@ -19,7 +20,7 @@ use crate::{
 use alloc::vec::Vec;
 use core::sync::atomic::Ordering;
 use kumo_abi::{Errno, Handle, ProcessRunFlags, Rights};
-use kumo_virtio::mapped::DmaGrant;
+use kumo_virtio::{mapped::DmaGrant, RegisterIo};
 
 /// How long a dead driver's process may take to be reaped, and a disk driver to offer its disk.
 const PATIENCE_NS: u64 = 5_000_000_000;
@@ -81,7 +82,7 @@ impl Place {
             Self::Pci(place) => place.stop(root),
             Self::Mmio { address, .. } => crate::with_transport_page(root, address, |va| {
                 // SAFETY: the closure's `va` maps the transport's registers while it runs.
-                kumo_virtio::reset(&mut unsafe { kumo_virtio::mapped::MmioRegisters::new(va) })
+                reset(&mut unsafe { kumo_virtio::mapped::MmioRegisters::new(va) })
             })
             .unwrap_or(false),
         }
@@ -291,7 +292,7 @@ fn replace(device: Device) {
             let _ = port_unbind(port, dead.channel);
         }
         let _ = handle_close(dead.process);
-        if !stop(&driver) {
+        if !driver.place.stop() {
             // `dead.dma` stays open on purpose.
             notice(&[
                 b"virtio: ",
@@ -348,12 +349,14 @@ fn replace(device: Device) {
     let _ = handle_close(old_channel);
 }
 
-fn stop(driver: &Driver) -> bool {
+/// Reset a device whose driver is dead. If this is false the device must be left alone for good:
+/// asking it again can look like success (see [`kumo_virtio::reset`]).
+pub fn reset(io: &mut impl RegisterIo) -> bool {
     #[cfg(feature = "fsd-crash-proof")]
-    if proof::pretend_wedged() {
-        return false;
+    if let Some(stubborn) = proof::stubborn(io) {
+        return kumo_virtio::reset(&mut { stubborn });
     }
-    driver.place.stop()
+    kumo_virtio::reset(io)
 }
 
 /// Put a replacement driver where the dead one was. A disk is only that once it is offered.
@@ -380,20 +383,51 @@ fn connect(device: Device, driver: &Driver, instance: Instance) -> bool {
 #[cfg(feature = "fsd-crash-proof")]
 pub mod proof {
     use super::*;
-    use core::sync::atomic::AtomicBool;
+    use core::sync::atomic::{AtomicBool, AtomicU8};
     use kumo_abi::VmarFlags;
+    use kumo_virtio::mmio;
 
     static WATCH: AtomicBool = AtomicBool::new(false);
-    static WEDGED: AtomicBool = AtomicBool::new(false);
+    static NEXT_RESET: AtomicU8 = AtomicU8::new(WORKS);
+    const WORKS: u8 = 0;
+    const WEDGED: u8 = 1;
+    const HIDDEN: u8 = 2;
 
-    /// Whether to treat the device as one that ignores its reset.
-    pub fn pretend_wedged() -> bool {
-        WEDGED.swap(false, Ordering::Relaxed)
+    /// A device that never hears its reset and so runs on. If it `hides` that, its status reads 0
+    /// all the same, as crosvm's does.
+    pub struct Stubborn<'a, IO> {
+        io: &'a mut IO,
+        hides: bool,
     }
 
-    /// `virtio-kill <disk|console|net|socket> [armed|busy|wedged]`: `armed` first waits until the
+    /// The device behind `io` made stubborn, if `virtio-kill` asked for that.
+    pub fn stubborn<IO: RegisterIo>(io: &mut IO) -> Option<Stubborn<'_, IO>> {
+        let next = NEXT_RESET.swap(WORKS, Ordering::Relaxed);
+        (next != WORKS).then_some(Stubborn {
+            io,
+            hides: next == HIDDEN,
+        })
+    }
+
+    impl<IO: RegisterIo> RegisterIo for Stubborn<'_, IO> {
+        fn read32(&mut self, offset: u32) -> u32 {
+            if self.hides && offset == mmio::STATUS {
+                return 0;
+            }
+            self.io.read32(offset)
+        }
+
+        fn write32(&mut self, offset: u32, value: u32) {
+            if offset != mmio::STATUS {
+                self.io.write32(offset, value);
+            }
+        }
+    }
+
+    /// `virtio-kill <disk|console|net|socket> [armed|busy|wedged|hidden]`: `armed` first waits until the
     /// probe has files open, `busy` leaves slow reads with the disk and then watches the freed
-    /// memory, `wedged` pretends the device never confirms its reset.
+    /// memory, `wedged` keeps the reset from the device, and `hidden` also has its status say it
+    /// worked.
     pub fn kill(words: &[alloc::string::String]) -> bool {
         let device = match words.first().map(|word| word.as_str()) {
             Some("disk") => Device::Disk,
@@ -419,7 +453,8 @@ pub mod proof {
                 crate::leave_reads_queued();
                 WATCH.store(true, Ordering::Relaxed);
             }
-            Some("wedged") => WEDGED.store(true, Ordering::Relaxed),
+            Some("wedged") => NEXT_RESET.store(WEDGED, Ordering::Relaxed),
+            Some("hidden") => NEXT_RESET.store(HIDDEN, Ordering::Relaxed),
             _ => {}
         }
         let running = || cell(device).get().and_then(|driver| driver.running);

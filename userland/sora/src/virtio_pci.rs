@@ -1,5 +1,6 @@
 //J987_r54_001
 //J990_r58_001
+//J992_r59_001
 //! amd64: find virtio devices on PCI and hand each to its driver.
 //!
 //! Configuration space is memory-mapped where ACPI's MCFG table says. Sora holds the root
@@ -212,7 +213,11 @@ impl Place {
         let stopped =
             Mapped::new(root, self.layout.base, len, REGISTERS_VA, true).is_some_and(|mapped| {
                 let registers = Registers(mapped);
-                kumo_virtio::reset(&mut PciTransport::new(registers, self.layout, self.kind.id))
+                crate::virtio_driver::reset(&mut PciTransport::new(
+                    registers,
+                    self.layout,
+                    self.kind.id,
+                ))
             });
         let mut io = Config {
             bus: &config,

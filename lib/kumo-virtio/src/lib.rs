@@ -5,6 +5,7 @@
 //j930
 //J987_r54_001
 //J990_r58_001
+//J992_r59_001
 //! Pure virtio constants and helpers shared by future transport drivers.
 //! SH8-d (j930): [`blk`] adds the request engine `drv-virtio-blk` drives.
 
@@ -203,9 +204,17 @@ pub const RESET_POLL_LIMIT: usize = 1024;
 
 /// Reset a device. True once it says the reset is complete: from then on it neither reads nor
 /// writes the memory its queues were in, so that memory may be used for something else.
+///
+/// The status alone does not say so. crosvm shows 0 there after a reset that failed, with the
+/// queues still running; only a queue still enabled gives it away. It then tries again at the next
+/// register write, whichever that is, and calls that a success without stopping anything. So the
+/// queue is chosen before the reset, nothing is written after it, and a device for which this
+/// returned false must not be reset again and believed.
 pub fn reset(io: &mut impl RegisterIo) -> bool {
+    // Every driver here enables queue 0, and a completed reset selects it again.
+    io.write32(mmio::QUEUE_SEL, 0);
     io.write32(mmio::STATUS, 0);
-    (0..RESET_POLL_LIMIT).any(|_| io.read32(mmio::STATUS) == 0)
+    (0..RESET_POLL_LIMIT).any(|_| io.read32(mmio::STATUS) == 0) && io.read32(mmio::QUEUE_READY) == 0
 }
 
 /// Reset and negotiate the minimal feature set for KUMO's first writable
@@ -691,8 +700,9 @@ fn align_up(value: u64, align: u64) -> Result<u64, Error> {
 mod tests {
     use super::{
         activate_block_queue, block, device_features, device_status, ids, mmio,
-        negotiate_writable_block, split_ring, BlockConfig, BlockRequestHeader, Error, MmioIdentity,
-        RegisterIo, SplitDescriptor, SplitQueueLayout, SplitQueueMemory, RESET_POLL_LIMIT,
+        negotiate_writable_block, reset, split_ring, BlockConfig, BlockRequestHeader, Error,
+        MmioIdentity, RegisterIo, SplitDescriptor, SplitQueueLayout, SplitQueueMemory,
+        RESET_POLL_LIMIT,
     };
 
     struct FakeRegisters {
@@ -719,6 +729,10 @@ mod tests {
         reject_queue: bool,
         reject_driver: bool,
         needs_reset_on_queue: bool,
+        /// As crosvm: a reset fails once, the status reads 0 all the same, and the next write of
+        /// any register completes it.
+        hides_failed_reset: bool,
+        retry_at_next_write: bool,
         writes: [(u32, u32); 32],
         write_len: usize,
     }
@@ -749,6 +763,8 @@ mod tests {
                 reject_queue: false,
                 reject_driver: false,
                 needs_reset_on_queue: false,
+                hides_failed_reset: false,
+                retry_at_next_write: false,
                 writes: [(0, 0); 32],
                 write_len: 0,
             }
@@ -798,6 +814,9 @@ mod tests {
 
         fn write32(&mut self, offset: u32, value: u32) {
             self.record(offset, value);
+            if core::mem::take(&mut self.retry_at_next_write) {
+                self.queue_ready = 0;
+            }
             match offset {
                 mmio::DEVICE_FEATURES_SEL => self.device_features_sel = value,
                 mmio::DRIVER_FEATURES_SEL => self.driver_features_sel = value,
@@ -845,6 +864,11 @@ mod tests {
                     if self.reset_reads == 0 {
                         self.status = 0;
                         self.reset_pending = false;
+                    }
+                    if self.hides_failed_reset {
+                        self.retry_at_next_write = true;
+                    } else {
+                        self.queue_ready = 0;
                     }
                 }
                 mmio::STATUS => {
@@ -974,6 +998,7 @@ mod tests {
         assert_eq!(
             &io.writes[..io.write_len],
             &[
+                (mmio::QUEUE_SEL, 0),
                 (mmio::STATUS, 0),
                 (mmio::STATUS, device_status::ACKNOWLEDGE),
                 (
@@ -1057,7 +1082,23 @@ mod tests {
             negotiate_writable_block(&mut wedged),
             Err(Error::ResetTimedOut)
         );
-        assert_eq!(&wedged.writes[..wedged.write_len], &[(mmio::STATUS, 0)]);
+        assert_eq!(
+            &wedged.writes[..wedged.write_len],
+            &[(mmio::QUEUE_SEL, 0), (mmio::STATUS, 0)]
+        );
+    }
+
+    #[test]
+    fn a_reset_with_a_queue_still_on_is_not_a_reset() {
+        let mut io = FakeRegisters::modern(device_features::VERSION_1);
+        io.queue_ready = 1;
+        assert!(reset(&mut io));
+        assert_eq!(io.queue_ready, 0);
+
+        io.queue_ready = 1;
+        io.hides_failed_reset = true;
+        assert!(!reset(&mut io));
+        assert_eq!((io.status, io.queue_ready), (0, 1));
     }
 
     #[test]
